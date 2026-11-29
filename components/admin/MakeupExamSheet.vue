@@ -21,6 +21,7 @@ const fitsTwoPages = () => getPages().length === 2 && getPages().every(page => {
   const footerElement = page.querySelector('footer');
   return titleElement.scrollWidth <= titleElement.clientWidth + 1
     && studentLine.scrollWidth <= studentLine.clientWidth + 1
+    && [...page.querySelectorAll('.choices span')].every(option => option.scrollWidth <= option.clientWidth + 1)
     && questionsElement.getBoundingClientRect().bottom <= footerElement.getBoundingClientRect().top - 8;
 });
 defineExpose({ getPages, fitsTwoPages });
@@ -46,5 +47,5 @@ defineExpose({ getPages, fitsTwoPages });
 </template>
 
 <style scoped>
-.makeup-document{display:grid;gap:18px;color:#000}.makeup-sheet{box-sizing:border-box;position:relative;width:210mm;height:297mm;margin:auto;padding:12mm 14mm;background:#fff;overflow:hidden;font-family:'Times New Roman','新細明體',serif;font-size:11.5pt;line-height:1.3}.makeup-sheet h1{margin:0;text-align:center;font-size:var(--title-font-size);white-space:nowrap}.student-line{display:flex;justify-content:space-between;align-items:baseline;gap:3mm;margin:3mm 0 2mm;font-size:10.5pt;white-space:nowrap}.makeup-sheet header p{margin:2mm 0 6mm}.questions{display:grid;gap:4mm}.question{break-inside:avoid}.stem{display:flex;align-items:baseline;gap:2mm}.stem span{flex:1;white-space:pre-wrap;overflow-wrap:anywhere}.answer-brace{min-width:11mm;font-family:'新細明體',serif}.choices{display:grid;grid-template-columns:repeat(var(--option-columns),minmax(0,1fr));gap:1mm 3mm;margin:1mm 0 0 20mm;font-size:11pt}.four-options .choices{font-size:10pt}.choices span{overflow-wrap:anywhere}.makeup-sheet footer{position:absolute;bottom:6mm;left:0;right:0;text-align:center;font-size:9pt}
+.makeup-document{display:grid;gap:18px;color:#000}.makeup-sheet{box-sizing:border-box;position:relative;width:210mm;height:297mm;margin:auto;padding:12mm 14mm;background:#fff;overflow:hidden;font-family:'Times New Roman','新細明體',serif;font-size:11.5pt;line-height:1.3}.makeup-sheet h1{margin:0;text-align:center;font-size:var(--title-font-size);white-space:nowrap}.student-line{display:flex;justify-content:space-between;align-items:baseline;gap:3mm;margin:3mm 0 2mm;font-size:10.5pt;white-space:nowrap}.makeup-sheet header p{margin:2mm 0 6mm}.questions{display:grid;gap:4mm}.question{break-inside:avoid}.stem{display:flex;align-items:baseline;gap:2mm}.stem span{flex:1;white-space:pre-wrap;overflow-wrap:anywhere}.answer-brace{min-width:11mm;font-family:'新細明體',serif}.choices{display:grid;grid-template-columns:repeat(var(--option-columns),minmax(0,1fr));gap:1mm 3mm;margin:1mm 0 0 20mm;font-size:11pt}.four-options .choices{font-size:10pt}.choices span{white-space:nowrap}.makeup-sheet footer{position:absolute;bottom:6mm;left:0;right:0;text-align:center;font-size:9pt}
 </style>

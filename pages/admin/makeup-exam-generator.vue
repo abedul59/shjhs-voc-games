@@ -63,7 +63,7 @@ async function exportFile(mode, type) {
     const items = mode === 'bank' ? bank.value : questions.value;
     previewMode.value = mode;
     await nextTick();
-    if (!preview.value.fitsTwoPages()) throw new Error('題目內容超過兩面 A4，或標題／學生資料超出頁寬。請縮短文字，或改用一行四個選項。');
+    if (!preview.value.fitsTwoPages()) throw new Error('題目或選項無法完整排入兩面 A4。請縮短文字，或切換選項排法。');
     const exporter = await import('~/lib/makeup-exam-export.client');
     if (type === 'word') await exporter.downloadMakeupWord(metadata.value, items, mode, choiceColumns.value);
     else {
