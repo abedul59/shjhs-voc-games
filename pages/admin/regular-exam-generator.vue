@@ -952,6 +952,7 @@ const exportPdf = async mode => {
     previewMode.value = mode;
     await nextTick();
     const component = mode === 'answer' ? answerPreview.value : mode === 'blank' ? blankPreview.value : questionPreview.value;
+    await component.preparePages();
     const { downloadRegularExamPdf } = await import('~/lib/regular-exam-export.client');
     await downloadRegularExamPdf(component.getPages(), examData.value, mode);
   } catch (error) { message.value = `PDF 產生失敗：${error.message}`; }
