@@ -13,6 +13,7 @@ const filterVolume = ref('');
 const questions = ref([]);
 const bankOrder = ref([]);
 const previewMode = ref('question');
+const choiceColumns = ref(2);
 const preview = ref(null);
 const exporting = ref('');
 const message = ref('');
@@ -60,11 +61,12 @@ async function exportFile(mode, type) {
   const previous = previewMode.value;
   try {
     const items = mode === 'bank' ? bank.value : questions.value;
+    previewMode.value = mode;
+    await nextTick();
+    if (!preview.value.fitsTwoPages()) throw new Error('題目內容超過兩面 A4，或標題／學生資料超出頁寬。請縮短文字，或改用一行四個選項。');
     const exporter = await import('~/lib/makeup-exam-export.client');
-    if (type === 'word') await exporter.downloadMakeupWord(metadata.value, items, mode);
+    if (type === 'word') await exporter.downloadMakeupWord(metadata.value, items, mode, choiceColumns.value);
     else {
-      previewMode.value = mode;
-      await nextTick();
       await exporter.downloadMakeupPdf(preview.value.getPages(), metadata.value, mode);
     }
   } catch (error) { message.value = `下載失敗：${error.message}`; }
@@ -101,8 +103,8 @@ onMounted(async () => {
       <button class="primary" type="button" :disabled="loading || !selectedKeys.length" @click="createExam">{{ hasExam ? '🎲 重新隨機產題' : '🎲 產生 20 題' }}</button>
     </section>
     <template v-if="hasExam">
-      <section class="panel"><h2>三、預覽與下載</h2><div class="toolbar"><div class="tabs"><button v-for="mode in ['question','answer','bank']" :key="mode" type="button" :class="{ active: previewMode === mode }" @click="previewMode = mode">{{ mode === 'question' ? '題目卷' : mode === 'answer' ? '正確答案卷' : '題庫卷' }}</button></div><div class="downloads"><template v-for="mode in ['question','answer','bank']" :key="mode"><button type="button" :disabled="Boolean(exporting)" @click="exportFile(mode,'word')">{{ mode === 'question' ? '題目卷' : mode === 'answer' ? '答案卷' : '題庫卷' }} Word</button><button type="button" :disabled="Boolean(exporting)" @click="exportFile(mode,'pdf')">{{ mode === 'question' ? '題目卷' : mode === 'answer' ? '答案卷' : '題庫卷' }} PDF</button></template></div></div></section>
-      <div class="preview-scroll"><AdminMakeupExamSheet ref="preview" :metadata="metadata" :questions="currentQuestions" :mode="previewMode" /></div>
+      <section class="panel"><h2>三、預覽與下載</h2><div class="toolbar"><label class="choice-layout">選項排法<select v-model.number="choiceColumns"><option :value="4">四個選項一行</option><option :value="2">兩個選項一行</option></select></label><div class="tabs"><button v-for="mode in ['question','answer','bank']" :key="mode" type="button" :class="{ active: previewMode === mode }" @click="previewMode = mode">{{ mode === 'question' ? '題目卷' : mode === 'answer' ? '正確答案卷' : '題庫卷' }}</button></div><div class="downloads"><template v-for="mode in ['question','answer','bank']" :key="mode"><button type="button" :disabled="Boolean(exporting)" @click="exportFile(mode,'word')">{{ mode === 'question' ? '題目卷' : mode === 'answer' ? '答案卷' : '題庫卷' }} Word</button><button type="button" :disabled="Boolean(exporting)" @click="exportFile(mode,'pdf')">{{ mode === 'question' ? '題目卷' : mode === 'answer' ? '答案卷' : '題庫卷' }} PDF</button></template></div></div></section>
+      <div class="preview-scroll"><AdminMakeupExamSheet ref="preview" :metadata="metadata" :questions="currentQuestions" :mode="previewMode" :choice-columns="choiceColumns" /></div>
       <section class="panel editor"><div class="section-heading"><div><h2>四、編輯題目與選項</h2><p>修改後三種卷別同步更新，題庫卷仍依相同題目重新排列。</p></div><button type="button" @click="showEditor = !showEditor">{{ showEditor ? '收合' : '展開' }}</button></div><div v-if="showEditor"><article v-for="(question,index) in questions" :key="question.id" class="edit-question"><label><b>{{ index + 1 }}. 例句挖空</b><textarea v-model="question.prompt" rows="2"></textarea></label><div class="option-editor"><label v-for="(option,optionIndex) in question.options" :key="optionIndex">{{ labels[optionIndex] }}<input v-model="question.options[optionIndex]"></label></div><label>正確選項<select v-model.number="question.answerIndex"><option v-for="(option,optionIndex) in question.options" :key="optionIndex" :value="optionIndex">{{ labels[optionIndex] }}｜{{ option }}</option></select></label></article></div></section>
     </template>
   </main>
