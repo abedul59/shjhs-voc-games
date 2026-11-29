@@ -11,6 +11,12 @@ test('cloze blanks show current consecutive question numbers inside the blank', 
   assert.equal(formatClozePassage(passage, questions), 'John: He is good at ____30.____ tennis.\nMindy: Do you want ____31.____ a bike?\nJohn: I can tell ____32.____ stories.');
   assert.equal(formatClozePassage('I am\t21\tin class.', [{ sourceNumber: 21, number: 30 }], 2), 'I am\t__30.__\tin class.');
   assert.equal(formatClozePassage('Look at 41. now.', [questions[0]], 1), 'Look at _30._ now.');
+  assert.equal(formatClozePassage('I __(1)__ sports. How __(2)__ do you practice?', [
+    { sourceNumber: 1, number: 26 }, { sourceNumber: 2, number: 27 }
+  ], 2), 'I __26.__ sports. How __27.__ do you practice?');
+  assert.equal(formatClozePassage('I _(1)_ sports. I __2.__ practice.', [
+    { sourceNumber: 1, number: 26 }, { sourceNumber: 2, number: 27 }
+  ], 3), 'I ___26.___ sports. I ___27.___ practice.');
 });
 
 test('dialogue and article passages receive distinct layout with article title and paragraphs', () => {

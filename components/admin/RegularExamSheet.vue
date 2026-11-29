@@ -76,14 +76,21 @@ const flowPages = computed(() => paginateExamGroups(props.data.groups, props.dat
 const preparePages = async () => {
   if (props.answerMode || props.blankMode || !root.value || !root.value.clientWidth) return;
   const version = ++calibrationVersion;
-  flowCapacity.value = FLOW_PAGE_CAPACITY;
-  for (let attempt = 0; attempt < 10; attempt += 1) {
+  let lower = 80;
+  let upper = 320;
+  let best = lower;
+  while (lower <= upper) {
+    const candidate = Math.floor((lower + upper) / 2);
+    flowCapacity.value = candidate;
     await nextTick();
     if (version !== calibrationVersion) return;
     const columns = [...root.value.querySelectorAll('.flow-columns')];
-    if (columns.every(column => column.scrollWidth <= column.clientWidth + 2)) break;
-    flowCapacity.value = Math.max(100, flowCapacity.value - 4);
+    const fits = columns.every(column => column.scrollWidth <= column.clientWidth + 2 && column.scrollHeight <= column.clientHeight + 2);
+    if (fits) { best = candidate; lower = candidate + 1; }
+    else upper = candidate - 1;
   }
+  flowCapacity.value = best;
+  await nextTick();
 };
 const scheduleCalibration = () => {
   if (typeof window === 'undefined') return;
@@ -124,13 +131,13 @@ defineExpose({ getPages: () => [...root.value.querySelectorAll('.regular-exam-pa
               </div>
             </div>
             <h3>二、基本問答：選出最適合的回應或問句。（{{ data.sectionPoints?.basic ?? 5 }} 分）</h3>
-            <div v-for="question in data.listening.basic" :key="question.number" class="mcq"><b class="question-number">{{ question.number }}.</b><span class="question-stem">{{ question.stem }}</span><div class="mcq-options" :style="{ '--choice-columns': choiceColumnCount(question) }"><span v-for="(choice,index) in question.choices" :key="index">({{ labels[index] }}) {{ choice }}</span></div></div>
+            <div v-for="question in data.listening.basic" :key="question.number" class="mcq"><b class="question-number">{{ question.number }}.</b><span v-if="question.stem?.trim()" class="question-stem">{{ question.stem }}</span><div class="mcq-options" :style="{ '--choice-columns': choiceColumnCount(question) }"><span v-for="(choice,index) in question.choices" :key="index">({{ labels[index] }}) {{ choice }}</span></div></div>
           </section>
           <section>
             <h3>三、言談理解：選出最適合的答案。（{{ data.sectionPoints?.comprehension ?? 10 }} 分）</h3>
-            <div v-for="question in data.listening.comprehension" :key="question.number" class="mcq"><b class="question-number">{{ question.number }}.</b><span class="question-stem">{{ question.stem }}</span><div class="mcq-options" :style="{ '--choice-columns': choiceColumnCount(question) }"><span v-for="(choice,index) in question.choices" :key="index">({{ labels[index] }}) {{ choice }}</span></div></div>
+            <div v-for="question in data.listening.comprehension" :key="question.number" class="mcq"><b class="question-number">{{ question.number }}.</b><span v-if="question.stem?.trim()" class="question-stem">{{ question.stem }}</span><div class="mcq-options" :style="{ '--choice-columns': choiceColumnCount(question) }"><span v-for="(choice,index) in question.choices" :key="index">({{ labels[index] }}) {{ choice }}</span></div></div>
             <h3>四、文法、字彙和對話選擇（{{ data.sectionPoints?.grammar ?? 0 }} 分）</h3>
-            <div v-for="question in data.grammarQuestions" :key="question.number" class="mcq compact"><b class="question-number">{{ question.number }}.</b><span class="question-stem">{{ question.stem }}</span><div class="mcq-options" :style="{ '--choice-columns': choiceColumnCount(question, 'four') }"><span v-for="(choice,index) in question.choices" :key="index">({{ labels[index] }}) {{ choice }}</span></div></div>
+            <div v-for="question in data.grammarQuestions" :key="question.number" class="mcq compact"><b class="question-number">{{ question.number }}.</b><span v-if="question.stem?.trim()" class="question-stem">{{ question.stem }}</span><div class="mcq-options" :style="{ '--choice-columns': choiceColumnCount(question, 'four') }"><span v-for="(choice,index) in question.choices" :key="index">({{ labels[index] }}) {{ choice }}</span></div></div>
           </section>
         </div>
         <footer>第 1 頁／共 {{ questionPageCount }} 頁</footer>
@@ -147,7 +154,7 @@ defineExpose({ getPages: () => [...root.value.querySelectorAll('.regular-exam-pa
             <div v-if="group.layout.blocks.length || group.layout.title" class="passage" :class="`passage-${group.layout.mode}`"><h3 v-if="group.layout.title" class="passage-title">{{ group.layout.title }}</h3><template v-if="group.layout.mode === 'dialogue'"><p v-for="(turn,index) in group.layout.blocks" :key="index" class="dialogue-turn"><strong v-if="turn.speaker">{{ turn.speaker }}:</strong> {{ turn.text }}</p></template><template v-else><p v-for="(paragraph,index) in group.layout.blocks" :key="index">{{ paragraph }}</p></template></div>
             <div v-if="group.images?.some(Boolean)" class="reading-images"><img v-for="(source,index) in group.images.filter(Boolean)" :key="index" :src="source" alt="閱讀測驗圖片"></div>
             <div v-if="group.glossary" class="glossary">{{ group.glossary }}</div>
-            <div v-for="question in group.questions" :key="question.number" class="mcq"><b class="question-number">{{ question.number }}.</b><span class="question-stem">{{ question.stem }}</span><div class="mcq-options" :style="{ '--choice-columns': choiceColumnCount(question) }"><span v-for="(choice,index) in question.choices" :key="index" class="mcq-choice">({{ labels[index] }}) {{ choice }}<img v-if="question.choiceImages?.[index]" :src="question.choiceImages[index]" :alt="`選項 ${labels[index]} 圖片`" class="mcq-choice-image"></span></div></div>
+            <div v-for="question in group.questions" :key="question.number" class="mcq"><b class="question-number">{{ question.number }}.</b><span v-if="question.stem?.trim()" class="question-stem">{{ question.stem }}</span><div class="mcq-options" :style="{ '--choice-columns': choiceColumnCount(question) }"><span v-for="(choice,index) in question.choices" :key="index" class="mcq-choice">({{ labels[index] }}) {{ choice }}<img v-if="question.choiceImages?.[index]" :src="question.choiceImages[index]" :alt="`選項 ${labels[index]} 圖片`" class="mcq-choice-image"></span></div></div>
             </template>
           </section>
         </div>
