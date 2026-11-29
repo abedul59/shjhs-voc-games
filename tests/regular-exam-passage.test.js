@@ -53,3 +53,24 @@ test('reading groups use remaining page space and split long passages into conti
   assert.match(pages.flat().filter(part => part.originalId === 'second').flatMap(part => part.layout.blocks).join(' '), /helped the Earth/);
   assert.ok(pages.flat().every(part => part.layout.blocks.length || part.images.length || part.glossary || part.questions.length));
 });
+
+test('later reading questions keep flowing after question 31 when the columns have room', () => {
+  const question = number => ({ number, stem: 'What does the student do after school?', choices: [
+    'He plays basketball.', 'He practices every morning.', 'He reads books in the library.', 'He goes to bed early.'
+  ] });
+  const first = {
+    id: 'dialogue', type: 'reading', title: '閱讀測驗',
+    passage: Array.from({ length: 13 }, () => 'Lisa: We practice basketball after school every day and then we go to the library together.').join('\n'),
+    glossary: 'basketball 籃球', questions: [26, 27, 28, 29, 30].map(question)
+  };
+  const second = {
+    id: 'article', type: 'reading', title: '閱讀測驗',
+    passage: 'I am a student. I always get up early. How often do I get up early? I get up early every morning. I seldom sleep late. Then I walk to school.\n\nI like sports very much. I am on a sports team. I join the team practice. I often practice with the team. We practice twice a week. We usually swim.\n\nSometimes we play basketball. I want to make a perfect three-pointer! This helps my body. I want to be a strong player.',
+    glossary: 'practice 練習', questions: [31, 32, 33, 34, 35].map(question)
+  };
+  const pages = paginateExamGroups([first, second]);
+  assert.ok(pages.some(page => {
+    const numbers = page.flatMap(segment => segment.questions.map(item => item.number));
+    return numbers.includes(31) && numbers.includes(32);
+  }));
+});

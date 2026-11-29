@@ -1,11 +1,15 @@
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { groupTitle, writtenTitle } from '~/lib/regular-exam-sections';
-import { paginateExamGroups } from '~/lib/regular-exam-flow';
+import { FLOW_PAGE_CAPACITY, paginateExamGroups } from '~/lib/regular-exam-flow';
 
 const props = defineProps({ data: { type: Object, required: true }, answerMode: Boolean, blankMode: Boolean });
 const root = ref(null);
 const labels = ['A', 'B', 'C', 'D'];
+const flowCapacity = ref(FLOW_PAGE_CAPACITY);
+let visibilityObserver;
+let calibrationTimer;
+let calibrationVersion = 0;
 
 const choiceQuestions = computed(() => [
   ...props.data.listening.image,
@@ -56,10 +60,35 @@ const answerPages = computed(() => {
   return pages;
 });
 
-const flowPages = computed(() => paginateExamGroups(props.data.groups, props.data.questionCounts?.translationBlankWidth));
+const flowPages = computed(() => paginateExamGroups(props.data.groups, props.data.questionCounts?.translationBlankWidth, flowCapacity.value));
+
+const preparePages = async () => {
+  if (props.answerMode || props.blankMode || !root.value || !root.value.clientWidth) return;
+  const version = ++calibrationVersion;
+  flowCapacity.value = FLOW_PAGE_CAPACITY;
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    await nextTick();
+    if (version !== calibrationVersion) return;
+    const columns = [...root.value.querySelectorAll('.flow-columns')];
+    if (columns.every(column => column.scrollWidth <= column.clientWidth + 2)) break;
+    flowCapacity.value = Math.max(100, flowCapacity.value - 4);
+  }
+};
+const scheduleCalibration = () => {
+  if (typeof window === 'undefined') return;
+  window.clearTimeout(calibrationTimer);
+  calibrationTimer = window.setTimeout(preparePages, 100);
+};
+watch(() => props.data, scheduleCalibration, { deep: true, flush: 'post' });
+onMounted(() => {
+  scheduleCalibration();
+  visibilityObserver = new MutationObserver(scheduleCalibration);
+  visibilityObserver.observe(root.value, { attributes: true, attributeFilter: ['style'] });
+});
+onUnmounted(() => { calibrationVersion += 1; window.clearTimeout(calibrationTimer); visibilityObserver?.disconnect(); });
 
 const questionPageCount = computed(() => flowPages.value.length + 2);
-defineExpose({ getPages: () => [...root.value.querySelectorAll('.regular-exam-page')] });
+defineExpose({ getPages: () => [...root.value.querySelectorAll('.regular-exam-page')], preparePages });
 </script>
 
 <template>
