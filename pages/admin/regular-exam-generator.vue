@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { parseRegularExamQuestion } from '~/lib/regular-exam-question-parser';
 import Papa from 'papaparse';
-import { applyChoiceAnswerKey, csvRowsToSection, exportSectionData, extractChoiceAnswerKey, joinReadingScreenshotText, normalizeImportedItems, parseDocumentQuestions, parseReadingScreenshotText, pdfTextToPlain, sectionCsvRows } from '~/lib/regular-exam-import';
+import { applyChoiceAnswerKey, csvRowsToSection, exportSectionData, extractChoiceAnswerKey, joinReadingScreenshotText, normalizeImportedItems, parseDocumentQuestions, parsePastedGroupQuestions, parseReadingScreenshotText, pdfTextToPlain, sectionCsvRows } from '~/lib/regular-exam-import';
 import { detectOutOfScopeVocabulary, formatVocabularyGlossary, listInScopeVocabulary, lookupVocabularyMeaning } from '~/lib/regular-exam-vocabulary';
 import { findRegularExamAnswerLeaks } from '~/lib/regular-exam-answer-leaks';
 import { sentenceTokens, buildTranslationFill, chooseTranslationBlanks, splitTranslationText } from '~/lib/regular-exam-translation';
@@ -39,6 +39,7 @@ const editorTab = ref('listening');
 const vocabularyReferenceGroup = ref('');
 const vocabularyReferenceSearch = ref('');
 const manualGlossaryInput = ref({});
+const pastedGroupQuestions = ref({});
 const addingGlossaryWord = ref('');
 const interchangeCategory = ref('grammar');
 const importMode = ref('replace');
@@ -819,6 +820,18 @@ const renumberGroups = () => {
   let number = 16 + grammarQuestions.value.length;
   groups.value.forEach(group => group.questions.forEach(question => { question.number = number++; }));
 };
+const applyPastedGroupQuestions = group => {
+  try {
+    const parsed = parsePastedGroupQuestions(pastedGroupQuestions.value[group.id]);
+    group.questions = parsed.map(question => ({
+      ...question, id: crypto.randomUUID(), number: 0,
+      choices: [...question.choices], choiceImages: ['', '', '', '']
+    }));
+    renumberGroups();
+    const missing = parsed.filter(question => question.answer < 0).length;
+    message.value = `已將 ${parsed.length} 題套用到「${group.title}」${missing ? `；${missing} 題答案未設定，請核對。` : '，答案已對應。'}`;
+  } catch (error) { message.value = `整批貼上未套用：${error.message}`; }
+};
 const removeScoreSection = section => {
   if (!window.confirm(`確定刪除「${section.title}」及其題目？請先儲存草稿備份。`)) return;
   const groupIndex = groups.value.findIndex(group => group.id === section.id);
@@ -842,6 +855,14 @@ const addReadingGroup = () => {
   groups.value.push({ id, type: 'reading', title: '閱讀測驗（新增題組）', passage: '', images: ['', ''], glossary: '', autoGlossary: true, outOfScopeCount: 0, unknownWordCount: 0, startNewPage: false, questions: [] });
   sectionPoints.value[id] = 0;
   renumberGroups();
+};
+const addClozeGroup = () => {
+  const id = crypto.randomUUID();
+  groups.value.push({ id, type: 'cloze', title: '克漏字選擇（新增題組）', passage: '', images: ['', ''], glossary: '', autoGlossary: true, outOfScopeCount: 0, unknownWordCount: 0, startNewPage: false, questions: [] });
+  groups.value = orderExamGroups(groups.value);
+  sectionPoints.value[id] = 0;
+  renumberGroups();
+  editorTab.value = 'groups';
 };
 const resizeScoreSection = (section, event) => {
   const wanted = Number(event.target.value);
@@ -1008,7 +1029,7 @@ onMounted(async () => {
         <h2>大題配分</h2><p>只需輸入各大題總分，每小題平均分數自動計算。七年級內建配分依附圖：5、5、10、10、10、10、12、12、26。</p>
         <div class="preset-controls"><input v-model="scorePresetName" placeholder="配分範本名稱"><select v-model="selectedScorePreset" @change="scorePresetName = scorePresetList.find(row => row.id === selectedScorePreset)?.name || ''"><option value="">新範本</option><option v-for="row in scorePresetList" :key="row.id" :value="row.id">{{ row.is_default ? '★ 預設｜' : '' }}{{ row.name }}</option></select><button :disabled="!selectedScorePreset" @click="applyScorePreset(scorePresetList.find(row => row.id === selectedScorePreset))">載入範本</button><label><input v-model="scorePresetDefault" type="checkbox">設為本年級預設</label><button @click="saveScorePreset">儲存／更新範本</button><button :disabled="!selectedScorePreset" class="danger-button" @click="deleteScorePreset">刪除範本</button></div>
         <div v-for="section in sections" :key="section.id" class="score-section"><label><strong>{{ section.title }}</strong> <input v-model.number="sectionPoints[section.id]" type="number" min="0" step="0.01"> 分</label><span>{{ sectionSize(section) }} {{ section.id === translationSection?.id ? '格' : '題' }}；每{{ section.id === translationSection?.id ? '格' : '題' }}約 {{ perQuestion(section) }} 分</span><label v-if="groups.some(item => item.id === section.id) || nonChoice.sections.some(item => item.id === section.id)">題數 <input :value="section.items.length" type="number" min="0" max="100" @change="resizeScoreSection(section, $event)"></label><button v-if="groups.some(item => item.id === section.id) || nonChoice.sections.some(item => item.id === section.id)" class="danger-button" @click="removeScoreSection(section)">移除大題</button></div>
-        <button @click="addReadingGroup">＋ 新增閱讀題組</button><button @click="addWrittenSection">＋ 新增非選擇大題</button>
+        <button @click="addClozeGroup">＋ 新增克漏字題組</button><button @click="addReadingGroup">＋ 新增閱讀題組</button><button @click="addWrittenSection">＋ 新增非選擇大題</button>
         <p class="score-summary" :class="{ invalid: scoreDifference !== 0 || scoreWarnings.length }">大題總分 {{ scoreTotal }}／100 分；{{ scoreDifference > 0 ? `尚缺 ${scoreDifference} 分` : scoreDifference < 0 ? `超出 ${-scoreDifference} 分` : '總分 100 分' }}</p><p v-if="choiceScore !== Number(scoring.choicePercent) || writtenScore !== Number(scoring.nonChoicePercent)" class="score-warning">⚠ 目前選擇題 {{ choiceScore }} 分／非選擇題 {{ writtenScore }} 分，與上方設定的 {{ scoring.choicePercent }}／{{ scoring.nonChoicePercent }} 不一致。</p><p v-for="warning in scoreWarnings" :key="warning" class="score-warning">⚠ {{ warning }}</p><button @click="allocateScores">依選擇題／非選擇題比例重新分配</button>
     </section>
     <section class="panel interchange-panel">
@@ -1062,6 +1083,7 @@ onMounted(async () => {
             <div v-if="group.detectedVocabulary?.length" class="detected-vocabulary"><b>範圍外及題庫外待確認單字／片語：</b><span v-for="item in group.detectedVocabulary" :key="item.normalized">{{ item.word }}{{ item.meaning ? `（${item.meaning}）` : '（題庫外，請人工確認）' }}</span></div>
             <div class="manual-glossary-control"><label>手動加入單字提示<input v-model="manualGlossaryInput[group.id]" placeholder="輸入英文單字或片語" @keyup.enter="addManualGlossaryWord(group)"></label><button type="button" :disabled="addingGlossaryWord === group.id" @click="addManualGlossaryWord(group)">{{ addingGlossaryWord === group.id ? '查詢中文中…' : '查中文並加入' }}</button><small>先查單字題庫；查不到時自動翻譯，加入後可在下方修改中文。</small></div>
             <textarea v-model="group.glossary" rows="3" placeholder="自動產生後仍可人工增刪或修改中文" @input="editGlossaryManually(group)"></textarea><small v-if="!group.autoGlossary" class="manual-note">目前為人工編輯模式；按「重新檢測」可恢復自動結果。</small>
+            <div class="bulk-group-paste"><b>一次貼上這個題組的全部題目與答案</b><p>將右側題目、A～D 選項與最後一行 Answer 一起貼入；通常是 5 題，也可依實際題數建立。套用後取代此題組原有題目，文章與單字提示會保留。</p><textarea v-model="pastedGroupQuestions[group.id]" rows="8" placeholder="( ) (1) What is the main idea?&#10;(A) ...&#10;(B) ...&#10;(C) ...&#10;(D) ...&#10;&#10;( ) (2) ...&#10;Answer: (B) (C) ..."></textarea><button type="button" @click="applyPastedGroupQuestions(group)">解析並套用到此題組</button></div>
             <div v-for="question in group.questions" :key="question.id" class="question-editor"><div class="question-top"><b class="editor-question-number">{{ question.number }}.</b><textarea v-model="question.stem" placeholder="貼上完整題目與四個選項，可自動拆分" @paste="handleQuestionPaste($event, question)"></textarea><select v-model.number="question.answer"><option :value="-1">答案未設定</option><option v-for="(label,index) in labels" :key="label" :value="index">答案 {{ label }}</option></select><button @click="shuffleQuestionChoices(question)">交換選項</button></div><div class="choice-inputs"><label v-for="(_,index) in question.choices" :key="index">{{ labels[index] }}<input v-model="question.choices[index]" placeholder="選項文字（可留空，改用圖片）"></label></div><div v-if="group.type === 'reading'" class="choice-image-slots"><div v-for="(_,index) in question.choices" :key="index" class="image-upload" tabindex="0" @click="focusImageSlot" @paste="handleQuestionChoiceImagePaste($event, question, index)"><b>選項 {{ labels[index] }} 圖片</b><img v-if="question.choiceImages?.[index]" :src="question.choiceImages[index]" :alt="`選項 ${labels[index]} 圖片`"><span v-else>點此按 Ctrl+V 貼上圖片</span><input type="file" accept="image/*" @change="handleQuestionChoiceImageInput($event, question, index)"><button v-if="question.choiceImages?.[index]" type="button" @click="question.choiceImages[index] = ''">移除圖片</button></div></div></div>
           </article>
         </div>
@@ -1097,4 +1119,5 @@ onMounted(async () => {
 .manual-glossary-control{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc}.manual-glossary-control label{display:flex;align-items:center;gap:8px;font-weight:800}.manual-glossary-control input{min-width:200px;padding:7px;border:1px solid #94a3b8;border-radius:6px}.manual-glossary-control button{padding:8px 11px;border:1px solid #2563eb;border-radius:6px;background:#eff6ff;color:#1d4ed8;font-weight:800;cursor:pointer}.manual-glossary-control button:disabled{opacity:.55}.manual-glossary-control small{width:100%;color:#64748b}
 .interchange-controls{display:flex;align-items:end;gap:8px;flex-wrap:wrap}.interchange-controls label{display:grid;gap:4px;font-weight:800}.interchange-controls select,.interchange-controls button,.interchange-controls .file-import,.import-preview button{padding:8px 11px;border:1px solid #64748b;border-radius:7px;background:#fff;font:inherit;font-weight:800;cursor:pointer}.interchange-controls .file-import{background:#eff6ff;color:#1d4ed8}.file-import input{display:none}.import-preview{margin-top:12px;padding:12px;border:1px solid #93c5fd;border-radius:8px;background:#eff6ff}.import-preview textarea{box-sizing:border-box;width:100%;padding:8px;font:inherit}.import-preview-list{max-height:250px;overflow:auto;margin:10px 0;padding:8px;background:#fff}.import-preview-list article{padding:7px;border-bottom:1px solid #cbd5e1}.import-preview-list article>p:first-of-type{white-space:pre-wrap}.import-preview button{margin-right:7px}
 .preset-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap;width:100%}.preset-controls label{display:flex;align-items:center;gap:6px}.danger-button{color:#b91c1c!important;border:1px solid #b91c1c!important;background:#fff!important}.score-section{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.score-section>label+span{margin-left:0}.translation-source{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px;background:#eff6ff}.translation-source textarea{width:100%;padding:8px}.translation-source label{display:flex;align-items:center;gap:4px}
+.bulk-group-paste{display:grid;gap:8px;padding:12px;border:1px solid #93c5fd;border-radius:8px;background:#eff6ff}.bulk-group-paste p{margin:0;color:#475569}.bulk-group-paste textarea{box-sizing:border-box;width:100%;min-height:140px;padding:9px;border:1px solid #94a3b8;border-radius:6px;font:inherit}.bulk-group-paste button{justify-self:start;padding:8px 12px;border:1px solid #1d4ed8;border-radius:6px;background:#1d4ed8;color:#fff;font-weight:800;cursor:pointer}
 </style>

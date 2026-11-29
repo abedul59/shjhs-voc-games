@@ -1,7 +1,55 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Papa from 'papaparse';
-import { applyChoiceAnswerKey, csvRowsToSection, exportSectionData, extractChoiceAnswerKey, joinReadingScreenshotText, normalizeImportedItems, parseDocumentQuestions, parseReadingScreenshotText, pdfTextToPlain, sectionCsvRows } from '../lib/regular-exam-import.js';
+import { applyChoiceAnswerKey, csvRowsToSection, exportSectionData, extractChoiceAnswerKey, joinReadingScreenshotText, normalizeImportedItems, parseDocumentQuestions, parsePastedGroupQuestions, parseReadingScreenshotText, pdfTextToPlain, sectionCsvRows } from '../lib/regular-exam-import.js';
+
+test('Hanlin question and answer column pastes into one five-question group', () => {
+  const text = `( ) (1) What is the main idea of the talk?
+(A) The rules of a basketball game.
+(B) The students' different hobbies.
+(C) The books in the school library.
+(D) The way to make a perfect cake.
+
+( ) (2) How often does Tom swim?
+(A) Every day.
+(B) Once or twice a week.
+(C) Three times a week.
+(D) He never swims.
+
+( ) (3) What can we guess about Lisa?
+(A) She likes to read books.
+(B) She is a basketball player.
+(C) She often paints.
+(D) She makes cakes.
+
+( ) (4) What does seldom mean here?
+(A) A lot of times.
+(B) Every day.
+(C) Not very often.
+(D) Only at night.
+
+( ) (5) What does Lisa think about Tom's swimming?
+(A) It is a good way to help his body.
+(B) It is a bad hobby for a boy.
+(C) It is too hard for him.
+(D) It takes too much time.
+Answer: (B) (B) (B) (C) (A)`;
+  const questions = parsePastedGroupQuestions(text);
+  assert.equal(questions.length, 5);
+  assert.deepEqual(questions.map(question => question.answer), [1, 1, 1, 2, 0]);
+  assert.equal(questions[0].stem, 'What is the main idea of the talk?');
+  assert.equal(questions[1].choices[1], 'Once or twice a week.');
+  assert.deepEqual(questions.map(question => question.sourceNumber), [1, 2, 3, 4, 5]);
+  assert.throws(() => parsePastedGroupQuestions(text.replace(' (C) (A)', ' (C)')), /答案有 4 個，但找到 5 題/);
+});
+
+test('pasted cloze options can omit stems without guessing an absent answer key', () => {
+  const text = '( ) (41)\n(A) play\n(B) plays\n(C) played\n(D) playing\n\n( ) (42)\n(A) by\n(B) at\n(C) in\n(D) on';
+  const questions = parsePastedGroupQuestions(text);
+  assert.deepEqual(questions.map(question => question.sourceNumber), [41, 42]);
+  assert.deepEqual(questions.map(question => question.answer), [-1, -1]);
+  assert.equal(questions[0].stem, '');
+});
 
 test('reading groups survive CSV and JSON round trips with passages and answers', () => {
   const original = [{ type: 'reading', title: '閱讀測驗', passage: 'First paragraph.\n\nSecond, paragraph.', glossary: 'word 中文', questions: [
