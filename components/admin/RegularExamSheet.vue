@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { groupTitle, writtenTitle } from '~/lib/regular-exam-sections';
+import { choiceColumnCount } from '~/lib/regular-exam-choice-layout';
 import { FLOW_PAGE_CAPACITY, paginateExamGroups } from '~/lib/regular-exam-flow';
 
 const props = defineProps({ data: { type: Object, required: true }, answerMode: Boolean, blankMode: Boolean });
@@ -60,7 +61,17 @@ const answerPages = computed(() => {
   return pages;
 });
 
-const flowPages = computed(() => paginateExamGroups(props.data.groups, props.data.questionCounts?.translationBlankWidth, flowCapacity.value));
+const writtenFlowSections = computed(() => [
+  ...(props.data.nonChoice.vocabulary.length ? [{
+    id: 'vocabulary', title: writtenTitle('單字與文意字彙', props.data.groups, 0),
+    items: props.data.nonChoice.vocabulary.map((item, index) => ({ ...item, number: index + 1 }))
+  }] : []),
+  ...props.data.nonChoice.sections.map((section, index) => ({
+    ...section, title: writtenTitle(section.title, props.data.groups, index + 1),
+    items: section.items.map((item, itemIndex) => ({ ...item, number: itemIndex + 1 }))
+  }))
+]);
+const flowPages = computed(() => paginateExamGroups(props.data.groups, props.data.questionCounts?.translationBlankWidth, flowCapacity.value, writtenFlowSections.value));
 
 const preparePages = async () => {
   if (props.answerMode || props.blankMode || !root.value || !root.value.clientWidth) return;
@@ -87,7 +98,7 @@ onMounted(() => {
 });
 onUnmounted(() => { calibrationVersion += 1; window.clearTimeout(calibrationTimer); visibilityObserver?.disconnect(); });
 
-const questionPageCount = computed(() => flowPages.value.length + 2);
+const questionPageCount = computed(() => flowPages.value.length + 1);
 defineExpose({ getPages: () => [...root.value.querySelectorAll('.regular-exam-page')], preparePages });
 </script>
 
@@ -113,13 +124,13 @@ defineExpose({ getPages: () => [...root.value.querySelectorAll('.regular-exam-pa
               </div>
             </div>
             <h3>二、基本問答：選出最適合的回應或問句。（{{ data.sectionPoints?.basic ?? 5 }} 分）</h3>
-            <div v-for="question in data.listening.basic" :key="question.number" class="mcq"><b class="question-number">{{ question.number }}.</b><span class="question-stem">{{ question.stem }}</span><span v-for="(choice,index) in question.choices" :key="index">({{ labels[index] }}) {{ choice }}</span></div>
+            <div v-for="question in data.listening.basic" :key="question.number" class="mcq"><b class="question-number">{{ question.number }}.</b><span class="question-stem">{{ question.stem }}</span><div class="mcq-options" :style="{ '--choice-columns': choiceColumnCount(question) }"><span v-for="(choice,index) in question.choices" :key="index">({{ labels[index] }}) {{ choice }}</span></div></div>
           </section>
           <section>
             <h3>三、言談理解：選出最適合的答案。（{{ data.sectionPoints?.comprehension ?? 10 }} 分）</h3>
-            <div v-for="question in data.listening.comprehension" :key="question.number" class="mcq"><b class="question-number">{{ question.number }}.</b><span class="question-stem">{{ question.stem }}</span><span v-for="(choice,index) in question.choices" :key="index">({{ labels[index] }}) {{ choice }}</span></div>
+            <div v-for="question in data.listening.comprehension" :key="question.number" class="mcq"><b class="question-number">{{ question.number }}.</b><span class="question-stem">{{ question.stem }}</span><div class="mcq-options" :style="{ '--choice-columns': choiceColumnCount(question) }"><span v-for="(choice,index) in question.choices" :key="index">({{ labels[index] }}) {{ choice }}</span></div></div>
             <h3>四、文法、字彙和對話選擇（{{ data.sectionPoints?.grammar ?? 0 }} 分）</h3>
-            <div v-for="question in data.grammarQuestions" :key="question.number" class="mcq compact"><b class="question-number">{{ question.number }}.</b><span class="question-stem">{{ question.stem }}</span><span>({{ labels[0] }}) {{ question.choices[0] }}　({{ labels[1] }}) {{ question.choices[1] }}　({{ labels[2] }}) {{ question.choices[2] }}　({{ labels[3] }}) {{ question.choices[3] }}</span></div>
+            <div v-for="question in data.grammarQuestions" :key="question.number" class="mcq compact"><b class="question-number">{{ question.number }}.</b><span class="question-stem">{{ question.stem }}</span><div class="mcq-options" :style="{ '--choice-columns': choiceColumnCount(question, 'four') }"><span v-for="(choice,index) in question.choices" :key="index">({{ labels[index] }}) {{ choice }}</span></div></div>
           </section>
         </div>
         <footer>第 1 頁／共 {{ questionPageCount }} 頁</footer>
@@ -129,32 +140,20 @@ defineExpose({ getPages: () => [...root.value.querySelectorAll('.regular-exam-pa
         <header class="exam-header small"><h1>{{ data.metadata.schoolName }}　{{ data.metadata.grade }}年級英語科定期評量</h1></header>
         <div class="flow-columns">
           <section v-for="group in page" :key="group.id" class="flow-group">
-            <h2>{{ groupTitle(group, group.groupIndex, data.groups) }}{{ group.continued ? '（續）' : `（${data.sectionPoints?.[group.originalId] ?? 0} 分）` }}</h2>
+            <template v-if="group.kind === 'written'"><h2 v-if="group.showPartTitle">第二部分：非選擇題【請在答案卷作答】{{ data.preset.nonChoicePercent }}%</h2><h3>{{ group.title }}{{ group.continued ? '（續）' : `（${data.sectionPoints?.[group.sectionId] ?? 0} 分）` }}</h3><p v-if="group.instructions" class="written-instructions">{{ group.instructions }}</p><div v-for="item in group.items" :key="item.id || item.number" class="written-item">{{ item.number }}. {{ item.prompt }}</div></template>
+            <div v-else-if="group.kind === 'end'" class="flow-end">考題結束。答案請寫在答案卷上。</div>
+            <template v-else>
+            <h2>{{ group.continued ? `題組 ${data.groups.slice(0, group.groupIndex).filter(item => item.type === group.type).length + 1}（續）` : groupTitle(group, group.groupIndex, data.groups) }}{{ group.continued ? '' : `（${data.sectionPoints?.[group.originalId] ?? 0} 分）` }}</h2>
             <div v-if="group.layout.blocks.length || group.layout.title" class="passage" :class="`passage-${group.layout.mode}`"><h3 v-if="group.layout.title" class="passage-title">{{ group.layout.title }}</h3><template v-if="group.layout.mode === 'dialogue'"><p v-for="(turn,index) in group.layout.blocks" :key="index" class="dialogue-turn"><strong v-if="turn.speaker">{{ turn.speaker }}:</strong> {{ turn.text }}</p></template><template v-else><p v-for="(paragraph,index) in group.layout.blocks" :key="index">{{ paragraph }}</p></template></div>
             <div v-if="group.images?.some(Boolean)" class="reading-images"><img v-for="(source,index) in group.images.filter(Boolean)" :key="index" :src="source" alt="閱讀測驗圖片"></div>
             <div v-if="group.glossary" class="glossary">{{ group.glossary }}</div>
-            <div v-for="question in group.questions" :key="question.number" class="mcq"><b class="question-number">{{ question.number }}.</b><span class="question-stem">{{ question.stem }}</span><span v-for="(choice,index) in question.choices" :key="index" class="mcq-choice">({{ labels[index] }}) {{ choice }}<img v-if="question.choiceImages?.[index]" :src="question.choiceImages[index]" :alt="`選項 ${labels[index]} 圖片`" class="mcq-choice-image"></span></div>
+            <div v-for="question in group.questions" :key="question.number" class="mcq"><b class="question-number">{{ question.number }}.</b><span class="question-stem">{{ question.stem }}</span><div class="mcq-options" :style="{ '--choice-columns': choiceColumnCount(question) }"><span v-for="(choice,index) in question.choices" :key="index" class="mcq-choice">({{ labels[index] }}) {{ choice }}<img v-if="question.choiceImages?.[index]" :src="question.choiceImages[index]" :alt="`選項 ${labels[index]} 圖片`" class="mcq-choice-image"></span></div></div>
+            </template>
           </section>
         </div>
         <footer>第 {{ pageIndex + 2 }} 頁／共 {{ questionPageCount }} 頁</footer>
       </article>
 
-      <article class="regular-exam-page b4-page non-choice-page">
-        <header class="exam-header small"><h1>{{ data.metadata.schoolName }}　{{ data.metadata.grade }}年級英語科定期評量</h1></header>
-        <h2>第二部分：非選擇題【請在答案卷作答】{{ data.preset.nonChoicePercent }}%</h2>
-        <div class="compact-written-flow">
-          <section v-if="data.nonChoice.vocabulary.length" class="written-section">
-            <h3>{{ writtenTitle('單字與文意字彙', data.groups, 0) }}（{{ data.sectionPoints?.vocabulary ?? 0 }} 分）</h3>
-            <div v-for="(item,index) in data.nonChoice.vocabulary" :key="item.id" class="written-item">{{ index + 1 }}. {{ item.prompt }}</div>
-          </section>
-          <section v-for="(section,index) in data.nonChoice.sections" :key="section.id" class="written-section">
-            <h3>{{ writtenTitle(section.title, data.groups, index + 1) }}（{{ data.sectionPoints?.[section.id] ?? 0 }} 分）</h3><p v-if="section.instructions">{{ section.instructions }}</p>
-            <div v-for="(item,index) in section.items" :key="item.id" class="written-item">{{ index + 1 }}. {{ item.prompt }}</div>
-          </section>
-        </div>
-        <div class="exam-end">考題結束。答案請寫在答案卷上。</div>
-        <footer>第 {{ questionPageCount }} 頁／共 {{ questionPageCount }} 頁</footer>
-      </article>
     </template>
 
     <template v-else>
@@ -185,4 +184,6 @@ defineExpose({ getPages: () => [...root.value.querySelectorAll('.regular-exam-pa
 .passage p{margin:0 0 2.5mm;text-indent:2em;white-space:pre-wrap}.passage p:last-child{margin-bottom:0}
 .passage .passage-title{margin:0 0 3mm;text-align:center;font-size:14pt;font-weight:700;line-height:1.3}.passage-dialogue p.dialogue-turn{margin-bottom:1.5mm;padding-left:5em;text-indent:-5em;text-align:left}.passage-dialogue p.dialogue-turn strong{font-weight:700}
 .passage-table p{text-indent:0;font-family:'Times New Roman',monospace;white-space:pre-wrap;text-align:left}
+.mcq .mcq-options{grid-column:2;display:grid;grid-template-columns:repeat(var(--choice-columns),minmax(0,1fr));gap:1px 2mm}.mcq-options>span{min-width:0;overflow-wrap:anywhere}.mcq-options .mcq-choice-image{max-width:100%}
+.flow-group h3{break-after:avoid-column}.written-instructions{margin:0 0 1.5mm;white-space:pre-wrap;font-size:10pt}.flow-end{margin:4mm 0;text-align:center;font-size:11pt;font-weight:700;break-inside:avoid-column}
 </style>

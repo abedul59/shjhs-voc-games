@@ -53,7 +53,7 @@ test('pasted cloze options can omit stems without guessing an absent answer key'
 
 test('reading groups survive CSV and JSON round trips with passages and answers', () => {
   const original = [{ type: 'reading', title: '閱讀測驗', passage: 'First paragraph.\n\nSecond, paragraph.', glossary: 'word 中文', questions: [
-    { stem: 'Which one?', choices: ['A, one', 'B', 'C', 'D'], answer: 2 },
+    { stem: 'Which one?', choices: ['A, one', 'B', 'C', 'D'], answer: 2, choiceLayout: 'two' },
     { stem: 'Another?', choices: ['A', 'B', 'C', 'D'], answer: -1 }
   ] }];
   const exported = exportSectionData('reading', [], original);
@@ -64,6 +64,7 @@ test('reading groups survive CSV and JSON round trips with passages and answers'
     assert.equal(result[0].passage, original[0].passage);
     assert.equal(result[0].questions[0].choices[0], 'A, one');
     assert.equal(result[0].questions[0].answer, 2);
+    assert.equal(result[0].questions[0].choiceLayout, 'two');
     assert.equal(result[0].questions[1].answer, -1);
   }
 });

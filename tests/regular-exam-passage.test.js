@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { formatClozePassage, passageLayout } from '../lib/regular-exam-passage.js';
 import { groupTitle, orderExamGroups, writtenTitle } from '../lib/regular-exam-sections.js';
 import { paginateExamGroups } from '../lib/regular-exam-flow.js';
+import { choiceColumnCount } from '../lib/regular-exam-choice-layout.js';
 
 test('cloze blanks show current consecutive question numbers inside the blank', () => {
   const passage = 'John: He is good at 41. tennis.\nMindy: Do you want 42. a bike?\nJohn: I can tell 43. stories.';
@@ -34,9 +35,10 @@ test('group headings remove import artifacts and number cloze before reading', (
   ];
   assert.equal(groupTitle(groups[0], 0, groups), '五、克漏字選擇（題組 1）');
   assert.equal(groupTitle(groups[1], 1, groups), '六、閱讀測驗（題組 1）');
-  assert.equal(groupTitle(groups[2], 2, groups), '六、閱讀測驗（題組 2）');
+  assert.equal(groupTitle(groups[2], 2, groups), '題組 2');
   assert.equal(writtenTitle('單字與文意字彙', groups, 0), '七、單字與文意字彙');
-  assert.equal(groupTitle({ type: 'cloze', title: '克漏字選擇' }, 1, [groups[0], { type: 'cloze', title: '克漏字選擇' }]), '五、克漏字選擇（題組 2）');
+  assert.equal(groupTitle({ type: 'cloze', title: '克漏字選擇（新增題組）' }, 0, [{ type: 'cloze' }]), '五、克漏字選擇（題組 1）');
+  assert.equal(groupTitle({ type: 'cloze', title: '克漏字選擇' }, 1, [groups[0], { type: 'cloze', title: '克漏字選擇' }]), '題組 2');
   assert.deepEqual(orderExamGroups([groups[1], groups[0], groups[2]]), groups);
 });
 
@@ -51,7 +53,7 @@ test('reading groups use remaining page space and split long passages into conti
   assert.ok(pages.slice(1).some(page => page.some(part => part.originalId === 'second' && part.continued)));
   assert.equal(pages.flat().filter(part => part.originalId === 'second').flatMap(part => part.questions).length, 1);
   assert.match(pages.flat().filter(part => part.originalId === 'second').flatMap(part => part.layout.blocks).join(' '), /helped the Earth/);
-  assert.ok(pages.flat().every(part => part.layout.blocks.length || part.images.length || part.glossary || part.questions.length));
+  assert.ok(pages.flat().filter(part => !part.kind).every(part => part.layout.blocks.length || part.images.length || part.glossary || part.questions.length));
 });
 
 test('later reading questions keep flowing after question 31 when the columns have room', () => {
@@ -73,4 +75,24 @@ test('later reading questions keep flowing after question 31 when the columns ha
     const numbers = page.flatMap(segment => segment.questions.map(item => item.number));
     return numbers.includes(31) && numbers.includes(32);
   }));
+});
+
+test('choice layouts use one, two, or four columns per question', () => {
+  assert.equal(choiceColumnCount({ choiceLayout: 'one' }), 1);
+  assert.equal(choiceColumnCount({ choiceLayout: 'two' }), 2);
+  assert.equal(choiceColumnCount({ choiceLayout: 'four' }), 4);
+  assert.equal(choiceColumnCount({}, 'four'), 4);
+});
+
+test('written questions follow the last reading group on the same page and continue across pages', () => {
+  const groups = [{ id: 'reading', type: 'reading', title: '閱讀測驗', passage: 'A short article.', questions: [
+    { number: 31, stem: 'What happened?', choices: ['A', 'B', 'C', 'D'], choiceLayout: 'four' }
+  ] }];
+  const written = [{ id: 'vocabulary', title: '六、單字與文意字彙', items: Array.from({ length: 20 }, (_, index) => ({ number: index + 1, prompt: `Write the English word for item ${index + 1}.` })) }];
+  const pages = paginateExamGroups(groups, 4, 24, written);
+  assert.deepEqual(pages[0].map(part => part.kind || 'group'), ['group', 'written']);
+  assert.ok(pages.length > 1);
+  assert.equal(pages.flat().filter(part => part.kind === 'written').flatMap(part => part.items).length, 20);
+  assert.equal(pages.flat().filter(part => part.kind === 'written' && part.showPartTitle).length, 1);
+  assert.equal(pages.at(-1).at(-1).kind, 'end');
 });
