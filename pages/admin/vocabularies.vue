@@ -367,6 +367,7 @@ const handleFileUpload = (event) => {
         </label>
         <a class="retro-btn export-btn" href="/example-sentences/hanlin-115-b1-example-sentences.csv" download>下載翰林 115 B1 例句（196 筆）</a>
         <a class="retro-btn export-btn" href="/example-sentences/hanlin-115-b1-b6-examples.csv" download>下載 B1～B6 完整核對表（1,430 筆）</a>
+        <NuxtLink class="retro-btn export-btn" to="/admin/vocabulary-example-reuse">比對 113 → 115 例句</NuxtLink>
       </div>
     </div>
 

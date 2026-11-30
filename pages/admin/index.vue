@@ -43,6 +43,7 @@ const navigationGroups = computed(() => [
   ] },
   { id: 'vocabulary', title: '🔤 單字與教學內容', links: [
     ['vocabularies', '/admin/vocabularies', '編輯單字庫'], ['vocabularies', '/admin/vocabulary-version-reviewer', '單字版本差異比對'],
+    ['vocabularies', '/admin/vocabulary-example-reuse', '113 → 115 例句沿用預覽'],
     ['manage-verbs', '/admin/manage-verbs', '不規則動詞管理'], ['speaking', '/admin/speaking-management', '口說學霸管理'],
     ['manage-announcements', '/admin/manage-announcements', '公佈欄管理'], ['categories', '/admin/categories', '前台排版管理']
   ] },
