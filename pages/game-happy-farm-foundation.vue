@@ -1,5 +1,5 @@
 <script setup>
-import { resolveVocabularyUnits } from '~/lib/vocabulary-catalog';
+import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { FARM_GAME_TYPE, withVillageLand, villageById } from '~/lib/happy-farm';
 import { CIVIC_FOUNDATIONS, CIVIC_SERVICE_MS, applyCivicAction, civicActionError, civicActiveStaff, civicCandidate, civicCapacity, civicLand, civicMarket, civicOperation, civicServiceCost } from '~/lib/happy-farm-civic-foundations';
@@ -37,7 +37,7 @@ function localPlotName(index) {
 async function loadLearning() {
   if (!studentId.value || !returnQuery.value.version || !returnQuery.value.volume || !returnQuery.value.unit) return;
   const { data, error } = await db.from('vocabularies').select('id,en_us,zh_tw')
-    .eq('version', returnQuery.value.version).eq('volume', returnQuery.value.volume).in('unit', resolveVocabularyUnits(returnQuery.value.unit)).limit(1000);
+    .eq('version', returnQuery.value.version).in('volume', resolveVocabularyVolumes(returnQuery.value.volume)).in('unit', resolveVocabularyUnits(returnQuery.value.unit)).limit(1000);
   if (!error) words.value = (data || []).filter(item => String(item.en_us || '').trim() && String(item.zh_tw || '').trim());
   try { const saved = JSON.parse(sessionStorage.getItem(learningKey.value) || 'null'); if (saved?.id && Array.isArray(saved.correct) && Array.isArray(saved.wrong)) session.value = saved; } catch {}
   if (!session.value) {

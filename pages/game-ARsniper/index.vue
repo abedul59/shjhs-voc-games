@@ -1,5 +1,5 @@
 <script setup>
-import { resolveVocabularyUnits } from '~/lib/vocabulary-catalog';
+import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { ref, onMounted, onUnmounted, computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
@@ -65,7 +65,7 @@ onMounted(async () => {
     return;
   }
   const { data, error } = await supabase.from('vocabularies')
-    .select('*').eq('version', version).eq('volume', volume).in('unit', resolveVocabularyUnits(unit));
+    .select('*').eq('version', version).in('volume', resolveVocabularyVolumes(volume)).in('unit', resolveVocabularyUnits(unit));
     
   if (error || !data || data.length === 0) {
     alert("載入單字失敗！");

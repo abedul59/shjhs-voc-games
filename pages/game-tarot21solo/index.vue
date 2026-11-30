@@ -1,5 +1,5 @@
 <script setup>
-import { resolveVocabularyUnits } from '~/lib/vocabulary-catalog';
+import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { ref, onMounted, onUnmounted, computed } from 'vue';
 
 useHead({
@@ -129,7 +129,7 @@ onMounted(async () => {
 
     const { version, volume, unit } = route.query;
     if (version && volume && unit) {
-      const { data } = await supabase.from('vocabularies').select('*').eq('version', version).eq('volume', volume).in('unit', resolveVocabularyUnits(unit));
+      const { data } = await supabase.from('vocabularies').select('*').eq('version', version).in('volume', resolveVocabularyVolumes(volume)).in('unit', resolveVocabularyUnits(unit));
       if (data && data.length >= 10) allWords.value = data.filter(v => v.en_us && v.en_us.replace(/[^a-zA-Z]/g, '').length > 0);
       else errorMsg.value = '⚠️ 該單元單字數量不足！';
     } else { errorMsg.value = '⚠️ 缺少單元參數！'; }

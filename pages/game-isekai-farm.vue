@@ -1,5 +1,5 @@
 <script setup>
-import { resolveVocabularyUnits } from '~/lib/vocabulary-catalog';
+import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { ISEKAI_ANIMALS, ISEKAI_AREAS, ISEKAI_BUILDINGS, ISEKAI_CROPS, ISEKAI_GAME_TYPE, ISEKAI_GENDERS, ISEKAI_PROFESSIONS, ISEKAI_RACES, ISEKAI_REGIONS, ISEKAI_REINCARNATION_COST, adjustedAnimalCost, adjustedAreaCost, adjustedBuildingCost, adjustedFeedCost, adjustedRegionCost, adjustedSalePrice, adjustedSeedPrice, animalById, applyIsekaiAction, areaById, buildingById, chooseIsekaiIdentity, cropById, freshIsekaiFarm, isekaiActionError, isekaiClimate, isekaiFrontierFieldCount, normalizeIsekaiFarm, professionById, raceById } from '~/lib/isekai-farm';
 import { FIELD_SHAPES, HOMESTEAD_SHAPE, LOCAL_LANDMARKS, MAP_TINTS, TERRITORY_SHAPES } from '~/lib/isekai-cartography';
@@ -664,7 +664,7 @@ onMounted(async () => {
   try {
     if (!await checkIsekaiAccess()) return;
     const { data, error } = await db.from('vocabularies').select('id,en_us,zh_tw')
-      .eq('version', lesson.version).eq('volume', lesson.volume).in('unit', resolveVocabularyUnits(lesson.unit)).limit(1000);
+      .eq('version', lesson.version).in('volume', resolveVocabularyVolumes(lesson.volume)).in('unit', resolveVocabularyUnits(lesson.unit)).limit(1000);
     if (error) throw error;
     words.value = (data || []).filter(word => String(word.en_us || '').trim() && String(word.zh_tw || '').trim());
     if (words.value.length < 2) { notice.value = '這個單元至少需要兩筆中英對照單字。'; return; }

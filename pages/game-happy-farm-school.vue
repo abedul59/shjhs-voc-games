@@ -1,5 +1,5 @@
 <script setup>
-import { resolveVocabularyUnits } from '~/lib/vocabulary-catalog';
+import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { computed, onMounted, ref } from 'vue';
 import { FARM_GAME_TYPE, withVillageLand, villageById } from '~/lib/happy-farm';
 import { SCHOOL_THEMES, schoolActiveStaff, schoolCandidate, schoolLevel } from '~/lib/happy-farm-private-school';
@@ -44,7 +44,7 @@ const canOperate = (action, payload = {}) => !busy.value && !quiz.value && !!far
 async function loadLearning() {
   if (!lesson.value.version || !lesson.value.volume || !lesson.value.unit || !studentId.value) return;
   const { data, error } = await db.from('vocabularies').select('id,en_us,zh_tw')
-    .eq('version', lesson.value.version).eq('volume', lesson.value.volume).in('unit', resolveVocabularyUnits(lesson.value.unit)).limit(1000);
+    .eq('version', lesson.value.version).in('volume', resolveVocabularyVolumes(lesson.value.volume)).in('unit', resolveVocabularyUnits(lesson.value.unit)).limit(1000);
   if (error) return;
   words.value = (data || []).filter(item => String(item.en_us || '').trim() && String(item.zh_tw || '').trim());
   try {
