@@ -4,13 +4,15 @@ import { farmLessonAllowed, farmPolicyTableMissing } from '~/lib/happy-farm-acce
 import { ALL_VOCAB_SCOPE, isVocabScopeAllowed, normalizeVocabScope } from '~/lib/vocab-scope-access';
 import { SCHOOL_HOURS_LABEL, isTaipeiSchoolHours } from '~/lib/school-hours-access';
 import { evaluateGameUnlockRule, unlockProgressText } from '~/lib/game-unlock-access';
-import { isNamedVocabularyVersion } from '~/lib/vocabulary-version-names';
+import { readVocabularyCatalog, visibleVocabularyVersion, visibleVocabularyUnit } from '~/lib/vocabulary-catalog';
+import { vocabularyVersionLabel } from '~/lib/vocabulary-version-names';
 
 const props = defineProps({ autoLogoutMinutes: { type: Number, default: 10 } });
 const supabase = useSupabaseClient();
 const studentCookie = useCookie('currentStudent');
 
 const vocabMenu = ref([]);
+const vocabularyCatalog = ref(null);
 const selectedGameType = ref('match'); 
 const selectedVersion = ref('');
 const selectedVolume = ref('');
@@ -155,25 +157,43 @@ const loadGameUnlockTasks = async () => {
 };
 
 const lessonAllowedForStudent = (lesson) => isVocabScopeAllowed(studentVocabScope.value, lesson);
+const menuVisible = (lesson) => visibleVocabularyVersion(lesson.version, vocabularyCatalog.value)
+  && visibleVocabularyUnit(lesson.unit, vocabularyCatalog.value)
+  && (lesson.unit !== 'B1全冊' || lesson.volume === 'B1');
 const clearDisallowedSelection = () => {
-  if (selectedVersion.value && !vocabMenu.value.some(item => item.version === selectedVersion.value && lessonAllowedForStudent(item))) {
+  if (selectedVersion.value && !vocabMenu.value.some(item => item.version === selectedVersion.value && menuVisible(item) && lessonAllowedForStudent(item))) {
     selectedVersion.value = ''; selectedVolume.value = ''; selectedUnit.value = '';
     return;
   }
-  if (selectedVolume.value && !vocabMenu.value.some(item => item.version === selectedVersion.value && item.volume === selectedVolume.value && lessonAllowedForStudent(item))) {
+  if (selectedVolume.value && !vocabMenu.value.some(item => item.version === selectedVersion.value && item.volume === selectedVolume.value && menuVisible(item) && lessonAllowedForStudent(item))) {
     selectedVolume.value = ''; selectedUnit.value = '';
     return;
   }
-  if (selectedUnit.value && !lessonAllowedForStudent({ version: selectedVersion.value, volume: selectedVolume.value, unit: selectedUnit.value })) {
+  if (selectedUnit.value && (!menuVisible({ version: selectedVersion.value, volume: selectedVolume.value, unit: selectedUnit.value }) || !lessonAllowedForStudent({ version: selectedVersion.value, volume: selectedVolume.value, unit: selectedUnit.value }))) {
     selectedUnit.value = '';
   }
 };
 
 onMounted(async () => {
-  const { data: vData } = await supabase.from('vocabularies').select('version, volume, unit').limit(10000);
-  if (vData) {
+  const vData = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase.from('vocabularies').select('version, volume, unit').order('id').range(from, from + 999);
+    if (error) break;
+    vData.push(...(data || []));
+    if (!data || data.length < 1000) break;
+  }
+  if (vData.length) {
     const uniqueMenu = [];
-    vData.forEach(item => { if (!isNamedVocabularyVersion(item.version) && !uniqueMenu.find(u => u.version === item.version && u.volume === item.volume && u.unit === item.unit)) uniqueMenu.push(item); });
+    const menuKeys = new Set();
+    vData.forEach(item => {
+      const key = `${item.version}\u0000${item.volume}\u0000${item.unit}`;
+      if (!menuKeys.has(key)) { menuKeys.add(key); uniqueMenu.push(item); }
+    });
+    for (const item of [...uniqueMenu]) {
+      if (item.unit !== 'U1' || !menuKeys.has(`${item.version}\u0000${item.volume}\u0000U2`)) continue;
+      uniqueMenu.push({ ...item, unit: 'U1+U2' });
+      if (item.volume === 'B1') uniqueMenu.push({ ...item, unit: 'B1全冊' });
+    }
     vocabMenu.value = uniqueMenu;
 
     if (typeof window !== 'undefined') {
@@ -195,6 +215,7 @@ onMounted(async () => {
   
   const { data: settings } = await supabase.from('system_settings').select('*').eq('id', 1).single();
   if (settings) {
+    vocabularyCatalog.value = readVocabularyCatalog(settings.locked_units);
     if (settings.disable_anon_login === true && studentCookie.value && studentCookie.value.isAnon) {
       alert('⚠️ 老師已關閉匿名登入功能！系統將強制為您登出，請使用正確的班級座號登入。');
       handleLogout();
@@ -254,6 +275,7 @@ onMounted(async () => {
       allow_play_end: settings.allow_play_end ? settings.allow_play_end.substring(0,5) : '23:59'
     };
   }
+  clearDisallowedSelection();
 
   if (studentCookie.value && !studentCookie.value.isAnon) {
     const { data: stuData, error: studentAccessError } = await supabase.from('students')
@@ -294,7 +316,7 @@ onMounted(async () => {
   setupIdleTracking(); resetIdleTimer();
 });
 
-const allowedVocabMenu = computed(() => vocabMenu.value.filter(lessonAllowedForStudent));
+const allowedVocabMenu = computed(() => vocabMenu.value.filter(item => menuVisible(item) && lessonAllowedForStudent(item)));
 const availableVersions = computed(() => [...new Set(allowedVocabMenu.value.map(item => item.version))].filter(Boolean));
 const availableVolumes = computed(() => [...new Set(allowedVocabMenu.value.filter(item => item.version === selectedVersion.value).map(item => item.volume))].filter(Boolean));
 const availableUnits = computed(() => [...new Set(allowedVocabMenu.value.filter(item => item.version === selectedVersion.value && item.volume === selectedVolume.value).map(item => item.unit))].filter(Boolean));
@@ -455,7 +477,7 @@ onUnmounted(() => { removeIdleTracking(); clearInterval(schoolHoursTimer); });
       <div v-if="!isNoUnitGame">
         <h3 style="margin-top: 30px;">📚 選擇挑戰單元</h3>
         <div v-if="availableVersions.length === 0" class="lock-banner mini">🔒 老師目前尚未開放可使用的教材版本或單元。</div>
-        <div class="form-group"><select v-model="selectedVersion" @change="onVersionChange" class="retro-input"><option value="" disabled>1. 版本...</option><option v-for="v in availableVersions" :key="v" :value="v">{{ v }}</option></select></div>
+        <div class="form-group"><select v-model="selectedVersion" @change="onVersionChange" class="retro-input"><option value="" disabled>1. 版本...</option><option v-for="v in availableVersions" :key="v" :value="v">{{ vocabularyVersionLabel(v) }}</option></select></div>
         <div class="form-group"><select v-model="selectedVolume" @change="onVolumeChange" class="retro-input" :disabled="!selectedVersion"><option value="" disabled>2. 冊數...</option><option v-for="vol in availableVolumes" :key="vol" :value="vol">{{ vol }}</option></select></div>
         <div class="form-group"><select v-model="selectedUnit" class="retro-input" :disabled="!selectedVolume"><option value="" disabled>3. 單元...</option><option v-for="u in availableUnits" :key="u" :value="u">{{ u }}</option></select></div>
       

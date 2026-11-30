@@ -9,6 +9,64 @@ const supabase = useSupabaseClient();
 const vocabularies = ref([]);
 const isLoading = ref(true);
 const isUploading = ref(false);
+const exampleImport = ref(null);
+const exampleImportError = ref('');
+const exampleImportBusy = ref(false);
+const normalizeExampleWord = value => String(value || '').toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z0-9]+/g, ' ').trim();
+const exampleAliases = { 'years old': 'year s old', 'sons': 'son', 'walls': 'wall', 'parents': 'parent', 'cookies': 'cookie', 'notebooks': 'notebook', 'sundays': 'sunday', 'months': 'month', 'tigers': 'tiger', 'zebras': 'zebra', 'monkeys': 'monkey', 'foxes': 'fox', 'bears': 'bear', 'studying': 'study', 'thinking': 'think', 'reporting': 'report', 'cleaning up': 'clean up', 'taking a picture': 'take a picture', 'shaking hands': 'shake hands' };
+const exampleWordKey = value => exampleAliases[normalizeExampleWord(value)] || normalizeExampleWord(value);
+
+const prepareExampleImport = file => {
+  exampleImport.value = null;
+  exampleImportError.value = '';
+  if (!file) return;
+  Papa.parse(file, {
+    header: true, skipEmptyLines: true,
+    complete: async results => {
+      const rows = results.data.filter(row => row.en_us && row.unit && row.example_en && row.example_zh);
+      if (!rows.length) { exampleImportError.value = 'CSV 需有 unit、en_us、example_en、example_zh 欄位。'; return; }
+      const books = [...new Set(rows.map(row => String(row.volume || selectedVolume.value).trim()))];
+      const dbRows = [];
+      for (const volume of books) {
+        for (let from = 0; ; from += 1000) {
+          const { data, error } = await supabase.from('vocabularies').select('id,volume,unit,en_us,example_en,example_zh')
+            .eq('version', selectedVersion.value).eq('volume', volume).order('id').range(from, from + 999);
+          if (error) { exampleImportError.value = error.message; return; }
+          dbRows.push(...(data || []));
+          if (!data || data.length < 1000) break;
+        }
+      }
+      const byKey = new Map();
+      for (const row of dbRows) {
+        const key = `${row.volume}|${row.unit}|${exampleWordKey(row.en_us)}`;
+        byKey.set(key, [...(byKey.get(key) || []), row]);
+      }
+      const updates = [], unmatched = [];
+      for (const row of rows) {
+        const key = `${String(row.volume || selectedVolume.value).trim()}|${String(row.unit).trim()}|${exampleWordKey(row.en_us)}`;
+        const matches = byKey.get(key) || [];
+        if (matches.length === 1) updates.push({ id: matches[0].id, word: row.en_us, unit: row.unit, example_en: String(row.example_en).trim(), example_zh: String(row.example_zh).trim() });
+        else unmatched.push(`${row.unit} ${row.en_us}${matches.length > 1 ? '（重複單字）' : ''}`);
+      }
+      exampleImport.value = { fileName: file.name, version: selectedVersion.value, updates, unmatched };
+    },
+    error: error => { exampleImportError.value = error.message; }
+  });
+};
+
+const applyExampleImport = async () => {
+  if (!exampleImport.value?.updates.length || exampleImportBusy.value) return;
+  if (exampleImport.value.version !== selectedVersion.value) { exampleImportError.value = '版本已變更，請重新選擇匯入檔。'; return; }
+  exampleImportBusy.value = true;
+  let done = 0;
+  for (const row of exampleImport.value.updates) {
+    const { error } = await supabase.from('vocabularies').update({ example_en: row.example_en, example_zh: row.example_zh }).eq('id', row.id);
+    if (error) { exampleImportError.value = `已更新 ${done} 筆；${row.unit} ${row.word} 失敗：${error.message}`; break; }
+    done++;
+  }
+  if (done === exampleImport.value.updates.length) { exampleImportError.value = `已更新 ${done} 筆例句。`; exampleImport.value = null; await fetchVocabularies(); }
+  exampleImportBusy.value = false;
+};
 
 // 畫面上的篩選器狀態
 const selectedVersion = ref('翰林');
@@ -226,6 +284,11 @@ const handleFileUpload = (event) => {
           <input type="file" @change="handleFileUpload" accept=".csv" style="display: none;" :disabled="isUploading" />
           {{ isUploading ? '匯入中...' : '📥 匯入CSV' }}
         </label>
+        <label class="retro-btn import-btn">
+          <input type="file" accept=".csv,text/csv" style="display:none" @change="prepareExampleImport($event.target.files[0]); $event.target.value = ''">
+          📖 匯入既有單字例句
+        </label>
+        <a class="retro-btn export-btn" href="/example-sentences/hanlin-115-b1-example-sentences.csv" download>下載翰林 115 B1 例句（196 筆）</a>
       </div>
     </div>
 
@@ -251,6 +314,17 @@ const handleFileUpload = (event) => {
           <option v-for="i in 10" :key="i" :value="`U${i}`">單元 {{ i }} (U{{ i }})</option>
         </select>
       </div>
+    </div>
+
+    <div v-if="exampleImport || exampleImportError" class="filters-panel retro-element" style="display:block">
+      <p v-if="exampleImportError">{{ exampleImportError }}</p>
+      <template v-if="exampleImport">
+        <h3>例句匯入預覽：{{ exampleImport.fileName }}</h3>
+        <p>目標版本：{{ vocabularyVersionLabel(exampleImport.version) }}；可更新 {{ exampleImport.updates.length }} 筆；未匹配 {{ exampleImport.unmatched.length }} 筆。</p>
+        <details v-if="exampleImport.unmatched.length"><summary>查看未匹配單字</summary><p>{{ exampleImport.unmatched.join('、') }}</p></details>
+        <p>匯入只更新既有單字的中英文例句，不會新增單字。請先確認目標版本。</p>
+        <button class="retro-btn import-btn" type="button" :disabled="exampleImportBusy || !exampleImport.updates.length" @click="applyExampleImport">{{ exampleImportBusy ? '更新中…' : '確認更新例句' }}</button>
+      </template>
     </div>
 
     <p v-if="isElementaryVersion">國小詞表使用獨立版本與 E1～E10 冊次。CSV 欄位請填 version、volume、unit、en_us、zh_tw；匯入前請核對出版社、冊次與中文釋義。</p>
