@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, onMounted, watch } from 'vue';
+import { computed, ref, onMounted, watch, nextTick } from 'vue';
 import Papa from 'papaparse';
 import { vocabularyVersionLabel } from '~/lib/vocabulary-version-names';
 
@@ -9,6 +9,7 @@ const supabase = useSupabaseClient();
 const vocabularies = ref([]);
 const isLoading = ref(true);
 const isUploading = ref(false);
+const vocabularyImportResult = ref('');
 const exampleImport = ref(null);
 const exampleImportError = ref('');
 const exampleImportBusy = ref(false);
@@ -182,17 +183,22 @@ const formData = ref({
 // 從資料庫載入單字列表
 const fetchVocabularies = async () => {
   isLoading.value = true;
+  const requestedVersion = selectedVersion.value;
+  const requestedVolume = selectedVolume.value;
+  const requestedUnit = selectedUnit.value;
   let query = supabase.from('vocabularies').select('*')
-    .eq('version', selectedVersion.value)
-    .eq('volume', selectedVolume.value)
-    .eq('unit', selectedUnit.value)
+    .eq('version', requestedVersion)
+    .eq('volume', requestedVolume)
+    .eq('unit', requestedUnit)
     .order('id', { ascending: true });
 
   const { data, error } = await query;
+  if (requestedVersion !== selectedVersion.value || requestedVolume !== selectedVolume.value || requestedUnit !== selectedUnit.value) return null;
   if (!error && data) {
     vocabularies.value = data;
   }
   isLoading.value = false;
+  return error ? null : data;
 };
 
 // 監聽篩選條件變化，自動重新載入
@@ -302,6 +308,7 @@ const handleFileUpload = (event) => {
   if (!file) return;
 
   isUploading.value = true;
+  vocabularyImportResult.value = '';
   Papa.parse(file, {
     header: true,
     skipEmptyLines: true,
@@ -326,9 +333,17 @@ const handleFileUpload = (event) => {
         if (error) {
           alert('匯入失敗：' + error.message);
         } else {
-          alert(`✅ 成功匯入 ${cleanData.length} 個單字！`);
-          fetchVocabularies(); 
-          fetchVersionOptions();
+          const destination = cleanData[0];
+          const destinations = new Set(cleanData.map(row => `${row.version}\u0000${row.volume}\u0000${row.unit}`));
+          versionOptions.value = [...new Set([...versionOptions.value, ...cleanData.map(row => row.version)])];
+          selectedVersion.value = destination.version;
+          await nextTick();
+          selectedVolume.value = destination.volume;
+          selectedUnit.value = destination.unit;
+          await nextTick();
+          const visibleRows = await fetchVocabularies();
+          vocabularyImportResult.value = `已匯入 ${cleanData.length} 筆至 ${destination.version}／${destination.volume}／${destination.unit}${destinations.size > 1 ? ` 等 ${destinations.size} 個位置` : ''}；目前顯示 ${visibleRows?.length ?? '讀取失敗'} 筆。`;
+          await fetchVersionOptions();
         }
       } else {
         alert('CSV 格式錯誤或沒有有效資料 (請確認表頭有 en_us 和 zh_tw)');
@@ -370,6 +385,8 @@ const handleFileUpload = (event) => {
         <NuxtLink class="retro-btn export-btn" to="/admin/vocabulary-example-reuse">比對 113 → 115 例句</NuxtLink>
       </div>
     </div>
+
+    <p v-if="vocabularyImportResult" role="status" class="filters-panel retro-element">{{ vocabularyImportResult }}</p>
 
     <div class="filters-panel retro-element">
       <div class="filter-group">
