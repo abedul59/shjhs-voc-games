@@ -58,20 +58,18 @@ const selectedSource = row => row.options.find(item => String(item.id) === Strin
 function exportReviewCsv() {
   if (!preview.value) return;
   const rows = [
-    ...preview.value.rows.map(row => {
-      const source = selectedSource(row);
-      return {
-        selected: row.selected ? '是' : '否', status: row.status,
+    ...preview.value.rows.flatMap(row => row.options.map((source, index) => ({
+        selected: row.selected && String(source.id) === String(row.sourceId) ? '是' : '否', status: row.status,
         target_volume: row.target.volume, target_unit: row.target.unit,
         en_us: row.target.en_us, target_zh_tw: row.target.zh_tw,
-        source_volume: source?.volume || '', source_unit: source?.unit || '', source_zh_tw: source?.zh_tw || '',
-        example_en: source?.example_en || '', example_zh: source?.example_zh || ''
-      };
-    }),
+        candidate: `${index + 1}/${row.options.length}`,
+        source_volume: source.volume, source_unit: source.unit, source_zh_tw: source.zh_tw,
+        example_en: source.example_en, example_zh: source.example_zh
+      }))),
     ...preview.value.unmatched.map(row => ({ selected: '否', status: row.status, target_volume: row.target.volume,
       target_unit: row.target.unit, en_us: row.target.en_us, target_zh_tw: row.target.zh_tw }))
   ];
-  const csv = '\uFEFF' + Papa.unparse(rows);
+  const csv = '\uFEFF' + Papa.unparse(rows, { columns: ['selected', 'status', 'target_volume', 'target_unit', 'en_us', 'target_zh_tw', 'candidate', 'source_volume', 'source_unit', 'source_zh_tw', 'example_en', 'example_zh'] });
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
   const link = document.createElement('a');
   link.href = url;
