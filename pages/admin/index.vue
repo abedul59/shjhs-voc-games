@@ -29,29 +29,29 @@ const teacherFeatures = computed(() => normalizeTeacherFeatureIds(
 ));
 const canUseFeature = (featureId) => isSuperAdmin.value || teacherFeatures.value.includes(featureId);
 const navigationGroups = computed(() => [
-  { title: '📊 學習報表與監控', links: [
+  { id: 'reports', title: '📊 學習報表與監控', links: [
     ['verb-mastery', '/admin/verb-mastery', '動詞變化精熟度分析'], ['records', '/admin/records', '紀錄報表'],
     ['stats', '/admin/stats', '對錯分析'], ['leaderboard', '/admin/leaderboard', '英雄榜'],
     ['grammar-stats', '/admin/grammar-stats', '學生文法答題分析'], ['exam-stats', '/admin/exam-stats', '會考單題數據分析'],
     ['exam-stats2', '/admin/exam-stats2', '會考題組數據分析'], ['live-activity', '/admin/live-activity', '學生動態與專注監控'],
     ['student-logs', '/admin/student-logs', '學生足跡'], ['logs', '/admin/logs', '登入紀錄'], ['teacher-logs', '/admin/teacher-logs', '教師足跡追蹤']
   ] },
-  { title: '📚 出題與題庫', links: [
+  { id: 'exams', title: '📚 出題與題庫', links: [
     ['automation', '/admin/automation-engineering', '自動化工程'], ['manage-grammar', '/admin/manage-grammar', '文法題庫管理'],
     ['import-exam', '/admin/import-exam', '會考題庫匯入'], ['manage-exam', '/admin/manage-exam', '會考單題題庫管理'],
     ['manage-exam2', '/admin/manage-exam2', '會考題組題庫管理']
   ] },
-  { title: '🔤 單字與教學內容', links: [
+  { id: 'vocabulary', title: '🔤 單字與教學內容', links: [
     ['vocabularies', '/admin/vocabularies', '編輯單字庫'], ['vocabularies', '/admin/vocabulary-version-reviewer', '單字版本差異比對'],
     ['manage-verbs', '/admin/manage-verbs', '不規則動詞管理'], ['speaking', '/admin/speaking-management', '口說學霸管理'],
     ['manage-announcements', '/admin/manage-announcements', '公佈欄管理'], ['categories', '/admin/categories', '前台排版管理']
   ] },
-  { title: '🎮 遊戲與學生', links: [
+  { id: 'games', title: '🎮 遊戲與學生', links: [
     ['students', '/admin/students', '學生名單管理'], ['access', '/admin/access', '遊戲權限與時間管理'],
     ['game-unlocks', '/admin/game-unlocks', '班級遊戲達標解鎖'], ['tarot-manager', '/admin/tarot-manager', '塔羅牌手動發放'],
     ['tenchi-manager', '/admin/tenchi-manager', '吞食天地兵法庫'], ['alchemy-characters', '/admin/alchemy-characters', '鍊金工房角色管理']
   ] },
-  { title: '⚙️ 系統管理', links: [
+  { id: 'system', title: '⚙️ 系統管理', links: [
     ['super', '/admin/teacher-features', '教師後台功能開放設定'], ['super', '/admin/teachers', '教師帳號與班級權限管理'],
     ['super', '/admin/law-exam', '管理員設定']
   ] }
@@ -251,7 +251,7 @@ const clearGhostRooms = async () => {
     </div>
     
     <div class="actions">
-      <section v-for="group in navigationGroups" :key="group.title" class="nav-group retro-element">
+      <section v-for="group in navigationGroups" :key="group.id" class="nav-group retro-element" :data-section="group.id">
         <h2>{{ group.title }}</h2>
         <div class="nav-buttons">
           <NuxtLink v-for="([id, path, label]) in group.links" :key="path" :to="path" class="retro-btn nav-btn">{{ label }}</NuxtLink>
@@ -281,11 +281,19 @@ const clearGhostRooms = async () => {
 </template>
 
 <style scoped>
-.nav-group { background: #e3f2fd; border: 2px solid #90caf9; border-radius: 8px; padding: 18px; }
-.nav-group h2 { margin: 0 0 14px; font-size: 1.2rem; color: #075985; }
+.nav-group { --tile-a:#4338ca; --tile-b:#4f46e5; --tile-c:#6366f1; --section-bg:#eef2ff; --section-border:#a5b4fc; --heading:#312e81; background:var(--section-bg); border:2px solid var(--section-border); border-radius:12px; padding:20px; box-shadow:0 4px 14px #33415518; }
+.nav-group[data-section='exams'] { --tile-a:#9a3412; --tile-b:#c2410c; --tile-c:#ea580c; --section-bg:#fff7ed; --section-border:#fdba74; --heading:#9a3412; }
+.nav-group[data-section='vocabulary'] { --tile-a:#0f766e; --tile-b:#0d9488; --tile-c:#087e8b; --section-bg:#f0fdfa; --section-border:#5eead4; --heading:#115e59; }
+.nav-group[data-section='games'] { --tile-a:#6d28d9; --tile-b:#7c3aed; --tile-c:#9333ea; --section-bg:#faf5ff; --section-border:#d8b4fe; --heading:#6b21a8; }
+.nav-group[data-section='system'] { --tile-a:#334155; --tile-b:#475569; --tile-c:#1e40af; --section-bg:#f1f5f9; --section-border:#94a3b8; --heading:#1e293b; }
+.nav-group h2 { margin:0 0 14px; font-size:1.2rem; color:var(--heading); }
 .nav-buttons { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
-.nav-btn { min-height: 52px; text-decoration: none; font-size: 1rem; padding: 10px 16px; background: #fff; color: #1e293b; box-shadow: 0 3px 0 #64748b; transition: 0.1s; }
-.nav-btn:hover { filter: brightness(1.1); }
+.nav-group .nav-btn { min-height:52px; text-decoration:none; font-size:1rem; padding:10px 16px; background:var(--tile-a); color:#fff; border:2px solid #ffffff55; box-shadow:0 4px 0 #0f172a55; transition:transform .15s,filter .15s,box-shadow .15s; }
+.nav-group .nav-btn:nth-child(3n+2) { background:var(--tile-b); }
+.nav-group .nav-btn:nth-child(3n) { background:var(--tile-c); }
+.nav-group .nav-btn:hover { filter:brightness(1.12); transform:translateY(-2px); }
+.nav-group .nav-btn:focus-visible { outline:3px solid #facc15; outline-offset:2px; }
+.nav-group[data-section='system'] button:last-child { background:#b91c1c; }
 .nav-btn:active { transform: translateY(4px); box-shadow: none; }
 
 .admin-container { min-height: 100vh; padding: 30px 20px; display: flex; flex-direction: column; align-items: center; }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeVocabularyRows, parseVocabularyText, compareVocabularyLists } from '../lib/vocabulary-version-diff.js';
+import { normalizeVocabularyRows, normalizeFixedVocabularyRows, parseVocabularyText, compareVocabularyLists } from '../lib/vocabulary-version-diff.js';
 
 test('parses book, unit, English and Chinese columns', () => {
   const result = normalizeVocabularyRows([
@@ -18,6 +18,28 @@ test('parses text with book and unit headings', () => {
   const result = parseVocabularyText('B2\nUnit 1\napple 蘋果\nbanana 香蕉');
   assert.equal(result.words.length, 2);
   assert.equal(result.words[1].unit, 'U1');
+});
+
+test('parses the publisher table when PDF text splits English and Chinese into adjacent lines', () => {
+  const result = parseVocabularyText('單字  詞性  解釋  冊次單元  字彙分類\nhandsome  (adj.)  1-1\n英俊的  應用字彙\nyear(s) old  1-1\n…歲  應用字彙\nabove  1-2\n(prep.)  ；  (adv.)  在…上方；在上方  應用字彙\nmoon  2-CF\n月亮  認識字彙');
+  assert.deepEqual(result.words, [
+    { volume: 'B1', unit: 'U1', en_us: 'handsome', zh_tw: '英俊的' },
+    { volume: 'B1', unit: 'U1', en_us: 'year(s) old', zh_tw: '…歲' },
+    { volume: 'B1', unit: 'U2', en_us: 'above', zh_tw: '在…上方；在上方' },
+    { volume: 'B2', unit: 'CF', en_us: 'moon', zh_tw: '月亮' }
+  ]);
+  assert.equal(result.skipped.length, 0);
+});
+
+test('fixed format detects duplicates and incomplete rows before comparison', () => {
+  const result = normalizeFixedVocabularyRows([
+    ['volume', 'unit', 'en_us', 'zh_tw'],
+    ['B1', 'U1', 'ice cream', '冰淇淋'],
+    ['B1', 'U1', 'ice cream', '冰'],
+    ['B1', 'U2', '', '空白']
+  ]);
+  assert.equal(result.words.length, 1);
+  assert.equal(result.errors.length, 2);
 });
 
 test('reports additions, missing entries, translation changes and moves', () => {
