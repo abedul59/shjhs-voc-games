@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, onMounted, watch } from 'vue';
 import Papa from 'papaparse';
+import { vocabularyVersionLabel } from '~/lib/vocabulary-version-names';
 
 definePageMeta({ middleware: 'auth' });
 const supabase = useSupabaseClient();
@@ -11,9 +12,23 @@ const isUploading = ref(false);
 
 // 畫面上的篩選器狀態
 const selectedVersion = ref('翰林');
+const versionOptions = ref(['康軒', '翰林', '南一', '康軒國小', '翰林國小']);
+const versionVolumes = ref({});
 const selectedVolume = ref('B4');
 const selectedUnit = ref('U1');
-const isElementaryVersion = computed(() => selectedVersion.value.endsWith('國小'));
+const isElementaryVersion = computed(() => versionVolumes.value[selectedVersion.value]?.some(volume => String(volume).startsWith('E')) || selectedVersion.value.includes('國小'));
+const fetchVersionOptions = async () => {
+  const versions = new Set(versionOptions.value);
+  const volumes = {};
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase.from('vocabularies').select('version,volume').order('id').range(from, from + 999);
+    if (error) break;
+    data?.forEach(row => { if (row.version) { versions.add(row.version); (volumes[row.version] ||= new Set()).add(row.volume); } });
+    if (!data || data.length < 1000) break;
+  }
+  versionOptions.value = [...versions];
+  versionVolumes.value = Object.fromEntries(Object.entries(volumes).map(([name, list]) => [name, [...list]]));
+};
 
 // 編輯或新增單字的表單資料 (🌟 已修正為 example_en 與 example_zh)
 const showModal = ref(false);
@@ -56,6 +71,7 @@ watch([selectedVersion, selectedVolume, selectedUnit], () => {
 
 onMounted(() => {
   fetchVocabularies();
+  fetchVersionOptions();
 });
 
 // 打開新增視窗
@@ -177,6 +193,7 @@ const handleFileUpload = (event) => {
         } else {
           alert(`✅ 成功匯入 ${cleanData.length} 個單字！`);
           fetchVocabularies(); 
+          fetchVersionOptions();
         }
       } else {
         alert('CSV 格式錯誤或沒有有效資料 (請確認表頭有 en_us 和 zh_tw)');
@@ -216,11 +233,7 @@ const handleFileUpload = (event) => {
       <div class="filter-group">
         <label>版本：</label>
         <select v-model="selectedVersion" class="retro-input">
-          <option value="康軒">康軒</option>
-          <option value="翰林">翰林</option>
-          <option value="南一">南一</option>
-          <option value="康軒國小">康軒國小 Wonder World</option>
-          <option value="翰林國小">翰林國小 Here We Go</option>
+          <option v-for="name in versionOptions" :key="name" :value="name">{{ vocabularyVersionLabel(name) }}</option>
         </select>
       </div>
       <div class="filter-group">

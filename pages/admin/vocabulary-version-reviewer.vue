@@ -1,11 +1,15 @@
 <script setup>
 import { computed, ref, onMounted } from 'vue';
 import Papa from 'papaparse';
-import { normalizeVocabularyRows, normalizeFixedVocabularyRows, parseVocabularyText, compareVocabularyLists } from '~/lib/vocabulary-version-diff';
+import { normalizeVocabularyRows, normalizeFixedVocabularyRows, parseVocabularyText, compareVocabularyByUnit } from '~/lib/vocabulary-version-diff';
+import { namedVocabularyVersion, vocabularyVersionLabel } from '~/lib/vocabulary-version-names';
 
 definePageMeta({ middleware: 'auth' });
 const supabase = useSupabaseClient();
 const version = ref('翰林');
+const versionOptions = ref(['翰林', '南一', '康軒', '翰林國小', '康軒國小']);
+const oldCopyName = ref('');
+const newCopyName = ref('');
 const edition = ref('');
 const fallbackVolume = ref('');
 const files = ref([]);
@@ -20,16 +24,17 @@ const dbWords = ref([]);
 const history = ref([]);
 const status = ref('');
 const busy = ref(false);
-const filter = ref('全部');
+const showSame = ref(false);
+const showAllUnits = ref(false);
 const scopedDbWords = computed(() => {
   if (scopeMode.value === 'all') return dbWords.value;
   const lessons = new Set(fileWords.value.map(row => `${row.volume}|${row.unit}`));
   return dbWords.value.filter(row => lessons.has(`${row.volume}|${row.unit}`));
 });
-const differences = computed(() => compareVocabularyLists(fileWords.value, scopedDbWords.value));
+const comparison = computed(() => compareVocabularyByUnit(fileWords.value, scopedDbWords.value));
+const visibleUnits = computed(() => comparison.value.units.filter(unit => showAllUnits.value || unit.added + unit.removed + unit.movedIn + unit.movedOut));
+const statusLabels = { same: '相同', added: '新增', removed: '舊版獨有', 'moved-in': '移入', 'moved-out': '移出' };
 const lessonCount = computed(() => new Set(fileWords.value.map(row => `${row.volume} ${row.unit}`)).size);
-const shown = computed(() => filter.value === '全部' ? differences.value : differences.value.filter(row => row.type === filter.value));
-const counts = computed(() => Object.fromEntries(['總表新增', '資料庫獨有', '釋義變更', '課次異動'].map(type => [type, differences.value.filter(row => row.type === type).length])));
 const hasCompleteScope = computed(() => fileWords.value.length && !skipped.value.length);
 const aiPrompt = '請把附件的出版社單字總表整理成 UTF-8 CSV。第一列固定為 volume,unit,en_us,zh_tw；每筆單字或片語一列。volume 使用 B1～B6（國小用 E1～E10），unit 使用 U1、U2 等，跨文化單元用 CF。保留原文英文拼字與中文釋義，去除詞性、字彙分類、頁碼；不要猜測或補上原文沒有的資料。相同單字出現在不同課次時保留各列；同冊同課同英文若有多個釋義，請合併到同一列。若欄位內有逗號或換行，請依 CSV 規則用雙引號包住。只輸出 CSV，不要 Markdown 標記。';
 const snapshotKey = 'vocabulary-version-reviewer-v1';
@@ -52,6 +57,17 @@ const readHistory = async () => {
   } catch { status.value = '瀏覽器無法讀取本機比對紀錄，請使用匯出功能備份。'; }
 };
 onMounted(readHistory);
+const loadVersionOptions = async () => {
+  const versions = new Set(versionOptions.value);
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase.from('vocabularies').select('version').order('id').range(from, from + 999);
+    if (error) return;
+    data?.forEach(row => { if (row.version) versions.add(row.version); });
+    if (!data || data.length < 1000) break;
+  }
+  versionOptions.value = [...versions];
+};
+onMounted(loadVersionOptions);
 
 const readFile = async file => {
   const ext = file.name.split('.').pop()?.toLowerCase();
@@ -127,7 +143,7 @@ const downloadTemplate = () => {
 const loadDatabase = async () => {
   const rows = [];
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await supabase.from('vocabularies').select('version,volume,unit,en_us,zh_tw').eq('version', version.value).order('id').range(from, from + 999);
+    const { data, error } = await supabase.from('vocabularies').select('id,version,volume,unit,en_us,zh_tw,example_en,example_zh').eq('version', version.value).order('id').range(from, from + 999);
     if (error) throw error;
     rows.push(...(data || []));
     if (!data || data.length < 1000) break;
@@ -184,7 +200,8 @@ const saveSnapshot = async () => {
   if (!fileWords.value.length) return;
   try {
     const db = await store();
-    const item = { id: crypto.randomUUID(), version: version.value, edition: edition.value.trim() || '未標示版次', date: new Date().toISOString(), files: sourceLabel.value, words: fileWords.value, counts: counts.value };
+    const item = { id: crypto.randomUUID(), version: version.value, edition: edition.value.trim() || '未標示版次', date: new Date().toISOString(), files: sourceLabel.value, words: fileWords.value,
+      counts: { added: comparison.value.addedWords, removed: comparison.value.removedWords, moved: comparison.value.movedWords } };
     await new Promise((resolve, reject) => {
       const request = db.transaction('snapshots', 'readwrite').objectStore('snapshots').put(item);
       request.onsuccess = resolve; request.onerror = () => reject(request.error);
@@ -192,7 +209,7 @@ const saveSnapshot = async () => {
     db.close(); await readHistory(); status.value = '已儲存本機快照。';
   } catch (error) { status.value = `儲存失敗：${error.message}`; }
 };
-const previousDifferences = entry => compareVocabularyLists(fileWords.value, entry.words);
+const previousDifferences = entry => compareVocabularyByUnit(fileWords.value, entry.words);
 const exportHistory = () => {
   const blob = new Blob([JSON.stringify(history.value, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
@@ -215,11 +232,50 @@ const importHistory = async event => {
   event.target.value = '';
 };
 const exportDifferences = () => {
-  const csv = Papa.unparse(differences.value.map(({ type, volume, unit, en_us, zh_tw, previous }) => ({ 差異: type, 冊次: volume, 課次: unit, 英文: en_us, 總表中文: zh_tw, 資料庫原值: previous })));
+  const csv = Papa.unparse(comparison.value.units.flatMap(unit => unit.rows.filter(row => row.status !== 'same').map(row => ({ 冊次: unit.volume, 課次: unit.unit, 舊版英文: row.old?.en_us || '', 新版英文: row.new?.en_us || '', 差異: row.status }))));
   const blob = new Blob(['\ufeff', csv], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a'); a.href = url; a.download = `${version.value}-單字差異.csv`; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+const saveNamedLibraries = async () => {
+  const oldName = oldCopyName.value.trim(), newName = newCopyName.value.trim();
+  if (!fileWords.value.length || !dbWords.value.length) { status.value = '請先完成總表與資料庫比對。'; return; }
+  if (!oldName || !newName || oldName.length > 60 || newName.length > 60 || new Set([namedVocabularyVersion(oldName), namedVocabularyVersion(newName), version.value]).size !== 3) {
+    status.value = '請填兩個不同且未超過 60 字的名稱，也不要與目前使用的版本同名。'; return;
+  }
+  busy.value = true;
+  const insertedIds = [];
+  try {
+    for (const name of [oldName, newName].map(namedVocabularyVersion)) {
+      const { data, error } = await supabase.from('vocabularies').select('id').eq('version', name).limit(1);
+      if (error) throw error;
+      if (data?.length) throw new Error(`「${name}」已存在，請換一個名稱。`);
+    }
+    if (!confirm(`將目前「${version.value}」的 ${dbWords.value.length} 筆複製為「${oldName}」，並把新總表 ${fileWords.value.length} 筆存為「${newName}」？\n原本「${version.value}」會保留，學生端仍使用原版本。`)) return;
+    const sources = [
+      { name: namedVocabularyVersion(oldName), rows: dbWords.value.map(({ volume, unit, en_us, zh_tw, example_en, example_zh }) => ({ volume, unit, en_us, zh_tw, example_en, example_zh })) },
+      { name: namedVocabularyVersion(newName), rows: fileWords.value.map(({ volume, unit, en_us, zh_tw }) => ({ volume, unit, en_us, zh_tw })) }
+    ];
+    for (const source of sources) {
+      for (let start = 0; start < source.rows.length; start += 200) {
+        const batch = source.rows.slice(start, start + 200).map(row => ({ ...row, version: source.name }));
+        const { data, error } = await supabase.from('vocabularies').insert(batch).select('id');
+        if (error) throw error;
+        insertedIds.push(...(data || []).map(row => row.id));
+        status.value = `正在儲存「${source.name}」：${Math.min(start + 200, source.rows.length)}／${source.rows.length}`;
+      }
+    }
+    await loadVersionOptions();
+    status.value = `已建立「${oldName}」與「${newName}」兩個命名單字庫；「${version.value}」保留供目前學生使用。`;
+  } catch (error) {
+    let rollbackError = '';
+    for (let start = 0; start < insertedIds.length; start += 200) {
+      const { error: rollback } = await supabase.from('vocabularies').delete().in('id', insertedIds.slice(start, start + 200));
+      if (rollback) rollbackError = rollback.message;
+    }
+    status.value = `另存失敗：${error.message}${rollbackError ? `；清理已新增資料也失敗：${rollbackError}` : '；已清理本次新增資料。'}`;
+  } finally { busy.value = false; }
 };
 const exportNormalized = () => {
   if (!fileWords.value.length) return;
@@ -235,7 +291,7 @@ const exportNormalized = () => {
   <main class="reviewer">
     <header><div><h1>🔤 單字版本差異比對</h1><p>上傳出版社總表，找出與目前單字庫的差異；此工具不會改動單字庫。</p></div><NuxtLink to="/admin">← 返回後台</NuxtLink></header>
     <section class="card controls">
-      <label>出版社版本<select v-model="version" @change="changeVersion"><option>翰林</option><option>南一</option><option>康軒</option><option>翰林國小</option><option>康軒國小</option></select></label>
+      <label>出版社版本<select v-model="version" @change="changeVersion"><option v-for="name in versionOptions" :key="name" :value="name">{{ vocabularyVersionLabel(name) }}</option></select></label>
       <label>檔案版次或學年度<input v-model="edition" placeholder="例如 115 學年度修訂版"></label>
       <label>冊次（總表未標示時）<select v-model="fallbackVolume"><option value="">由檔案辨識</option><option v-for="n in 6" :key="`B${n}`" :value="`B${n}`">B{{ n }}</option><option v-for="n in 10" :key="`E${n}`" :value="`E${n}`">E{{ n }}</option></select></label>
       <label>出版社總表<input type="file" multiple accept=".xls,.xlsx,.csv,.docx,.pdf" @change="chooseFiles"></label>
@@ -254,21 +310,51 @@ B1,U1,ice cream,冰淇淋</pre></details>
       <details v-if="fixedErrors.length" open class="notice"><summary>{{ fixedErrors.length }} 行需要修正</summary><ol><li v-for="(error, index) in fixedErrors.slice(0, 100)" :key="index">第 {{ error.line }} 行：{{ error.text }}</li></ol></details>
     </section>
     <p role="status">{{ status }}</p>
-    <section v-if="fileWords.length" class="card">
-      <div class="toolbar"><h2>與資料庫比對</h2><button @click="exportDifferences">匯出差異 CSV</button><button @click="saveSnapshot">儲存此次總表快照</button></div>
+    <section v-if="fileWords.length" class="card comparison">
+      <div class="toolbar"><h2>逐冊逐課比較</h2><button @click="exportDifferences">匯出差異 CSV</button><button @click="saveSnapshot">儲存此次總表快照</button></div>
       <p>比較來源：{{ sourceLabel.join('、') }}。已匯入 {{ fileWords.length }} 筆，涵蓋 {{ lessonCount }} 個冊課。</p>
-      <details><summary>預覽前 30 筆暫存單字</summary><button type="button" @click="exportNormalized">下載全部暫存單字 CSV</button><div class="scroll"><table><thead><tr><th>冊次</th><th>課次</th><th>英文</th><th>中文</th></tr></thead><tbody><tr v-for="(row, index) in fileWords.slice(0, 30)" :key="index"><td>{{ row.volume }}</td><td>{{ row.unit }}</td><td>{{ row.en_us }}</td><td>{{ row.zh_tw }}</td></tr></tbody></table></div></details>
+      <details><summary>預覽前 30 筆新單字</summary><button type="button" @click="exportNormalized">下載全部暫存單字 CSV</button><div class="scroll"><table><thead><tr><th>冊次</th><th>課次</th><th>英文</th><th>中文</th></tr></thead><tbody><tr v-for="(row, index) in fileWords.slice(0, 30)" :key="index"><td>{{ row.volume }}</td><td>{{ row.unit }}</td><td>{{ row.en_us }}</td><td>{{ row.zh_tw }}</td></tr></tbody></table></div></details>
       <label>比對範圍<select v-model="scopeMode"><option value="lessons">只比對匯入的冊課（適合部分總表）</option><option value="all">比對整個版本（確認上傳完整總表後使用）</option></select></label>
-      <p>總表新增 {{ counts['總表新增'] }}、資料庫獨有 {{ counts['資料庫獨有'] }}、釋義變更 {{ counts['釋義變更'] }}、課次異動 {{ counts['課次異動'] }}。</p>
-      <p v-if="!hasCompleteScope" class="notice">有 {{ skipped.length }} 行未辨識；資料庫獨有可能是漏讀，請先核對。</p>
-      <label>篩選<select v-model="filter"><option>全部</option><option>總表新增</option><option>資料庫獨有</option><option>釋義變更</option><option>課次異動</option></select></label>
-      <div class="scroll"><table><thead><tr><th>差異</th><th>冊／課</th><th>英文</th><th>總表中文</th><th>原值或原位置</th></tr></thead><tbody><tr v-for="(row, i) in shown" :key="i"><td>{{ row.type }}</td><td>{{ row.volume }} {{ row.unit }}</td><td>{{ row.en_us }}</td><td>{{ row.zh_tw }}</td><td>{{ row.previous }}</td></tr></tbody></table></div>
+      <div class="metrics"><div>舊版 <strong>{{ comparison.oldCount }}</strong> 個不同單字</div><div>新版 <strong>{{ comparison.newCount }}</strong> 個不同單字</div><div>新版多出 <strong>{{ comparison.addedWords }}</strong></div><div>舊版獨有 <strong>{{ comparison.removedWords }}</strong></div><div>換課 <strong>{{ comparison.movedWords }}</strong></div><div>合計變動 <strong>{{ comparison.totalChanged }}</strong></div></div>
+      <p class="hint">英文大小寫、空格與標點會略過；中文釋義差異不計入。換課表示同一單字出現在不同單元。</p>
+      <p v-if="!hasCompleteScope" class="notice">有 {{ skipped.length }} 行未辨識；請先核對原檔。</p>
+      <div class="comparison-tools"><label><input v-model="showSame" type="checkbox">顯示相同單字</label><label><input v-model="showAllUnits" type="checkbox">顯示沒有差異的單元</label></div>
+      <p v-if="!visibleUnits.length">所選範圍沒有單字增減或換課。</p>
+      <details v-for="unit in visibleUnits" :key="`${unit.volume}-${unit.unit}`" class="unit-diff" :open="unit.added + unit.removed + unit.movedIn + unit.movedOut > 0">
+        <summary>{{ unit.volume }} {{ unit.unit }}　舊 {{ unit.oldCount }}／新 {{ unit.newCount }}　新增 {{ unit.added }}、移除 {{ unit.removed }}、移入 {{ unit.movedIn }}、移出 {{ unit.movedOut }}</summary>
+        <div class="scroll"><table><thead><tr><th>原本單字庫</th><th>新總表</th><th>差異</th></tr></thead><tbody><tr v-for="row in unit.rows.filter(item => showSame || item.status !== 'same')" :key="row.key" :class="`status-${row.status}`"><td>{{ row.old?.en_us || '—' }}<small v-if="row.old">{{ row.old.zh_tw }}</small></td><td>{{ row.new?.en_us || '—' }}<small v-if="row.new">{{ row.new.zh_tw }}</small></td><td>{{ statusLabels[row.status] }}</td></tr></tbody></table></div>
+      </details>
       <details v-if="skipped.length"><summary>查看未辨識的 {{ skipped.length }} 行</summary><ol><li v-for="(row, i) in skipped.slice(0, 200)" :key="i">第 {{ row.line }} 行：{{ row.text }}</li></ol></details>
     </section>
-    <section class="card"><div class="toolbar"><h2>歷次總表快照</h2><button v-if="history.length" @click="exportHistory">備份紀錄 JSON</button><label>還原紀錄 JSON<input type="file" accept=".json" @change="importHistory"></label></div><p>快照保存在目前瀏覽器，可匯出備份及在其他電腦匯入。日期為上傳比對日期；實際改版時間請參考你輸入的版次或學年度。</p><p v-if="!history.length">尚無快照。</p><details v-for="entry in history" :key="entry.id"><summary>{{ new Date(entry.date).toLocaleString('zh-TW') }}　{{ entry.edition }}　{{ entry.words.length }} 筆</summary><p>檔案：{{ entry.files.join('、') }}</p><template v-if="fileWords.length"><p>目前上傳總表與此快照有 {{ previousDifferences(entry).length }} 筆差異。</p><div class="scroll"><table><thead><tr><th>差異</th><th>冊／課</th><th>英文</th><th>目前中文</th><th>舊版</th></tr></thead><tbody><tr v-for="(row, i) in previousDifferences(entry)" :key="i"><td>{{ row.type }}</td><td>{{ row.volume }} {{ row.unit }}</td><td>{{ row.en_us }}</td><td>{{ row.zh_tw }}</td><td>{{ row.previous }}</td></tr></tbody></table></div></template></details></section>
+    <section v-if="fileWords.length && dbWords.length" class="card named-libraries"><h2>另存新舊命名單字庫</h2><p>將目前資料庫複製成舊版名稱，把新總表另存成新版名稱。原本的「{{ version }}」保留，學生端目前使用的版本不會自動切換。</p><div class="name-fields"><label>原本單字庫的副本名稱<input v-model="oldCopyName" :placeholder="`${version} 114 舊版`"></label><label>新匯入單字庫名稱<input v-model="newCopyName" :placeholder="`${version} 115 新版`"></label></div><button :disabled="busy" @click="saveNamedLibraries">{{ busy ? '儲存中…' : '建立兩個命名單字庫' }}</button><p class="hint">請先確認新總表涵蓋預期冊課。命名版本可在「編輯單字庫」中查看與編輯。</p></section>
+    <section class="card"><div class="toolbar"><h2>歷次總表快照</h2><button v-if="history.length" @click="exportHistory">備份紀錄 JSON</button><label>還原紀錄 JSON<input type="file" accept=".json" @change="importHistory"></label></div><p>快照保存在目前瀏覽器，可匯出備份及在其他電腦匯入。日期為上傳比對日期；實際改版時間請參考你輸入的版次或學年度。</p><p v-if="!history.length">尚無快照。</p><details v-for="entry in history" :key="entry.id"><summary>{{ new Date(entry.date).toLocaleString('zh-TW') }}　{{ entry.edition }}　{{ entry.words.length }} 筆</summary><p>檔案：{{ entry.files.join('、') }}</p><template v-if="fileWords.length"><p>相較此快照：新增 {{ previousDifferences(entry).addedWords }}、舊版獨有 {{ previousDifferences(entry).removedWords }}、換課 {{ previousDifferences(entry).movedWords }} 個單字。</p></template></details></section>
   </main>
 </template>
 
 <style scoped>
-.reviewer{max-width:1100px;margin:25px auto;padding:20px;color:#1e293b;font-family:system-ui,'Noto Sans TC',sans-serif}.reviewer header,.toolbar{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}.reviewer h1{margin:0}.reviewer h2{margin:0;font-size:1.2rem}.reviewer a{color:#1d4ed8}.card{background:#fff;border:1px solid #cbd5e1;border-radius:12px;padding:20px;margin:18px 0;box-shadow:0 3px 10px #0001}.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;align-items:end}.controls label,.card label{display:grid;gap:6px;font-weight:700}.fixed-import{border-color:#67e8f9;background:#f0fdfa}.fixed-import .toolbar{justify-content:flex-start;margin:14px 0}.fixed-import .toolbar button{margin-left:0}.fixed-import textarea{box-sizing:border-box;width:100%;font:14px/1.5 ui-monospace,monospace}.fixed-import .paste{min-height:180px;margin:8px 0}.fixed-import .prompt{min-height:135px;margin-top:10px}.fixed-import pre{overflow:auto;background:#fff;padding:10px}.fixed-import>button{margin-top:12px}select,input,button{font:inherit;padding:9px;border-radius:6px;border:1px solid #94a3b8}button{background:#1d4ed8;color:#fff;border:0;cursor:pointer;font-weight:700}button:disabled{opacity:.6}.toolbar button{margin-left:auto}.notice{color:#b45309}.scroll{overflow:auto;max-height:480px}table{border-collapse:collapse;width:100%;min-width:600px;margin-top:12px}th,td{border-bottom:1px solid #e2e8f0;padding:7px;text-align:left}details{padding:10px 0;border-bottom:1px solid #e2e8f0}summary{cursor:pointer;font-weight:700}
+.reviewer{max-width:1100px;margin:25px auto;padding:20px;color:var(--text-main);font-family:system-ui,'Noto Sans TC',sans-serif}
+.reviewer header,.toolbar{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}
+.reviewer h1{margin:0}.reviewer h2{margin:0;font-size:1.2rem}.reviewer a{color:var(--text-main)}
+.card{background:var(--box-bg);border:var(--box-border-width) solid var(--border-color);border-radius:var(--radius-box);padding:20px;margin:18px 0;box-shadow:var(--shadow-box)}
+.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;align-items:end}
+.controls label,.card label{display:grid;gap:6px;font-weight:700}
+.fixed-import{background:var(--info-bg)}.named-libraries{background:var(--success-bg)}
+.fixed-import .toolbar{justify-content:flex-start;margin:14px 0}.fixed-import .toolbar button{margin-left:0}
+.fixed-import textarea{box-sizing:border-box;width:100%;font:14px/1.5 ui-monospace,monospace}
+.fixed-import .paste{min-height:180px;margin:8px 0}.fixed-import .prompt{min-height:135px;margin-top:10px}
+.fixed-import pre{overflow:auto;background:var(--box-bg);padding:10px}.fixed-import>button{margin-top:12px}
+select,input,textarea,button{font:inherit;padding:9px;border-radius:var(--radius-element);border:var(--border-width) solid var(--border-color)}
+select,input,textarea{background:var(--input-bg);color:var(--text-main)}
+button{background:var(--btn-primary-bg);color:var(--btn-primary-text);box-shadow:var(--shadow-btn);cursor:pointer;font-weight:700}button:disabled{opacity:.6;cursor:wait}
+.toolbar button{margin-left:auto}.notice{color:var(--danger-color)}.hint{color:var(--text-muted);font-size:.93rem}
+.scroll{overflow:auto;max-height:480px}table{border-collapse:collapse;width:100%;min-width:600px;margin-top:12px}
+th,td{border-bottom:1px solid var(--border-color);padding:9px;text-align:left;vertical-align:top}
+td small{display:block;color:var(--text-muted);font-size:.85em;margin-top:4px}
+details{padding:10px 0;border-bottom:1px solid var(--border-color)}summary{cursor:pointer;font-weight:700}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin:16px 0}.metrics>div{padding:12px;background:var(--tab-bg);border:1px solid var(--border-color);border-radius:var(--radius-element)}.metrics strong{display:block;font-size:1.5rem}
+.comparison-tools{display:flex;gap:20px;flex-wrap:wrap}.comparison-tools label{display:flex;align-items:center;gap:7px}
+.unit-diff{margin:10px 0;padding:10px;background:var(--box-bg);border:1px solid var(--border-color);border-radius:var(--radius-element)}
+.status-added,.status-moved-in{background:var(--success-bg)}.status-removed,.status-moved-out{background:var(--danger-bg)}
+.name-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin:14px 0}
+@media(max-width:650px){.reviewer{padding:12px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>

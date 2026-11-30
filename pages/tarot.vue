@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted, computed, watch } from 'vue';
 import { useRoute } from 'vue-router';
+import { isNamedVocabularyVersion } from '~/lib/vocabulary-version-names';
 
 const supabase = useSupabaseClient();
 const studentCookie = useCookie('currentStudent');
@@ -65,7 +66,7 @@ onMounted(async () => {
   }
 
   const { data: vData } = await supabase.from('vocabularies').select('version, volume, unit, en_us').order('id', { ascending: true });
-  if (vData) vocabularies.value = vData;
+  if (vData) vocabularies.value = vData.filter(row => !isNamedVocabularyVersion(row.version));
   
   const { data: records } = await supabase.from('game_records').select('version, volume, unit_played, score').eq('student_id', targetStudentId.value);
   if (records) gameRecords.value = records;

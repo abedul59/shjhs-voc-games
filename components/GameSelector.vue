@@ -4,6 +4,7 @@ import { farmLessonAllowed, farmPolicyTableMissing } from '~/lib/happy-farm-acce
 import { ALL_VOCAB_SCOPE, isVocabScopeAllowed, normalizeVocabScope } from '~/lib/vocab-scope-access';
 import { SCHOOL_HOURS_LABEL, isTaipeiSchoolHours } from '~/lib/school-hours-access';
 import { evaluateGameUnlockRule, unlockProgressText } from '~/lib/game-unlock-access';
+import { isNamedVocabularyVersion } from '~/lib/vocabulary-version-names';
 
 const props = defineProps({ autoLogoutMinutes: { type: Number, default: 10 } });
 const supabase = useSupabaseClient();
@@ -172,7 +173,7 @@ onMounted(async () => {
   const { data: vData } = await supabase.from('vocabularies').select('version, volume, unit').limit(10000);
   if (vData) {
     const uniqueMenu = [];
-    vData.forEach(item => { if (!uniqueMenu.find(u => u.version === item.version && u.volume === item.volume && u.unit === item.unit)) uniqueMenu.push(item); });
+    vData.forEach(item => { if (!isNamedVocabularyVersion(item.version) && !uniqueMenu.find(u => u.version === item.version && u.volume === item.volume && u.unit === item.unit)) uniqueMenu.push(item); });
     vocabMenu.value = uniqueMenu;
 
     if (typeof window !== 'undefined') {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeVocabularyRows, normalizeFixedVocabularyRows, parseVocabularyText, compareVocabularyLists } from '../lib/vocabulary-version-diff.js';
+import { normalizeVocabularyRows, normalizeFixedVocabularyRows, parseVocabularyText, compareVocabularyLists, compareVocabularyByUnit, normalizeHeadword } from '../lib/vocabulary-version-diff.js';
 
 test('parses book, unit, English and Chinese columns', () => {
   const result = normalizeVocabularyRows([
@@ -56,4 +56,29 @@ test('reports additions, missing entries, translation changes and moves', () => 
     { volume: 'B1', unit: 'U1', en_us: 'egg', zh_tw: '蛋' }
   ];
   assert.deepEqual(compareVocabularyLists(after, before).map(row => row.type).sort(), ['總表新增', '課次異動', '資料庫獨有', '釋義變更'].sort());
+});
+
+test('unit comparison ignores punctuation and translation, then counts actual word changes', () => {
+  const oldWords = [
+    { volume: 'B1', unit: 'U1', en_us: 'I see', zh_tw: '知道了' },
+    { volume: 'B1', unit: 'U1', en_us: 'year(s) old', zh_tw: '歲' },
+    { volume: 'B1', unit: 'U1', en_us: 'apple', zh_tw: '蘋果' },
+    { volume: 'B1', unit: 'U1', en_us: 'cat', zh_tw: '貓' }
+  ];
+  const newWords = [
+    { volume: 'B1', unit: 'U1', en_us: 'I see.', zh_tw: '我知道了。' },
+    { volume: 'B1', unit: 'U1', en_us: 'years old', zh_tw: '歲數' },
+    { volume: 'B1', unit: 'U2', en_us: 'apple', zh_tw: '蘋果' },
+    { volume: 'B1', unit: 'U1', en_us: 'dog', zh_tw: '狗' }
+  ];
+  const result = compareVocabularyByUnit(newWords, oldWords);
+  assert.deepEqual([result.addedWords, result.removedWords, result.movedWords, result.totalChanged], [1, 1, 1, 3]);
+  assert.equal(result.units[0].rows.filter(row => row.status === 'same').length, 2);
+  assert.equal(result.units[1].rows.find(row => row.new?.en_us === 'apple').status, 'moved-in');
+});
+
+test('word comparison keeps meaningful word boundaries', () => {
+  assert.equal(normalizeHeadword('Nice to meet you.'), normalizeHeadword('nice to meet you'));
+  assert.equal(normalizeHeadword('year(s) old'), normalizeHeadword('years old'));
+  assert.notEqual(normalizeHeadword('every day'), normalizeHeadword('everyday'));
 });

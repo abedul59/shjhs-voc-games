@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted, computed } from 'vue';
 import { rankDuels } from '~/lib/monopoly-duel';
+import { isNamedVocabularyVersion } from '~/lib/vocabulary-version-names';
 
 const supabase = useSupabaseClient();
 
@@ -31,7 +32,7 @@ onMounted(async () => {
   const { data: vData } = await supabase.from('vocabularies').select('version, volume, unit').limit(10000);
   if (vData) {
     const uniqueMenu = [];
-    vData.forEach(item => { if (!uniqueMenu.find(u => u.version === item.version && u.volume === item.volume && u.unit === item.unit)) uniqueMenu.push(item); });
+    vData.forEach(item => { if (!isNamedVocabularyVersion(item.version) && !uniqueMenu.find(u => u.version === item.version && u.volume === item.volume && u.unit === item.unit)) uniqueMenu.push(item); });
     vocabMenu.value = uniqueMenu;
   }
   if (fromMonopoly && (selectedUnit.value || verbMonopolyTypes.includes(selectedGameType.value))) await fetchLeaderboard();
