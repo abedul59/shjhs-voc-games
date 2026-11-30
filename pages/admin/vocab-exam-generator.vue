@@ -220,7 +220,7 @@ onMounted(async () => {
 <template>
   <AdminExamAccessGate v-if="!accessVerified" @verified="accessVerified = true" />
   <main v-else class="generator-page">
-    <header class="page-header"><div><h1>📝 單字會考出題器</h1><p>依課次多選單字範圍，產生與參考檔相同的 50 題 A4 題目卷及答案卷。</p></div><NuxtLink to="/admin">← 返回後台</NuxtLink></header>
+    <header class="page-header"><div><h1>📝 單字會考出題器</h1><p>依課次多選單字範圍，產生與參考檔相同的 50 題 A4 題目卷及答案卷。</p></div><NuxtLink to="/admin/automation-engineering">← 返回自動化工程</NuxtLink></header>
     <p v-if="message" class="message">{{ message }}</p>
 
     <section class="panel metadata-panel">

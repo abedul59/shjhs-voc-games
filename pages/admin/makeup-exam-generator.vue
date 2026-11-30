@@ -93,7 +93,7 @@ onMounted(async () => {
 <template>
   <AdminExamAccessGate v-if="!accessVerified" @verified="accessVerified = true" />
   <main v-else class="generator-page">
-    <header class="page-header"><div><h1>📝 補考出題器</h1><p>從選定課次平均抽取 20 個有英文例句的單字，產生四選一題目卷、正確答案卷及重排題庫卷。</p></div><NuxtLink to="/admin">← 返回後台</NuxtLink></header>
+    <header class="page-header"><div><h1>📝 補考出題器</h1><p>從選定課次平均抽取 20 個有英文例句的單字，產生四選一題目卷、正確答案卷及重排題庫卷。</p></div><NuxtLink to="/admin/automation-engineering">← 返回自動化工程</NuxtLink></header>
     <p v-if="message" class="message" role="status">{{ message }}</p>
     <section class="panel"><h2>一、標題與檔名</h2><div class="form-grid"><label>學校名稱<input v-model="metadata.schoolName"></label><label>學年度<input v-model="metadata.schoolYear"></label><label>學期<input v-model="metadata.semester"></label><label>年級<input v-model="metadata.grade"></label><label>考卷名稱<input v-model="metadata.examTitle"></label><label>下載檔名<input v-model="metadata.fileName"></label></div></section>
     <section class="panel"><div class="section-heading"><div><h2>二、選擇單字課次</h2><p>只統計英文例句中包含該單字的資料；20 題盡量平均分配，餘數依課次順序分配。</p></div><div><button type="button" @click="setFilteredLessons(true)">全選目前篩選</button><button type="button" @click="setFilteredLessons(false)">取消目前篩選</button></div></div>
