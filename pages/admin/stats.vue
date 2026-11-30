@@ -1,5 +1,6 @@
 <script setup>
 import { ref, onMounted, computed } from 'vue';
+import { isEnglishVocabularyStat } from '~/lib/english-word-stat';
 
 const supabase = useSupabaseClient();
 const isAdminCookie = useCookie('isAdmin');
@@ -86,6 +87,7 @@ const fetchStats = async () => {
     });
 
     const statsMap = {};
+    const includeWord = word => selectedGameType.value !== '單字方塊消消樂' || isEnglishVocabularyStat(word);
     const ensureWord = (w) => {
       if (!statsMap[w]) statsMap[w] = { word: w, correct: 0, wrong: 0, total_time: 0, time_count: 0 };
     };
@@ -97,11 +99,13 @@ const fetchStats = async () => {
       cw.forEach(w => { 
           // 🌟 智慧過濾：忽略 PvP 對戰紀錄留下的中文狀態文字
           if (w.includes('結果:') || w.includes('剩餘血量:') || w.includes('【勝】') || w.includes('【敗】') || w.includes('【逃】') || w.includes('【平】')) return;
+          if (!includeWord(w)) return;
           ensureWord(w); 
           statsMap[w].correct++; 
       });
       ww.forEach(w => { 
           if (w.includes('結果:') || w.includes('剩餘血量:') || w.includes('【勝】') || w.includes('【敗】') || w.includes('【逃】') || w.includes('【平】')) return;
+          if (!includeWord(w)) return;
           ensureWord(w); 
           statsMap[w].wrong++; 
       });
@@ -114,6 +118,7 @@ const fetchStats = async () => {
         if (typeof intervals === 'object') {
           Object.entries(intervals).forEach(([w, time]) => {
             if (w.includes('結果:') || w.includes('剩餘血量:')) return; // 防呆
+            if (!includeWord(w)) return;
             ensureWord(w);
             if (time && !isNaN(parseFloat(time))) {
               statsMap[w].total_time += parseFloat(time);
