@@ -1,6 +1,7 @@
 <script setup>
 import { ref } from 'vue';
 import { defaultTeacherFeatureIds, normalizeTeacherFeatureIds } from '~/lib/admin-feature-permissions';
+import { adminDailyPassword } from '~/lib/admin-daily-password';
 
 const supabase = useSupabaseClient();
 const password = ref('');
@@ -21,12 +22,8 @@ const handleLogin = async () => {
   errorMsg.value = '';
 
   try {
-    // 🌟 1. 動態密碼產生器 (YYMMDD) - 給「網站管理員」使用
-    const today = new Date();
-    const yy = String(today.getFullYear()).slice(-2); 
-    const mm = String(today.getMonth() + 1).padStart(2, '0'); 
-    const dd = String(today.getDate()).padStart(2, '0'); 
-    const adminPassword = yy + mm + dd;
+    // 網站管理員動態密碼：台灣日期 YYMMDD 加固定字尾。
+    const adminPassword = adminDailyPassword();
 
     if (password.value === adminPassword) {
       isAdmin.value = 'superadmin'; 

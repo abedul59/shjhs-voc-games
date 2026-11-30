@@ -1,13 +1,14 @@
 <script setup>
 import { ref } from 'vue';
+import { adminDailyPassword } from '~/lib/admin-daily-password';
 const emit = defineEmits(['verified']);
 const password = ref('');
 const error = ref('');
 const verify = () => {
-  const today = new Date();
-  const expected = `${String(today.getFullYear()).slice(-2)}${String(today.getMonth() + 1).padStart(2, '0')}${String(today.getDate()).padStart(2, '0')}`;
+  const expected = adminDailyPassword();
   if (password.value === expected) {
-    emit('verified', password.value);
+    // Existing regular-exam RPC functions still accept the date portion.
+    emit('verified', password.value.slice(0, 6));
     password.value = '';
   } else {
     password.value = '';
@@ -25,7 +26,7 @@ const verify = () => {
       <button type="submit">進入出題器</button>
     </form>
     <p v-if="error" role="alert">{{ error }}</p>
-    <NuxtLink to="/admin">返回後台</NuxtLink>
+    <NuxtLink to="/admin/automation-engineering">返回自動化工程</NuxtLink>
   </section>
 </template>
 

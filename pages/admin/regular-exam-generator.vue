@@ -987,7 +987,7 @@ onMounted(async () => {
 <template>
   <AdminExamAccessGate v-if="!accessVerified" @verified="unlockExam" />
   <main v-else class="builder-page">
-    <header class="page-header"><div><h1>📚 段考出題器</h1><p>依 B4 雙欄格式建立七、八、九年級題目卷及 A4 正確答案。</p></div><div class="page-header-links"><NuxtLink to="/admin/vocabulary-scope-reviewer">🔎 單字超範圍審題器</NuxtLink><NuxtLink to="/admin">← 返回後台</NuxtLink></div></header>
+    <header class="page-header"><div><h1>📚 段考出題器</h1><p>依 B4 雙欄格式建立七、八、九年級題目卷及 A4 正確答案。</p></div><div class="page-header-links"><NuxtLink to="/admin/vocabulary-scope-reviewer">🔎 單字超範圍審題器</NuxtLink><NuxtLink to="/admin/automation-engineering">← 返回自動化工程</NuxtLink></div></header>
     <p v-if="message" class="message">{{ message }}</p>
 
     <section class="panel draft-panel">

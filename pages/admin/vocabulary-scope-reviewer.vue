@@ -6,6 +6,7 @@ import { formatVocabularyGlossary, listInScopeVocabulary, lookupVocabularyMeanin
 definePageMeta({ middleware: 'auth' });
 
 const supabase = useSupabaseClient();
+const accessVerified = ref(false);
 const allVocabulary = ref([]);
 const loading = ref(true);
 const processingImage = ref(false);
@@ -186,8 +187,9 @@ onMounted(async () => {
 </script>
 
 <template>
-  <main class="reviewer-page">
-    <header class="page-header"><div><h1>🔎 英文單字超出範圍審題器</h1><p>貼入文章、題目、選項或截圖，依考試範圍檢查單字。</p></div><nav><NuxtLink to="/admin/regular-exam-generator">段考出題器</NuxtLink><NuxtLink to="/admin">返回後台</NuxtLink></nav></header>
+  <AdminExamAccessGate v-if="!accessVerified" @verified="accessVerified = true" />
+  <main v-else class="reviewer-page">
+    <header class="page-header"><div><h1>🔎 英文單字超出範圍審題器</h1><p>貼入文章、題目、選項或截圖，依考試範圍檢查單字。</p></div><nav><NuxtLink to="/admin/regular-exam-generator">段考出題器</NuxtLink><NuxtLink to="/admin/automation-engineering">返回自動化工程</NuxtLink></nav></header>
     <p v-if="status" class="status" role="status">{{ status }}</p>
     <section class="card"><h2>一、選擇考試單字範圍</h2><p v-if="loading">正在載入單字題庫……</p><template v-else><div class="scope-controls"><label>版本<select v-model="selectedVersion"><option value="">請選擇版本</option><option v-for="version in versions" :key="version" :value="version">{{ version }}</option></select></label><label><input v-model="scopeMode" type="radio" value="cumulative"> 從 B1 累積至指定課</label><label><input v-model="scopeMode" type="radio" value="manual"> 逐課勾選終點</label><select v-if="scopeMode === 'cumulative'" v-model="endLesson" :disabled="!selectedVersion"><option value="">選擇本次考試最後一課</option><option v-for="lesson in versionLessons" :key="lesson.key" :value="lesson.key">{{ lesson.volume }} {{ lesson.unit }}（{{ lesson.count }}）</option></select></div><div v-if="scopeMode === 'manual' && selectedVersion" class="lesson-grid"><label v-for="lesson in versionLessons" :key="lesson.key"><input v-model="selectedLessons" type="checkbox" :value="lesson.key"> {{ lesson.volume }} {{ lesson.unit }}（{{ lesson.count }}）</label></div><p class="scope-summary">已納入 {{ scopeKeys.length }} 課、{{ inScopeWords.length }} 筆單字；同版本從 B1 起累積至所選課次。</p><p v-if="missingFirstBook" class="warning">此版本的 B1 單字題庫尚未載入，累積範圍可能不完整。</p></template></section>
 
