@@ -215,7 +215,7 @@ onMounted(async () => {
   const { data: s } = await supabase.from('system_settings').select('*').eq('id', 1).single();
   if (s) {
     const catalog = readVocabularyCatalog(s.locked_units);
-    vocabularyCatalog.value = catalog || { versions: [...new Set(vocabMenu.value.map(item => item.version))].filter(version => !isNamedVocabularyVersion(version)), ranges: [] };
+    vocabularyCatalog.value = catalog || { versions: [...new Set(vocabMenu.value.map(item => item.version))].filter(version => !isNamedVocabularyVersion(version)), ranges: [...RANGE_OPTIONS] };
     gameCategories.value = normalizeGameCategories(s.game_categories);
     studentNumberSchemaAvailable.value = Object.prototype.hasOwnProperty.call(s, 'student_number_login_enabled');
     settings.value.disabled_games = s.disabled_games || []; settings.value.locked_units = s.locked_units || [];
@@ -415,12 +415,12 @@ const saveStudentAccess = async () => {
 
         <div class="admin-card">
           <h3>📚 學生可選版本與考試範圍</h3>
-          <p>勾選後，學生首頁才會顯示該版本或範圍。複合範圍直接讀取原課單字；B1 全冊只顯示於 B1。</p>
+          <p>勾選後，學生首頁才會顯示該版本或範圍。U1＋U2 等組合會套用到每一冊；全冊與跨冊範圍直接讀取原課單字。</p>
           <div class="catalog-grid">
             <label v-for="version in availableVersions" :key="version"><input v-model="vocabularyCatalog.versions" type="checkbox" :value="version"> {{ version }}</label>
           </div>
           <div class="catalog-grid">
-            <label v-for="range in RANGE_OPTIONS" :key="range"><input v-model="vocabularyCatalog.ranges" type="checkbox" :value="range"> {{ range }}{{ range === 'U1+U2' ? '（第一次段考）' : '' }}</label>
+            <label v-for="range in RANGE_OPTIONS" :key="range"><input v-model="vocabularyCatalog.ranges" type="checkbox" :value="range"> {{ range }}{{ range === 'U1+U2' ? '（第一次段考）' : range.endsWith('全冊') ? '' : range.startsWith('U') ? '（單冊課次）' : '（跨冊全冊）' }}</label>
           </div>
           <small>變更後請按右上角「儲存全域設定」。原有單課仍可選擇。</small>
         </div>

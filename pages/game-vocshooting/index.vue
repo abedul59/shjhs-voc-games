@@ -49,7 +49,7 @@
 </template>
 
 <script setup>
-import { resolveVocabularyUnits } from '~/lib/vocabulary-catalog';
+import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 // ✨ 引入 nextTick，確保畫面長出來後才生成標靶
 import { ref, computed, onUnmounted, nextTick } from 'vue';
 
@@ -80,7 +80,7 @@ const startShootingGame = async () => {
   
   const { version, volume, unit } = route.query;
   let query = supabase.from('vocabularies').select('id, en_us, zh_tw');
-  if (version && volume && unit) query = query.eq('version', version).eq('volume', volume).in('unit', resolveVocabularyUnits(unit));
+  if (version && volume && unit) query = query.eq('version', version).in('volume', resolveVocabularyVolumes(volume)).in('unit', resolveVocabularyUnits(unit));
   else query = query.limit(50); 
 
   const { data, error } = await query;

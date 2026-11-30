@@ -1,5 +1,5 @@
 <script setup>
-import { resolveVocabularyUnits } from '~/lib/vocabulary-catalog';
+import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { prepareEnglishUtterance } from '~/utils/englishSpeech';
 import { ref, onMounted, onUnmounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -35,7 +35,7 @@ onMounted(async () => {
     .from('vocabularies')
     .select('*')
     .eq('version', version)
-    .eq('volume', volume)
+    .in('volume', resolveVocabularyVolumes(volume))
     .in('unit', resolveVocabularyUnits(unit))
     .order('id', { ascending: true });
 

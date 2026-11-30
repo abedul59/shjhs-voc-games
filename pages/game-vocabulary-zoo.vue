@@ -1,5 +1,5 @@
 <script setup>
-import { resolveVocabularyUnits } from '~/lib/vocabulary-catalog';
+import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ZOO_ANIMALS, ZOO_FEEDS, ZOO_STAFF_TASKS, ZOO_TOOLS, ZOO_HEIGHT, ZOO_WIDTH, advanceZooDay, createZoo, upgradeZooMap, zooAdopt, zooAnimal, zooAssignStaff, zooBiome, zooBuild, zooBuyFeed, zooCare, zooDismissStaff, zooFeed, zooHabitatCapacity, zooHabitatHome, zooHabitatTiles, zooHireStaff, zooMetrics, zooReleaseAnimal, zooSetStaffTask, zooStaffCandidate, zooStaffMarket, zooStaffShiftTick, zooStaffWage, zooTool, zooTourRoute } from '~/lib/vocabulary-zoo';
 import { playZooAnimalCall } from '~/lib/zoo-animal-audio';
@@ -259,7 +259,7 @@ onMounted(async () => {
   animalArtStyle.value = localStorage.getItem('shjhs-zoo-animal-art-style') === 'raised' ? 'raised' : 'classic';
   soundEnabled.value = localStorage.getItem('shjhs-zoo-animal-sound') !== 'off';
   if (!lesson.version || !lesson.volume || !lesson.unit) { loading.value = false; notice.value = '請先在首頁選擇課本、冊次與單元。'; return; }
-  const { data, error } = await db.from('vocabularies').select('en_us,zh_tw').eq('version', lesson.version).eq('volume', lesson.volume).in('unit', resolveVocabularyUnits(lesson.unit)).limit(1000);
+  const { data, error } = await db.from('vocabularies').select('en_us,zh_tw').eq('version', lesson.version).in('volume', resolveVocabularyVolumes(lesson.volume)).in('unit', resolveVocabularyUnits(lesson.unit)).limit(1000);
   if (disposed) return;
   loading.value = false;
   if (error) { notice.value = `單字載入失敗：${error.message}`; return; }

@@ -1,5 +1,5 @@
 <script setup>
-import { resolveVocabularyUnits } from '~/lib/vocabulary-catalog';
+import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { ref, onMounted, onUnmounted, computed } from 'vue';
 
 // 鎖死瀏覽器的預設縮放與滾動，進入原生 APP 級別的鎖定
@@ -101,7 +101,7 @@ onMounted(async () => {
     const { version, volume, unit } = route.query;
     if (version && volume && unit) {
       const { data } = await supabase.from('vocabularies')
-        .select('*').eq('version', version).eq('volume', volume).in('unit', resolveVocabularyUnits(unit));
+        .select('*').eq('version', version).in('volume', resolveVocabularyVolumes(volume)).in('unit', resolveVocabularyUnits(unit));
       if (data && data.length > 0) words.value = data.filter(v => v.en_us && v.en_us.replace(/[^a-zA-Z]/g, '').length >= 4);
     }
     if (words.value.length === 0) words.value = [{ en_us: 'apple', zh_tw: '蘋果' }, { en_us: 'banana', zh_tw: '香蕉' }];

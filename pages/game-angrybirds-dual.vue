@@ -1,5 +1,5 @@
 <script setup>
-import { resolveVocabularyUnits } from '~/lib/vocabulary-catalog';
+import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { prepareEnglishUtterance } from '~/utils/englishSpeech';
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue';
 
@@ -487,7 +487,7 @@ onMounted(async () => {
     settings.target = clampSetting(config.pvp_target_score, 5, 1, 10);
     settings.maxEscapes = clampSetting(config.pvp_max_escapes, 20, 0, 100);
     const { data: vocab, error: vocabError } = await db.from('vocabularies').select('en_us,zh_tw')
-      .eq('version', lesson.version).eq('volume', lesson.volume).in('unit', resolveVocabularyUnits(lesson.unit));
+      .eq('version', lesson.version).in('volume', resolveVocabularyVolumes(lesson.volume)).in('unit', resolveVocabularyUnits(lesson.unit));
     if (vocabError) throw vocabError;
     words.value = (vocab || []).filter(item => item.en_us && item.zh_tw && item.en_us.replace(/[^a-zA-Z]/g, '').length >= 3);
     if (!words.value.length) throw new Error('本課沒有可射擊的單字，請選擇其他課程。');

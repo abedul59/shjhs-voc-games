@@ -1,5 +1,5 @@
 <script setup>
-import { resolveVocabularyUnits } from '~/lib/vocabulary-catalog';
+import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import taiwanRail from '~/data/railway-taiwan.json';
 import japanIndex from '~/data/railway-japan-index.json';
@@ -823,7 +823,7 @@ onMounted(async () => {
   }
   try {
     const { data, error } = await db.from('vocabularies').select('id,en_us,zh_tw')
-      .eq('version', lesson.version).eq('volume', lesson.volume).in('unit', resolveVocabularyUnits(lesson.unit)).limit(500);
+      .eq('version', lesson.version).in('volume', resolveVocabularyVolumes(lesson.volume)).in('unit', resolveVocabularyUnits(lesson.unit)).limit(500);
     if (error) throw error;
     words.value = (data || []).filter(word => word.en_us?.trim() && word.zh_tw?.trim());
     message.value = words.value.length >= 2

@@ -1,5 +1,5 @@
 <script setup>
-import { resolveVocabularyUnits } from '~/lib/vocabulary-catalog';
+import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { ref, onMounted, computed, onUnmounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
@@ -34,7 +34,7 @@ onMounted(async () => {
   
   const { data } = await supabase.from('vocabularies')
     .select('*')
-    .eq('version', version).eq('volume', volume).in('unit', resolveVocabularyUnits(unit));
+    .eq('version', version).in('volume', resolveVocabularyVolumes(volume)).in('unit', resolveVocabularyUnits(unit));
 
   if (!data || data.length < 4) {
     alert(`題庫單字不足 (目前僅 ${data?.length || 0} 個)，無法進行選擇題！請先確認是否有匯入單字。`);

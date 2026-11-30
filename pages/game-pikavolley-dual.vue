@@ -1,5 +1,5 @@
 <script setup>
-import { resolveVocabularyUnits } from '~/lib/vocabulary-catalog';
+import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
 
 useHead({ meta: [{ name: 'viewport', content: 'width=device-width, initial-scale=1, viewport-fit=cover' }] });
@@ -541,7 +541,7 @@ onMounted(async () => {
     config.blanks = Math.floor(positive(settings.pikavolley_blank_count, 3, 1, 10));
     config.penalty = positive(settings.pikavolley_penalty, 5, 0, 50);
     config.maxEscapes = Math.floor(positive(settings.pvp_max_escapes, 20, 0, 100));
-    const { data: vocab, error: wordError } = await db.from('vocabularies').select('en_us,zh_tw').eq('version', lesson.version).eq('volume', lesson.volume).in('unit', resolveVocabularyUnits(lesson.unit));
+    const { data: vocab, error: wordError } = await db.from('vocabularies').select('en_us,zh_tw').eq('version', lesson.version).in('volume', resolveVocabularyVolumes(lesson.volume)).in('unit', resolveVocabularyUnits(lesson.unit));
     if (wordError) throw wordError;
     words.value = (vocab || []).filter(item => item.en_us && item.zh_tw && item.en_us.replace(/[^a-zA-Z]/g, '').length >= 1);
     if (!words.value.length) throw new Error('本課沒有可用單字，請選擇其他課程。');

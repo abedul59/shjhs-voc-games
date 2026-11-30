@@ -4,7 +4,7 @@ import { farmLessonAllowed, farmPolicyTableMissing } from '~/lib/happy-farm-acce
 import { ALL_VOCAB_SCOPE, isVocabScopeAllowed, normalizeVocabScope } from '~/lib/vocab-scope-access';
 import { SCHOOL_HOURS_LABEL, isTaipeiSchoolHours } from '~/lib/school-hours-access';
 import { evaluateGameUnlockRule, unlockProgressText } from '~/lib/game-unlock-access';
-import { readVocabularyCatalog, visibleVocabularyVersion, visibleVocabularyUnit } from '~/lib/vocabulary-catalog';
+import { UNIT_RANGES, VOLUME_RANGES, readVocabularyCatalog, resolveVocabularyUnits, resolveVocabularyVolumes, visibleVocabularyVersion, visibleVocabularyUnit } from '~/lib/vocabulary-catalog';
 import { vocabularyVersionLabel } from '~/lib/vocabulary-version-names';
 
 const props = defineProps({ autoLogoutMinutes: { type: Number, default: 10 } });
@@ -158,8 +158,8 @@ const loadGameUnlockTasks = async () => {
 
 const lessonAllowedForStudent = (lesson) => isVocabScopeAllowed(studentVocabScope.value, lesson);
 const menuVisible = (lesson) => visibleVocabularyVersion(lesson.version, vocabularyCatalog.value)
-  && visibleVocabularyUnit(lesson.unit, vocabularyCatalog.value)
-  && (lesson.unit !== 'B1全冊' || lesson.volume === 'B1');
+  && visibleVocabularyUnit(lesson.unit, vocabularyCatalog.value, lesson.volume)
+  && (!/^B[1-6]全冊$/.test(lesson.unit) || lesson.unit === `${lesson.volume}全冊`);
 const clearDisallowedSelection = () => {
   if (selectedVersion.value && !vocabMenu.value.some(item => item.version === selectedVersion.value && menuVisible(item) && lessonAllowedForStudent(item))) {
     selectedVersion.value = ''; selectedVolume.value = ''; selectedUnit.value = '';
@@ -189,10 +189,23 @@ onMounted(async () => {
       const key = `${item.version}\u0000${item.volume}\u0000${item.unit}`;
       if (!menuKeys.has(key)) { menuKeys.add(key); uniqueMenu.push(item); }
     });
-    for (const item of [...uniqueMenu]) {
-      if (item.unit !== 'U1' || !menuKeys.has(`${item.version}\u0000${item.volume}\u0000U2`)) continue;
-      uniqueMenu.push({ ...item, unit: 'U1+U2' });
-      if (item.volume === 'B1') uniqueMenu.push({ ...item, unit: 'B1全冊' });
+    const versionsAndBooks = new Map();
+    for (const item of uniqueMenu) {
+      if (/^B[1-6]$/.test(item.volume) && /^U\d+$/.test(item.unit)) versionsAndBooks.set(`${item.version}\u0000${item.volume}`, item);
+    }
+    for (const item of versionsAndBooks.values()) {
+      for (const range of UNIT_RANGES) {
+        if (range.split('+').every(unit => menuKeys.has(`${item.version}\u0000${item.volume}\u0000${unit}`))) uniqueMenu.push({ ...item, unit: range });
+      }
+      uniqueMenu.push({ ...item, unit: `${item.volume}全冊` });
+    }
+    for (const [version] of new Map(uniqueMenu.map(item => [item.version, item]))) {
+      for (const range of VOLUME_RANGES) {
+        const [first, second] = range.split('+');
+        if (versionsAndBooks.has(`${version}\u0000${first}`) && versionsAndBooks.has(`${version}\u0000${second}`)) {
+          uniqueMenu.push({ version, volume: range, unit: '全冊' });
+        }
+      }
     }
     vocabMenu.value = uniqueMenu;
 
@@ -345,7 +358,10 @@ const isTimeAllowed = computed(() => {
 
 const isUnitLocked = computed(() => {
   if (!selectedVersion.value || !selectedVolume.value || !selectedUnit.value) return false;
-  return accessSettings.value.locked_units.includes(`${selectedVersion.value}|${selectedVolume.value}|${selectedUnit.value}`);
+  const locks = accessSettings.value.locked_units;
+  if (locks.includes(`${selectedVersion.value}|${selectedVolume.value}|${selectedUnit.value}`)) return true;
+  return resolveVocabularyVolumes(selectedVolume.value).some(volume => resolveVocabularyUnits(selectedUnit.value)
+    .some(unit => locks.includes(`${selectedVersion.value}|${volume}|${unit}`)));
 });
 
 const checkGameDisabled = (gameId) => {

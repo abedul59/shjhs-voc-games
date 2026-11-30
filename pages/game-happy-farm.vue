@@ -1,5 +1,5 @@
 <script setup>
-import { resolveVocabularyUnits } from '~/lib/vocabulary-catalog';
+import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import {
   CROP_PRODUCTS, FARM_CROPS, FARM_DISTRICTS, FARM_FERTILIZER_COST, FARM_GAME_TYPE, XINHUA_VILLAGE_IDS,
@@ -1102,7 +1102,7 @@ onMounted(async () => {
   try {
     if (!await checkFarmAccess()) return;
     const { data, error } = await db.from('vocabularies').select('id,en_us,zh_tw')
-      .eq('version', lesson.version).eq('volume', lesson.volume).in('unit', resolveVocabularyUnits(lesson.unit)).limit(1000);
+      .eq('version', lesson.version).in('volume', resolveVocabularyVolumes(lesson.volume)).in('unit', resolveVocabularyUnits(lesson.unit)).limit(1000);
     if (error) throw error;
     words.value = (data || []).filter(item => String(item.en_us || '').trim() && String(item.zh_tw || '').trim());
     if (words.value.length < 2) { notice.value = '這個單元需要至少兩筆中英對照單字，請改選其他單元。'; return; }

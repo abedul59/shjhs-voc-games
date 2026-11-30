@@ -1,5 +1,5 @@
 <script setup>
-import { resolveVocabularyUnits } from '~/lib/vocabulary-catalog';
+import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { prepareEnglishUtterance } from '~/utils/englishSpeech';
 import { ref, onMounted, onUnmounted, computed } from 'vue';
 
@@ -117,7 +117,7 @@ onMounted(async () => {
 
     const { data, error } = await supabase.from('vocabularies')
       .select('*')
-      .eq('version', version).eq('volume', volume).in('unit', resolveVocabularyUnits(unit));
+      .eq('version', version).in('volume', resolveVocabularyVolumes(volume)).in('unit', resolveVocabularyUnits(unit));
     
     if (error) throw error;
     
