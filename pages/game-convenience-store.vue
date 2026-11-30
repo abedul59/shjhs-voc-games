@@ -1,4 +1,5 @@
 <script setup>
+import { resolveVocabularyUnits } from '~/lib/vocabulary-catalog';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 
 const GAME = '單字便利商店';
@@ -443,7 +444,7 @@ onMounted(async () => {
   sessionRevenueStart.value = store.value.revenue;
   sessionId.value = crypto.randomUUID();
   const { data, error } = await db.from('vocabularies').select('en_us,zh_tw')
-    .eq('version', lesson.version).eq('volume', lesson.volume).eq('unit', lesson.unit).limit(1000);
+    .eq('version', lesson.version).eq('volume', lesson.volume).in('unit', resolveVocabularyUnits(lesson.unit)).limit(1000);
   loading.value = false;
   if (error) { say(`單字載入失敗：${error.message}`); return; }
   const unique = new Set();

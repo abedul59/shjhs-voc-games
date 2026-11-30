@@ -1,4 +1,5 @@
 <script setup>
+import { resolveVocabularyUnits } from '~/lib/vocabulary-catalog';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { CITY_HEIGHT, CITY_TOOLS, CITY_WIDTH, advanceCityMonth, cityMetrics, cityPlacementQuote, citySelectionIds, createCity, placeCityArea, upgradeCityMap } from '~/lib/vocabulary-city';
 
@@ -276,7 +277,7 @@ onMounted(async () => {
   if (!student.value?.id) { await navigateTo('/'); return; }
   if (!lesson.version || !lesson.volume || !lesson.unit) { loading.value = false; notice.value = '請先從首頁選擇課本、冊次和單元。'; return; }
   const { data, error } = await db.from('vocabularies').select('en_us,zh_tw')
-    .eq('version', lesson.version).eq('volume', lesson.volume).eq('unit', lesson.unit).limit(1000);
+    .eq('version', lesson.version).eq('volume', lesson.volume).in('unit', resolveVocabularyUnits(lesson.unit)).limit(1000);
   if (disposed) return;
   loading.value = false;
   if (error) { notice.value = `單字載入失敗：${error.message}`; return; }

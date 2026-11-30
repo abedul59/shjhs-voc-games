@@ -5,6 +5,8 @@ import { regularClassPermissions, schoolClassNames } from '~/lib/admin-class-per
 import { GAME_ACCESS_CATALOG, gamesGroupedByCategory, normalizeGameCategories } from '~/lib/game-access-catalog';
 import { formatVocabScope, normalizeVocabScope, sameVocabScope, vocabScopeKey } from '~/lib/vocab-scope-access';
 import { SCHOOL_HOURS_LABEL } from '~/lib/school-hours-access';
+import { RANGE_OPTIONS, readVocabularyCatalog, writeVocabularyCatalog } from '~/lib/vocabulary-catalog';
+import { isNamedVocabularyVersion } from '~/lib/vocabulary-version-names';
 
 const supabase = useSupabaseClient();
 const isLoading = ref(true);
@@ -26,6 +28,8 @@ const settings = ref({
 });
 
 const vocabMenu = ref([]);
+const vocabularyCatalog = ref({ versions: [], ranges: [] });
+const visibleLockedUnits = computed(() => settings.value.locked_units.filter(item => !String(item).startsWith('@vocabulary-catalog:')));
 const selVer = ref(''); const selVol = ref(''); const selUnit = ref('');
 
 const gamesList = GAME_ACCESS_CATALOG;
@@ -195,8 +199,14 @@ const syncClassAccessDraft = (students) => {
 };
 
 onMounted(async () => {
-  const { data: vData } = await supabase.from('vocabularies').select('version, volume, unit').limit(10000);
-  if (vData) {
+  const vData = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase.from('vocabularies').select('version, volume, unit').order('id').range(from, from + 999);
+    if (error) break;
+    vData.push(...(data || []));
+    if (!data || data.length < 1000) break;
+  }
+  if (vData.length) {
     const uniqueMenu = []; vData.forEach(item => { if (!uniqueMenu.find(u => u.version === item.version && u.volume === item.volume && u.unit === item.unit)) uniqueMenu.push(item); });
     vocabMenu.value = uniqueMenu;
   }
@@ -204,6 +214,8 @@ onMounted(async () => {
   // ✨ 修改點：要求資料庫抓出 disable_anon_login
   const { data: s } = await supabase.from('system_settings').select('*').eq('id', 1).single();
   if (s) {
+    const catalog = readVocabularyCatalog(s.locked_units);
+    vocabularyCatalog.value = catalog || { versions: [...new Set(vocabMenu.value.map(item => item.version))].filter(version => !isNamedVocabularyVersion(version)), ranges: [] };
     gameCategories.value = normalizeGameCategories(s.game_categories);
     studentNumberSchemaAvailable.value = Object.prototype.hasOwnProperty.call(s, 'student_number_login_enabled');
     settings.value.disabled_games = s.disabled_games || []; settings.value.locked_units = s.locked_units || [];
@@ -233,6 +245,7 @@ const removeLockedUnit = (index) => { settings.value.locked_units.splice(index, 
 
 const saveSettings = async () => {
   isSaving.value = true;
+  settings.value.locked_units = writeVocabularyCatalog(settings.value.locked_units, vocabularyCatalog.value);
   const payload = {
     disabled_games: settings.value.disabled_games, locked_units: settings.value.locked_units, restrict_play_time: settings.value.restrict_play_time,
     allow_play_days: settings.value.allow_play_days, allow_play_start: settings.value.allow_play_start, allow_play_end: settings.value.allow_play_end,
@@ -400,6 +413,18 @@ const saveStudentAccess = async () => {
       
       <template v-if="isSuperAdmin">
 
+        <div class="admin-card">
+          <h3>📚 學生可選版本與考試範圍</h3>
+          <p>勾選後，學生首頁才會顯示該版本或範圍。複合範圍直接讀取原課單字；B1 全冊只顯示於 B1。</p>
+          <div class="catalog-grid">
+            <label v-for="version in availableVersions" :key="version"><input v-model="vocabularyCatalog.versions" type="checkbox" :value="version"> {{ version }}</label>
+          </div>
+          <div class="catalog-grid">
+            <label v-for="range in RANGE_OPTIONS" :key="range"><input v-model="vocabularyCatalog.ranges" type="checkbox" :value="range"> {{ range }}{{ range === 'U1+U2' ? '（第一次段考）' : '' }}</label>
+          </div>
+          <small>變更後請按右上角「儲存全域設定」。原有單課仍可選擇。</small>
+        </div>
+
         <div v-if="studentNumberSchemaAvailable" class="admin-card" style="border-color: #1565c0;">
           <h3 style="color: #0d47a1;">🪪 學生雙重登入與回復機制</h3>
           <label class="toggle-label">
@@ -455,8 +480,8 @@ const saveStudentAccess = async () => {
             <button class="retro-btn btn-danger" @click="addLockedUnit" :disabled="!selUnit">加入黑名單</button>
           </div>
           <div class="locked-list">
-            <div v-for="(locked, i) in settings.locked_units" :key="i" class="locked-tag">{{ locked.replace(/\|/g, ' - ') }}<button @click="removeLockedUnit(i)" class="del-btn">✖</button></div>
-            <div v-if="settings.locked_units.length === 0" style="color:#aaa;">目前無鎖定單元</div>
+            <div v-for="locked in visibleLockedUnits" :key="locked" class="locked-tag">{{ locked.replace(/\|/g, ' - ') }}<button @click="settings.locked_units = settings.locked_units.filter(item => item !== locked)" class="del-btn">✖</button></div>
+            <div v-if="visibleLockedUnits.length === 0" style="color:#aaa;">目前無鎖定單元</div>
           </div>
         </div>
 
@@ -773,6 +798,8 @@ const saveStudentAccess = async () => {
 .del-btn { background: none; border: none; color: #c62828; font-weight: bold; cursor: pointer; padding: 0; font-size: 1.1rem; }
 
 .games-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }
+.catalog-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; margin: 12px 0; }
+.catalog-grid label { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--border-color, #b0bec5); border-radius: 6px; background: var(--card-bg, #fff); cursor: pointer; overflow-wrap: anywhere; }
 .game-cb { background: #fff; border: 1px solid #ccc; padding: 10px; border-radius: 6px; cursor: pointer; display: flex; align-items: center; gap: 8px; font-weight: bold; transition: 0.2s;}
 .game-cb.is-disabled { background: #ffebee; border-color: #ef5350; color: #c62828; text-decoration: line-through; }
 

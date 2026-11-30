@@ -1,4 +1,5 @@
 <script setup>
+import { resolveVocabularyUnits } from '~/lib/vocabulary-catalog';
 import { computed, onMounted, ref } from 'vue';
 import { ALCHEMISTS, ALCHEMY_GAME_TYPE, MATERIALS, PARTY, PREVIOUS_ALCHEMIST_IDS, PREVIOUS_COMPANION_IDS, RECIPES, REGIONS, appendJournal, canSynthesize, freshAtelier, gather, materialById, normalizeAtelier, recipeById, regionById, synthesize, visibleCharacterIds, weatherFor } from '~/lib/alchemy-atelier';
 
@@ -492,7 +493,7 @@ onMounted(async () => {
   if (!lesson.version || !lesson.volume || !lesson.unit) { notice.value = '請從首頁選好單字範圍，再進入鍊金工房。'; loading.value = false; return; }
   try {
     const { data, error } = await db.from('vocabularies').select('id,en_us,zh_tw')
-      .eq('version', lesson.version).eq('volume', lesson.volume).eq('unit', lesson.unit).limit(1000);
+      .eq('version', lesson.version).eq('volume', lesson.volume).in('unit', resolveVocabularyUnits(lesson.unit)).limit(1000);
     if (error) throw error;
     words.value = (data || []).filter(word => word.en_us && word.zh_tw);
     await loadCharacterVisibility();

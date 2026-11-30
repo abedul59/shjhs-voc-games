@@ -1,4 +1,5 @@
 <script setup>
+import { resolveVocabularyUnits } from '~/lib/vocabulary-catalog';
 import { prepareEnglishUtterance } from '~/utils/englishSpeech';
 import { ref, onMounted, nextTick } from 'vue';
 
@@ -96,7 +97,7 @@ onMounted(async () => {
   const { version, volume, unit } = route.query;
   if (version && volume && unit) {
     const { data: vocabs } = await supabase.from('vocabularies')
-      .select('*').eq('version', version).eq('volume', volume).eq('unit', unit);
+      .select('*').eq('version', version).eq('volume', volume).in('unit', resolveVocabularyUnits(unit));
       
     if (vocabs && vocabs.length > 0) {
       words.value = vocabs.filter(v => v.en_us && v.en_us.trim().length > 1); 

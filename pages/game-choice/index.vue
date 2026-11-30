@@ -1,4 +1,5 @@
 <script setup>
+import { resolveVocabularyUnits } from '~/lib/vocabulary-catalog';
 import { prepareEnglishUtterance } from '~/utils/englishSpeech';
 import { ref, onMounted, computed, onUnmounted } from 'vue';
 import confetti from 'canvas-confetti';
@@ -43,7 +44,7 @@ onMounted(async () => {
     penaltySetting.value = settings.choice_penalty ?? 2; 
   }
 
-  let query = supabase.from('vocabularies').select('*').eq('version', route.query.version).eq('unit', route.query.unit);
+  let query = supabase.from('vocabularies').select('*').eq('version', route.query.version).in('unit', resolveVocabularyUnits(route.query.unit));
   if (route.query.volume && route.query.volume !== 'undefined') query = query.eq('volume', route.query.volume);
   
   const { data } = await query;
@@ -175,7 +176,7 @@ const endGame = async () => {
 
       if (totalPlays > 0 && totalPlays % 10 === 0) {
         const unlockedIndex = Math.floor(totalPlays / 10) - 1;
-        let wordQuery = supabase.from('vocabularies').select('en_us').eq('version', route.query.version).eq('unit', route.query.unit).order('id', { ascending: true });
+        let wordQuery = supabase.from('vocabularies').select('en_us').eq('version', route.query.version).in('unit', resolveVocabularyUnits(route.query.unit)).order('id', { ascending: true });
         if (route.query.volume && route.query.volume !== 'undefined') wordQuery = wordQuery.eq('volume', route.query.volume);
         
         const { data: words } = await wordQuery;

@@ -1,4 +1,5 @@
 <script setup>
+import { resolveVocabularyUnits } from '~/lib/vocabulary-catalog';
 import { prepareEnglishUtterance } from '~/utils/englishSpeech';
 import { ref, onMounted, onUnmounted, computed } from 'vue';
 
@@ -74,7 +75,7 @@ onMounted(async () => {
 
     const { version, volume, unit } = route.query;
     if (version && volume && unit) {
-      const { data } = await supabase.from('vocabularies').select('*').eq('version', version).eq('volume', volume).eq('unit', unit);
+      const { data } = await supabase.from('vocabularies').select('*').eq('version', version).eq('volume', volume).in('unit', resolveVocabularyUnits(unit));
       // 確保單字量至少有 9 個
       if (data && data.length >= 9) {
           allWords.value = data.filter(v => v.en_us && v.en_us.trim().length > 0);
