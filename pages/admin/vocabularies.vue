@@ -247,6 +247,7 @@ const handleFileUpload = (event) => {
         <label>單元：</label>
         <select v-model="selectedUnit" class="retro-input">
           <option value="Get Ready">課前準備 (Get Ready)</option>
+          <option value="CF">跨文化 (CF)</option>
           <option v-for="i in 10" :key="i" :value="`U${i}`">單元 {{ i }} (U{{ i }})</option>
         </select>
       </div>

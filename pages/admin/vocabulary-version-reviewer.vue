@@ -332,7 +332,7 @@ B1,U1,ice cream,冰淇淋</pre></details>
 </template>
 
 <style scoped>
-.reviewer{max-width:1100px;margin:25px auto;padding:20px;color:var(--text-main);font-family:system-ui,'Noto Sans TC',sans-serif}
+.reviewer{max-width:1100px;margin:25px auto;padding:20px;color:var(--text-main)}
 .reviewer header,.toolbar{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}
 .reviewer h1{margin:0}.reviewer h2{margin:0;font-size:1.2rem}.reviewer a{color:var(--text-main)}
 .card{background:var(--box-bg);border:var(--box-border-width) solid var(--border-color);border-radius:var(--radius-box);padding:20px;margin:18px 0;box-shadow:var(--shadow-box)}
