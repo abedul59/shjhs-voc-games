@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { cumulativeLessonKeys, cumulativeLessonKeysForSelection, lessonKey, sortLessons } from '~/lib/regular-exam-scope';
+import { cumulativeReviewLessonKeys, lessonKey, sortLessons } from '~/lib/regular-exam-scope';
 import { formatVocabularyGlossary, listInScopeVocabulary, lookupVocabularyMeaning, reviewExamVocabulary } from '~/lib/regular-exam-vocabulary';
 
 definePageMeta({ middleware: 'auth' });
@@ -44,9 +44,8 @@ const lessons = computed(() => {
   return sortLessons([...map.values()]);
 });
 const versionLessons = computed(() => lessons.value.filter(item => item.version === selectedVersion.value));
-const scopeKeys = computed(() => scopeMode.value === 'cumulative'
-  ? cumulativeLessonKeys(lessons.value, endLesson.value)
-  : cumulativeLessonKeysForSelection(lessons.value, selectedLessons.value));
+const scopeKeys = computed(() => cumulativeReviewLessonKeys(lessons.value,
+  scopeMode.value === 'cumulative' ? [endLesson.value] : selectedLessons.value));
 const missingFirstBook = computed(() => selectedVersion.value && scopeKeys.value.length && !lessons.value.some(item => item.version === selectedVersion.value && item.volume === 'B1'));
 const inScopeWords = computed(() => listInScopeVocabulary(allVocabulary.value, scopeKeys.value, lessonKey));
 const visibleReference = computed(() => {
@@ -191,7 +190,7 @@ onMounted(async () => {
   <main v-else class="reviewer-page">
     <header class="page-header"><div><h1>🔎 英文單字超出範圍審題器</h1><p>貼入文章、題目、選項或截圖，依考試範圍檢查單字。</p></div><nav><NuxtLink to="/admin/regular-exam-generator">段考出題器</NuxtLink><NuxtLink to="/admin/automation-engineering">返回自動化工程</NuxtLink></nav></header>
     <p v-if="status" class="status" role="status">{{ status }}</p>
-    <section class="card"><h2>一、選擇考試單字範圍</h2><p v-if="loading">正在載入單字題庫……</p><template v-else><div class="scope-controls"><label>版本<select v-model="selectedVersion"><option value="">請選擇版本</option><option v-for="version in versions" :key="version" :value="version">{{ version }}</option></select></label><label><input v-model="scopeMode" type="radio" value="cumulative"> 從 B1 累積至指定課</label><label><input v-model="scopeMode" type="radio" value="manual"> 逐課勾選終點</label><select v-if="scopeMode === 'cumulative'" v-model="endLesson" :disabled="!selectedVersion"><option value="">選擇本次考試最後一課</option><option v-for="lesson in versionLessons" :key="lesson.key" :value="lesson.key">{{ lesson.volume }} {{ lesson.unit }}（{{ lesson.count }}）</option></select></div><div v-if="scopeMode === 'manual' && selectedVersion" class="lesson-grid"><label v-for="lesson in versionLessons" :key="lesson.key"><input v-model="selectedLessons" type="checkbox" :value="lesson.key"> {{ lesson.volume }} {{ lesson.unit }}（{{ lesson.count }}）</label></div><p class="scope-summary">已納入 {{ scopeKeys.length }} 課、{{ inScopeWords.length }} 筆單字；同版本從 B1 起累積至所選課次。</p><p v-if="missingFirstBook" class="warning">此版本的 B1 單字題庫尚未載入，累積範圍可能不完整。</p></template></section>
+    <section class="card"><h2>一、選擇考試單字範圍</h2><p v-if="loading">正在載入單字題庫……</p><template v-else><div class="scope-controls"><label>版本<select v-model="selectedVersion"><option value="">請選擇版本</option><option v-for="version in versions" :key="version" :value="version">{{ version }}</option></select></label><label><input v-model="scopeMode" type="radio" value="cumulative"> 國小＋B1 累積至指定課</label><label><input v-model="scopeMode" type="radio" value="manual"> 逐課勾選終點</label><select v-if="scopeMode === 'cumulative'" v-model="endLesson" :disabled="!selectedVersion"><option value="">選擇本次考試最後一課</option><option v-for="lesson in versionLessons" :key="lesson.key" :value="lesson.key">{{ lesson.volume }} {{ lesson.unit }}（{{ lesson.count }}）</option></select></div><div v-if="scopeMode === 'manual' && selectedVersion" class="lesson-grid"><label v-for="lesson in versionLessons" :key="lesson.key"><input v-model="selectedLessons" type="checkbox" :value="lesson.key"> {{ lesson.volume }} {{ lesson.unit }}（{{ lesson.count }}）</label></div><p class="scope-summary">已納入 {{ scopeKeys.length }} 課、{{ inScopeWords.length }} 筆單字；納入同出版社國小單字，再從同版本 B1 累積至所選課次。</p><p v-if="missingFirstBook" class="warning">此版本的 B1 單字題庫尚未載入，累積範圍可能不完整。</p></template></section>
 
     <section class="card"><h2>二、貼上待審文字或截圖</h2><div class="text-grid"><label>文章／對話<textarea v-model="passageText" rows="10" placeholder="貼上閱讀測驗或克漏字主文；可分段貼上" @paste="pasteScreenshotTo($event, 'passage')"></textarea></label><label>題幹<textarea v-model="questionText" rows="10" placeholder="貼上文法選擇、閱讀或克漏字的題目" @paste="pasteScreenshotTo($event, 'questions')"></textarea></label><label>選項<textarea v-model="choiceText" rows="10" placeholder="貼上 A～D 選項；選項代號不會列入檢測" @paste="pasteScreenshotTo($event, 'choices')"></textarea></label></div><div class="paste-zone" tabindex="0" @click="focusPasteZone" @paste="pasteIntoZone"><b>直接貼上截圖或文字</b><label>加入到<select v-model="pasteTarget"><option value="passage">文章／對話</option><option value="questions">題幹</option><option value="choices">選項</option></select></label><span>點這裡按 Ctrl+V</span><button type="button" :disabled="processingImage" @click="pasteFromClipboard">從剪貼簿貼上</button><label class="file-button">選擇圖片<input type="file" multiple accept="image/png,image/jpeg,image/webp" :disabled="processingImage" @change="selectImages"></label></div><p v-if="processingImage" class="scope-summary">正在辨識截圖，完成後文字會加入上方欄位，請核對後再使用。</p></section>
 

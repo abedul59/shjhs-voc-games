@@ -113,6 +113,7 @@ const fillMissingExamples = async () => {
   if (!aiApiKey.value.trim()) { exampleImportError.value = '請輸入自己的 Gemini API 金鑰後再自動補齊；金鑰不會儲存。'; return; }
   autoFillBusy.value = true;
   exampleImportError.value = '';
+  autoFillProgress.value = '正在讀取缺少例句的單字……';
   const all = [];
   try {
     for (let from = 0; ; from += 1000) {
@@ -124,9 +125,9 @@ const fillMissingExamples = async () => {
     }
     const missing = all.filter(row => !row.example_en || !row.example_zh);
     let saved = 0, skipped = 0;
-    for (let from = 0; from < missing.length; from += 20) {
-      const batch = missing.slice(from, from + 20);
-      autoFillProgress.value = `生成中：${Math.min(from + 20, missing.length)} / ${missing.length}；已儲存 ${saved} 筆`;
+    for (let from = 0; from < missing.length; from += 5) {
+      const batch = missing.slice(from, from + 5);
+      autoFillProgress.value = `正在請求 Gemini 生成第 ${from + 1}～${from + batch.length} 筆／共 ${missing.length} 筆；已儲存 ${saved} 筆。請保持此頁開啟。`;
       const result = await $fetch('/api/generate-vocabulary-examples', {
         method: 'POST', body: { apiKey: aiApiKey.value.trim(), words: batch.map(row => ({ en_us: row.en_us, zh_tw: row.zh_tw })) }
       });
@@ -138,11 +139,13 @@ const fillMissingExamples = async () => {
         saved++;
       }
       skipped += batch.length - (result.examples || []).length;
+      autoFillProgress.value = `已處理 ${from + batch.length}／${missing.length} 筆；已儲存 ${saved} 筆、需重試 ${skipped} 筆。`;
     }
     autoFillProgress.value = `完成：新增 ${saved} 筆；需核對或重試 ${skipped} 筆。`;
     await fetchVocabularies();
   } catch (error) {
     exampleImportError.value = `自動補句中斷：${error?.data?.message || error.message || '請稍後重試'}。已完成部分會保留，重新按補齊可接續。`;
+    autoFillProgress.value += ' 已停止，請查看下方錯誤訊息。';
   } finally { autoFillBusy.value = false; }
 };
 
@@ -430,6 +433,7 @@ const handleFileUpload = (event) => {
       <button class="retro-btn import-btn" type="button" :disabled="autoFillBusy || !aiApiKey" @click="fillMissingExamples">{{ autoFillBusy ? '生成中…' : '補齊目前版本缺少的例句' }}</button>
       <button class="retro-btn export-btn" type="button" :disabled="autoFillBusy" @click="exportVersionExamples">匯出目前版本全部例句 CSV</button>
       <p v-if="autoFillProgress">{{ autoFillProgress }}</p>
+      <p v-if="exampleImportError" role="alert">{{ exampleImportError }}</p>
     </div>
 
     <p v-if="isElementaryVersion">國小詞表使用獨立版本與 E1～E10 冊次。CSV 欄位請填 version、volume、unit、en_us、zh_tw；匯入前請核對出版社、冊次與中文釋義。</p>

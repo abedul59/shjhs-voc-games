@@ -7,7 +7,7 @@ import { detectOutOfScopeVocabulary, formatVocabularyGlossary, listInScopeVocabu
 import { findRegularExamAnswerLeaks } from '~/lib/regular-exam-answer-leaks';
 import { sentenceTokens, buildTranslationFill, chooseTranslationBlanks, splitTranslationText } from '~/lib/regular-exam-translation';
 import { groupTitle, orderExamGroups, writtenTitle, scoreSlots } from '~/lib/regular-exam-sections';
-import { lessonKey, sortLessons, cumulativeLessonKeys, cumulativeLessonKeysForSelection } from '~/lib/regular-exam-scope';
+import { lessonKey, sortLessons, cumulativeLessonKeys, cumulativeReviewLessonKeys } from '~/lib/regular-exam-scope';
 
 definePageMeta({ middleware: 'auth' });
 
@@ -266,9 +266,9 @@ const grammarLessons = computed(() => buildLessonCatalog(allGrammar.value));
 const effectiveVocabLessons = computed(() => vocabScopeMode.value === 'cumulative'
   ? cumulativeLessonKeys(vocabLessons.value, cumulativeVocabEnd.value)
   : selectedVocabLessons.value);
-const referenceVocabLessons = computed(() => cumulativeLessonKeysForSelection(vocabLessons.value,
+const referenceVocabLessons = computed(() => cumulativeReviewLessonKeys(vocabLessons.value,
   vocabScopeMode.value === 'cumulative' ? [cumulativeVocabEnd.value] : selectedVocabLessons.value));
-const missingFirstBook = computed(() => [...new Set(referenceVocabLessons.value.map(key => key.split('|')[0]))]
+const missingFirstBook = computed(() => [...new Set(referenceVocabLessons.value.filter(key => !/^E\d+$/i.test(key.split('|')[1])).map(key => key.split('|')[0]))]
   .filter(version => !vocabLessons.value.some(lesson => lesson.version === version && lesson.volume === 'B1')));
 const selectedVocabCount = computed(() => allVocabulary.value.filter(item => effectiveVocabLessons.value.includes(lessonKey(item))).length);
 const selectedGrammarCount = computed(() => allGrammar.value.filter(item => selectedGrammarLessons.value.includes(lessonKey(item))).length);
@@ -1017,7 +1017,7 @@ onMounted(async () => {
         <div><div class="scope-heading"><h3>單字與例句</h3><span>已選 {{ selectedVocabCount }} 筆</span></div>
           <div class="vocab-scope-controls"><label><input v-model="vocabScopeMode" type="radio" value="manual">逐課勾選</label><label><input v-model="vocabScopeMode" type="radio" value="cumulative">累積範圍</label>
             <select v-if="vocabScopeMode === 'cumulative'" v-model="cumulativeVocabEnd"><option value="">選擇終點課次</option><option v-for="lesson in vocabLessons" :key="lesson.key" :value="lesson.key">{{ lesson.version }} {{ lesson.volume }} {{ lesson.unit }}</option></select>
-          </div><p class="scope-note">{{ vocabScopeMode === 'cumulative' ? '出題與閱讀檢測皆從同版本 B1 起累積至指定課。' : '出題依勾選課次；閱讀檢測與參考單字從同版本 B1 起累積至最後選定課。' }}</p>
+          </div><p class="scope-note">出題依所選課次；審題從同出版社國小單字及同版本 B1 起累積至本次範圍。</p>
           <div class="lesson-grid"><label v-for="lesson in vocabLessons" :key="lesson.key" :class="{ selected: effectiveVocabLessons.includes(lesson.key) }"><input v-if="vocabScopeMode === 'manual'" v-model="selectedVocabLessons" type="checkbox" :value="lesson.key"><span><b>{{ lesson.version }} {{ lesson.volume }} {{ lesson.unit }}</b><small>{{ lesson.count }} 個單字</small></span></label></div></div>
         <div><div class="scope-heading"><h3>文法遊樂園題庫</h3><span>已選 {{ selectedGrammarCount }} 題</span></div><div class="lesson-grid"><label v-for="lesson in grammarLessons" :key="lesson.key" :class="{ selected: selectedGrammarLessons.includes(lesson.key) }"><input v-model="selectedGrammarLessons" type="checkbox" :value="lesson.key"><span><b>{{ lesson.version }} {{ lesson.volume }} {{ lesson.unit }}</b><small>{{ lesson.count }} 題</small></span></label></div></div>
       </div>
@@ -1079,8 +1079,8 @@ onMounted(async () => {
                 <button v-if="group.images?.[index - 1]" type="button" @click="group.images[index - 1] = ''">移除圖片</button>
               </div></div>
             </div>
-            <div class="glossary-heading"><b>單字提示</b><span v-if="group.outOfScopeCount || group.unknownWordCount">範圍外 {{ group.outOfScopeCount }} 個<span v-if="group.unknownWordCount">／題庫外待確認 {{ group.unknownWordCount }} 個</span></span><button type="button" @click="vocabularyReferenceGroup = vocabularyReferenceGroup === group.id ? '' : group.id">{{ vocabularyReferenceGroup === group.id ? '收起' : '查看' }} B1 起累積單字（{{ inScopeVocabulary.length }}）</button><button type="button" @click="detectGroupVocabulary(group)">🔍 重新檢測單字範圍</button><button v-if="group.glossary || group.detectedVocabulary?.length" type="button" @click="clearGroupGlossary(group)">清除全部單字提示</button></div>
-            <div v-if="vocabularyReferenceGroup === group.id" class="vocabulary-reference"><label>搜尋範圍內單字<input v-model="vocabularyReferenceSearch" placeholder="英文、中文、版本、冊或課"></label><p>顯示 {{ visibleReferenceVocabulary.length }}／{{ inScopeVocabulary.length }} 筆；從同版本 B1 起依冊、課排列，直到本次所選的最後一課。</p><p v-if="missingFirstBook.length" class="scope-warning">{{ missingFirstBook.join('、') }} 的 B1 題庫尚未載入，無法列出完整的累積範圍。</p><div class="vocabulary-reference-list"><section v-for="lesson in referenceVocabularyGroups" :key="lesson.key"><h4>{{ lesson.version }} {{ lesson.volume }} {{ lesson.unit }}（{{ lesson.items.length }}）</h4><div class="vocabulary-reference-words"><div v-for="item in lesson.items" :key="item.word"><b>{{ item.word }}</b><span>{{ item.meaning || '（未填中文）' }}</span></div></div></section></div></div>
+            <div class="glossary-heading"><b>單字提示</b><span v-if="group.outOfScopeCount || group.unknownWordCount">範圍外 {{ group.outOfScopeCount }} 個<span v-if="group.unknownWordCount">／題庫外待確認 {{ group.unknownWordCount }} 個</span></span><button type="button" @click="vocabularyReferenceGroup = vocabularyReferenceGroup === group.id ? '' : group.id">{{ vocabularyReferenceGroup === group.id ? '收起' : '查看' }} 國小＋B1 起累積單字（{{ inScopeVocabulary.length }}）</button><button type="button" @click="detectGroupVocabulary(group)">🔍 重新檢測單字範圍</button><button v-if="group.glossary || group.detectedVocabulary?.length" type="button" @click="clearGroupGlossary(group)">清除全部單字提示</button></div>
+            <div v-if="vocabularyReferenceGroup === group.id" class="vocabulary-reference"><label>搜尋範圍內單字<input v-model="vocabularyReferenceSearch" placeholder="英文、中文、版本、冊或課"></label><p>顯示 {{ visibleReferenceVocabulary.length }}／{{ inScopeVocabulary.length }} 筆；含同出版社國小單字，並從同版本 B1 依冊、課排列至本次範圍。</p><p v-if="missingFirstBook.length" class="scope-warning">{{ missingFirstBook.join('、') }} 的 B1 題庫尚未載入，無法列出完整的累積範圍。</p><div class="vocabulary-reference-list"><section v-for="lesson in referenceVocabularyGroups" :key="lesson.key"><h4>{{ lesson.version }} {{ lesson.volume }} {{ lesson.unit }}（{{ lesson.items.length }}）</h4><div class="vocabulary-reference-words"><div v-for="item in lesson.items" :key="item.word"><b>{{ item.word }}</b><span>{{ item.meaning || '（未填中文）' }}</span></div></div></section></div></div>
             <div v-if="group.detectedVocabulary?.length" class="detected-vocabulary"><b>範圍外及題庫外待確認單字／片語：</b><span v-for="item in group.detectedVocabulary" :key="item.normalized">{{ item.word }}{{ item.meaning ? `（${item.meaning}）` : '（題庫外，請人工確認）' }}</span></div>
             <div class="manual-glossary-control"><label>手動加入單字提示<input v-model="manualGlossaryInput[group.id]" placeholder="輸入英文單字或片語" @keyup.enter="addManualGlossaryWord(group)"></label><button type="button" :disabled="addingGlossaryWord === group.id" @click="addManualGlossaryWord(group)">{{ addingGlossaryWord === group.id ? '查詢中文中…' : '查中文並加入' }}</button><small>先查單字題庫；查不到時自動翻譯，加入後可在下方修改中文。</small></div>
             <textarea v-model="group.glossary" rows="3" placeholder="自動產生後仍可人工增刪或修改中文" @input="editGlossaryManually(group)"></textarea><small v-if="!group.autoGlossary" class="manual-note">目前為人工編輯模式；按「重新檢測」可恢復自動結果。</small>
