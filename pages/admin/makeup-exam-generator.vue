@@ -5,6 +5,8 @@ import { MAKEUP_QUESTION_COUNT, averageMakeupCounts, bankQuestions, eligibleMake
 definePageMeta({ middleware: 'auth' });
 const supabase = useSupabaseClient();
 const accessVerified = ref(false);
+const accessCode = ref('');
+const unlockExam = code => { accessCode.value = code; accessVerified.value = true; };
 const vocabulary = ref([]);
 const loading = ref(true);
 const selectedKeys = ref([]);
@@ -41,6 +43,21 @@ const quotas = computed(() => averageMakeupCounts(chosenLessons.value.map(item =
 const hasExam = computed(() => questions.value.length === MAKEUP_QUESTION_COUNT);
 const bank = computed(() => bankQuestions(questions.value, bankOrder.value));
 const currentQuestions = computed(() => previewMode.value === 'bank' ? bank.value : questions.value);
+const draftPayload = () => ({ metadata: metadata.value, selectedKeys: selectedKeys.value,
+  filterVersion: filterVersion.value, filterVolume: filterVolume.value, questions: questions.value,
+  bankOrder: bankOrder.value, previewMode: previewMode.value, choiceColumns: choiceColumns.value,
+  showEditor: showEditor.value });
+const loadDraft = draft => {
+  metadata.value = { ...metadata.value, ...(draft.metadata || {}) };
+  selectedKeys.value = [...(draft.selectedKeys || [])];
+  filterVersion.value = draft.filterVersion || '';
+  filterVolume.value = draft.filterVolume || '';
+  questions.value = structuredClone(draft.questions || []);
+  bankOrder.value = [...(draft.bankOrder || [])];
+  previewMode.value = draft.previewMode || 'question';
+  choiceColumns.value = Number(draft.choiceColumns) === 4 ? 4 : 2;
+  showEditor.value = draft.showEditor === true;
+};
 
 function setFilteredLessons(checked) {
   const keys = new Set(visibleLessons.value.map(item => item.key));
@@ -91,10 +108,11 @@ onMounted(async () => {
 </script>
 
 <template>
-  <AdminExamAccessGate v-if="!accessVerified" @verified="accessVerified = true" />
+  <AdminExamAccessGate v-if="!accessVerified" @verified="unlockExam" />
   <main v-else class="generator-page">
     <header class="page-header"><div><h1>📝 補考出題器</h1><p>從選定課次平均抽取 20 個有英文例句的單字，產生四選一題目卷、正確答案卷及重排題庫卷。</p></div><NuxtLink to="/admin/automation-engineering">← 返回自動化工程</NuxtLink></header>
     <p v-if="message" class="message" role="status">{{ message }}</p>
+    <AdminNamedExamDrafts tool="makeup-exam" :access-code="accessCode" :get-payload="draftPayload" @loaded="loadDraft" />
     <section class="panel"><h2>一、標題與檔名</h2><div class="form-grid"><label>學校名稱<input v-model="metadata.schoolName"></label><label>學年度<input v-model="metadata.schoolYear"></label><label>學期<input v-model="metadata.semester"></label><label>年級<input v-model="metadata.grade"></label><label>考卷名稱<input v-model="metadata.examTitle"></label><label>下載檔名<input v-model="metadata.fileName"></label></div></section>
     <section class="panel"><div class="section-heading"><div><h2>二、選擇單字課次</h2><p>只統計英文例句中包含該單字的資料；20 題盡量平均分配，餘數依課次順序分配。</p></div><div><button type="button" @click="setFilteredLessons(true)">全選目前篩選</button><button type="button" @click="setFilteredLessons(false)">取消目前篩選</button></div></div>
       <div class="filters"><label>版本<select v-model="filterVersion" @change="filterVolume = ''"><option value="">全部版本</option><option v-for="version in versions" :key="version">{{ version }}</option></select></label><label>冊別<select v-model="filterVolume"><option value="">全部冊別</option><option v-for="volume in volumes" :key="volume">{{ volume }}</option></select></label></div>

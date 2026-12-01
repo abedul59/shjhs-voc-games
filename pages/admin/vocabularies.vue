@@ -13,9 +13,6 @@ const vocabularyImportResult = ref('');
 const exampleImport = ref(null);
 const exampleImportError = ref('');
 const exampleImportBusy = ref(false);
-const aiApiKey = ref('');
-const autoFillBusy = ref(false);
-const autoFillProgress = ref('');
 const exportVersionExamples = async () => {
   const rows = [];
   for (let from = 0; ; from += 1000) {
@@ -34,20 +31,6 @@ const exportVersionExamples = async () => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 const normalizeExampleWord = value => String(value || '').toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z0-9]+/g, ' ').trim();
-const exampleContainsWord = (sentence, word) => {
-  const text = ` ${normalizeExampleWord(sentence)} `;
-  if (/…|\.{2,}/u.test(word)) {
-    const parts = String(word).split(/…|\.{2,}/u).map(normalizeExampleWord).filter(Boolean);
-    let position = 0;
-    return parts.every(part => {
-      const found = text.indexOf(` ${part} `, position);
-      if (found < 0) return false;
-      position = found + part.length + 2;
-      return true;
-    });
-  }
-  return text.includes(` ${normalizeExampleWord(String(word).replace('(s)', 's'))} `);
-};
 const exampleAliases = { 'years old': 'year s old', 'sons': 'son', 'walls': 'wall', 'parents': 'parent', 'cookies': 'cookie', 'notebooks': 'notebook', 'sundays': 'sunday', 'months': 'month', 'tigers': 'tiger', 'zebras': 'zebra', 'monkeys': 'monkey', 'foxes': 'fox', 'bears': 'bear', 'studying': 'study', 'thinking': 'think', 'reporting': 'report', 'cleaning up': 'clean up', 'taking a picture': 'take a picture', 'shaking hands': 'shake hands', 'guy': 'guys', 'can': 'can t' };
 const exampleWordKey = value => exampleAliases[normalizeExampleWord(value)] || normalizeExampleWord(value);
 
@@ -103,50 +86,8 @@ const applyExampleImport = async () => {
     exampleImportError.value = `已更新 ${done} 筆來源例句。`;
     exampleImport.value = null;
     await fetchVocabularies();
-    if (aiApiKey.value.trim()) await fillMissingExamples();
   }
   exampleImportBusy.value = false;
-};
-
-const fillMissingExamples = async () => {
-  if (autoFillBusy.value) return;
-  if (!aiApiKey.value.trim()) { exampleImportError.value = '請輸入自己的 Gemini API 金鑰後再自動補齊；金鑰不會儲存。'; return; }
-  autoFillBusy.value = true;
-  exampleImportError.value = '';
-  autoFillProgress.value = '正在讀取缺少例句的單字……';
-  const all = [];
-  try {
-    for (let from = 0; ; from += 1000) {
-      const { data, error } = await supabase.from('vocabularies').select('id,en_us,zh_tw,example_en,example_zh')
-        .eq('version', selectedVersion.value).order('id').range(from, from + 999);
-      if (error) throw error;
-      all.push(...(data || []));
-      if (!data || data.length < 1000) break;
-    }
-    const missing = all.filter(row => !row.example_en || !row.example_zh);
-    let saved = 0, skipped = 0;
-    for (let from = 0; from < missing.length; from += 5) {
-      const batch = missing.slice(from, from + 5);
-      autoFillProgress.value = `正在請求 Gemini 生成第 ${from + 1}～${from + batch.length} 筆／共 ${missing.length} 筆；已儲存 ${saved} 筆。請保持此頁開啟。`;
-      const result = await $fetch('/api/generate-vocabulary-examples', {
-        method: 'POST', body: { apiKey: aiApiKey.value.trim(), words: batch.map(row => ({ en_us: row.en_us, zh_tw: row.zh_tw })) }
-      });
-      for (const item of result.examples || []) {
-        const row = batch[item.index];
-        if (!row || !exampleContainsWord(item.example_en, row.en_us)) { skipped++; continue; }
-        const { error } = await supabase.from('vocabularies').update({ example_en: item.example_en, example_zh: item.example_zh }).eq('id', row.id);
-        if (error) throw error;
-        saved++;
-      }
-      skipped += batch.length - (result.examples || []).length;
-      autoFillProgress.value = `已處理 ${from + batch.length}／${missing.length} 筆；已儲存 ${saved} 筆、需重試 ${skipped} 筆。`;
-    }
-    autoFillProgress.value = `完成：新增 ${saved} 筆；需核對或重試 ${skipped} 筆。`;
-    await fetchVocabularies();
-  } catch (error) {
-    exampleImportError.value = `自動補句中斷：${error?.data?.message || error.message || '請稍後重試'}。已完成部分會保留，重新按補齊可接續。`;
-    autoFillProgress.value += ' 已停止，請查看下方錯誤訊息。';
-  } finally { autoFillBusy.value = false; }
 };
 
 // 畫面上的篩選器狀態
@@ -419,22 +360,14 @@ const handleFileUpload = (event) => {
       <p v-if="exampleImportError">{{ exampleImportError }}</p>
       <template v-if="exampleImport">
         <h3>例句匯入預覽：{{ exampleImport.fileName }}</h3>
-        <p>目標版本：{{ vocabularyVersionLabel(exampleImport.version) }}；CSV 共 {{ exampleImport.total }} 筆；來源例句可更新 {{ exampleImport.updates.length }} 筆；未匹配 {{ exampleImport.unmatched.length }} 筆。空白例句可在匯入後用 AI 補齊。</p>
+        <p>目標版本：{{ vocabularyVersionLabel(exampleImport.version) }}；CSV 共 {{ exampleImport.total }} 筆；來源例句可更新 {{ exampleImport.updates.length }} 筆；未匹配 {{ exampleImport.unmatched.length }} 筆。缺少的例句可另行編輯或匯入。</p>
         <details v-if="exampleImport.unmatched.length"><summary>查看未匹配單字</summary><p>{{ exampleImport.unmatched.join('、') }}</p></details>
         <p>匯入只更新既有單字的中英文例句，不會新增單字。請先確認目標版本。</p>
         <button class="retro-btn import-btn" type="button" :disabled="exampleImportBusy || !exampleImport.updates.length" @click="applyExampleImport">{{ exampleImportBusy ? '更新中…' : '確認更新例句' }}</button>
       </template>
     </div>
 
-    <div class="filters-panel retro-element" style="display:block">
-      <h3>自動補齊缺少的中英文例句</h3>
-      <p>只處理目前所選版本中沒有完整中英文例句的單字。AI 造句需核對；已有的來源例句不會被覆蓋。匯入完成後若已填金鑰，會接著自動補齊。</p>
-      <div class="filter-group"><label for="vocab-ai-key">Gemini API 金鑰：</label><input id="vocab-ai-key" v-model="aiApiKey" type="password" class="retro-input" autocomplete="off" placeholder="只在本次頁面使用，不會儲存"></div>
-      <button class="retro-btn import-btn" type="button" :disabled="autoFillBusy || !aiApiKey" @click="fillMissingExamples">{{ autoFillBusy ? '生成中…' : '補齊目前版本缺少的例句' }}</button>
-      <button class="retro-btn export-btn" type="button" :disabled="autoFillBusy" @click="exportVersionExamples">匯出目前版本全部例句 CSV</button>
-      <p v-if="autoFillProgress">{{ autoFillProgress }}</p>
-      <p v-if="exampleImportError" role="alert">{{ exampleImportError }}</p>
-    </div>
+    <div class="filters-panel retro-element" style="display:block"><button class="retro-btn export-btn" type="button" @click="exportVersionExamples">匯出目前版本全部例句 CSV</button></div>
 
     <p v-if="isElementaryVersion">國小詞表使用獨立版本與 E1～E10 冊次。CSV 欄位請填 version、volume、unit、en_us、zh_tw；匯入前請核對出版社、冊次與中文釋義。</p>
     <div class="table-container retro-element">

@@ -5,6 +5,8 @@ definePageMeta({ middleware: 'auth' });
 
 const supabase = useSupabaseClient();
 const accessVerified = ref(false);
+const accessCode = ref('');
+const unlockExam = code => { accessCode.value = code; accessVerified.value = true; };
 const allVocabulary = ref([]);
 const selectedLessonKeys = ref([]);
 const filterVersion = ref('');
@@ -68,6 +70,25 @@ const outputData = () => ({
   matchingOptions: matchingOptions.value.map(item => ({ ...item })),
   matchingQuestions: matchingQuestions.value.map(item => ({ ...item }))
 });
+const draftPayload = () => ({ metadata: metadata.value, selectedLessonKeys: selectedLessonKeys.value,
+  filterVersion: filterVersion.value, filterVolume: filterVolume.value, distributionMode: distributionMode.value,
+  lessonQuestionCounts: lessonQuestionCounts.value, writingQuestions: writingQuestions.value,
+  matchingOptions: matchingOptions.value, matchingQuestions: matchingQuestions.value,
+  previewMode: previewMode.value, showEditor: showEditor.value });
+const loadDraft = async draft => {
+  metadata.value = { ...metadata.value, ...(draft.metadata || {}) };
+  selectedLessonKeys.value = [...(draft.selectedLessonKeys || [])];
+  filterVersion.value = draft.filterVersion || '';
+  filterVolume.value = draft.filterVolume || '';
+  distributionMode.value = draft.distributionMode || 'average';
+  await nextTick();
+  lessonQuestionCounts.value = { ...(draft.lessonQuestionCounts || {}) };
+  writingQuestions.value = structuredClone(draft.writingQuestions || []);
+  matchingOptions.value = structuredClone(draft.matchingOptions || []);
+  matchingQuestions.value = structuredClone(draft.matchingQuestions || []);
+  previewMode.value = draft.previewMode || 'question';
+  showEditor.value = draft.showEditor !== false;
+};
 
 const shuffle = list => {
   const copy = [...list];
@@ -218,10 +239,11 @@ onMounted(async () => {
 </script>
 
 <template>
-  <AdminExamAccessGate v-if="!accessVerified" @verified="accessVerified = true" />
+  <AdminExamAccessGate v-if="!accessVerified" @verified="unlockExam" />
   <main v-else class="generator-page">
     <header class="page-header"><div><h1>📝 單字會考出題器</h1><p>依課次多選單字範圍，產生與參考檔相同的 50 題 A4 題目卷及答案卷。</p></div><NuxtLink to="/admin/automation-engineering">← 返回自動化工程</NuxtLink></header>
     <p v-if="message" class="message">{{ message }}</p>
+    <AdminNamedExamDrafts tool="vocab-exam" :access-code="accessCode" :get-payload="draftPayload" @loaded="loadDraft" />
 
     <section class="panel metadata-panel">
       <h2>一、標題與檔名</h2>
