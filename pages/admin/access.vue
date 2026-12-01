@@ -28,7 +28,7 @@ const settings = ref({
 });
 
 const vocabMenu = ref([]);
-const vocabularyCatalog = ref({ versions: [], ranges: [] });
+const vocabularyCatalog = ref({ versions: [], ranges: [], names: {} });
 const visibleLockedUnits = computed(() => settings.value.locked_units.filter(item => !String(item).startsWith('@vocabulary-catalog:')));
 const selVer = ref(''); const selVol = ref(''); const selUnit = ref('');
 
@@ -215,7 +215,7 @@ onMounted(async () => {
   const { data: s } = await supabase.from('system_settings').select('*').eq('id', 1).single();
   if (s) {
     const catalog = readVocabularyCatalog(s.locked_units);
-    vocabularyCatalog.value = catalog || { versions: [...new Set(vocabMenu.value.map(item => item.version))].filter(version => !isNamedVocabularyVersion(version)), ranges: [...RANGE_OPTIONS] };
+    vocabularyCatalog.value = catalog || { versions: [...new Set(vocabMenu.value.map(item => item.version))].filter(version => !isNamedVocabularyVersion(version)), ranges: [...RANGE_OPTIONS], names: {} };
     gameCategories.value = normalizeGameCategories(s.game_categories);
     studentNumberSchemaAvailable.value = Object.prototype.hasOwnProperty.call(s, 'student_number_login_enabled');
     settings.value.disabled_games = s.disabled_games || []; settings.value.locked_units = s.locked_units || [];
@@ -417,7 +417,7 @@ const saveStudentAccess = async () => {
           <h3>📚 學生可選版本與考試範圍</h3>
           <p>勾選後，學生首頁才會顯示該版本或範圍。U1＋U2 等組合會套用到每一冊；全冊與跨冊範圍直接讀取原課單字。</p>
           <div class="catalog-grid">
-            <label v-for="version in availableVersions" :key="version"><input v-model="vocabularyCatalog.versions" type="checkbox" :value="version"> {{ version }}</label>
+            <label v-for="version in availableVersions" :key="version"><input v-model="vocabularyCatalog.versions" type="checkbox" :value="version"> {{ version }}<input v-model="vocabularyCatalog.names[version]" type="text" :placeholder="`顯示名稱：${version}`" :aria-label="`${version} 的學生顯示名稱`" maxlength="60" style="display:block;box-sizing:border-box;width:100%;margin-top:5px;padding:6px"></label>
           </div>
           <div class="catalog-grid">
             <label v-for="range in RANGE_OPTIONS" :key="range"><input v-model="vocabularyCatalog.ranges" type="checkbox" :value="range"> {{ range }}{{ range === 'U1+U2' ? '（第一次段考）' : range.endsWith('全冊') ? '' : range.startsWith('U') ? '（單冊課次）' : '（跨冊全冊）' }}</label>

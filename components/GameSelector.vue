@@ -4,8 +4,7 @@ import { farmLessonAllowed, farmPolicyTableMissing } from '~/lib/happy-farm-acce
 import { ALL_VOCAB_SCOPE, isVocabScopeAllowed, normalizeVocabScope } from '~/lib/vocab-scope-access';
 import { SCHOOL_HOURS_LABEL, isTaipeiSchoolHours } from '~/lib/school-hours-access';
 import { evaluateGameUnlockRule, unlockProgressText } from '~/lib/game-unlock-access';
-import { UNIT_RANGES, VOLUME_RANGES, readVocabularyCatalog, resolveVocabularyUnits, resolveVocabularyVolumes, visibleVocabularyVersion, visibleVocabularyUnit } from '~/lib/vocabulary-catalog';
-import { vocabularyVersionLabel } from '~/lib/vocabulary-version-names';
+import { UNIT_RANGES, VOLUME_RANGES, readVocabularyCatalog, resolveVocabularyUnits, resolveVocabularyVolumes, visibleVocabularyVersion, visibleVocabularyUnit, catalogVocabularyVersionLabel } from '~/lib/vocabulary-catalog';
 
 const props = defineProps({ autoLogoutMinutes: { type: Number, default: 10 } });
 const supabase = useSupabaseClient();
@@ -493,7 +492,7 @@ onUnmounted(() => { removeIdleTracking(); clearInterval(schoolHoursTimer); });
       <div v-if="!isNoUnitGame">
         <h3 style="margin-top: 30px;">📚 選擇挑戰單元</h3>
         <div v-if="availableVersions.length === 0" class="lock-banner mini">🔒 老師目前尚未開放可使用的教材版本或單元。</div>
-        <div class="form-group"><select v-model="selectedVersion" @change="onVersionChange" class="retro-input"><option value="" disabled>1. 版本...</option><option v-for="v in availableVersions" :key="v" :value="v">{{ vocabularyVersionLabel(v) }}</option></select></div>
+        <div class="form-group"><select v-model="selectedVersion" @change="onVersionChange" class="retro-input"><option value="" disabled>1. 版本...</option><option v-for="v in availableVersions" :key="v" :value="v">{{ catalogVocabularyVersionLabel(v, vocabularyCatalog) }}</option></select></div>
         <div class="form-group"><select v-model="selectedVolume" @change="onVolumeChange" class="retro-input" :disabled="!selectedVersion"><option value="" disabled>2. 冊數...</option><option v-for="vol in availableVolumes" :key="vol" :value="vol">{{ vol }}</option></select></div>
         <div class="form-group"><select v-model="selectedUnit" class="retro-input" :disabled="!selectedVolume"><option value="" disabled>3. 單元...</option><option v-for="u in availableUnits" :key="u" :value="u">{{ u }}</option></select></div>
       
