@@ -1,11 +1,14 @@
 <script setup>
 import { ref, onMounted, computed, watch } from 'vue';
 import Papa from 'papaparse';
+import { sharesGrammarBank } from '~/lib/vocabulary-version-family';
+import { vocabularyVersionLabel } from '~/lib/vocabulary-version-names';
 
 definePageMeta({ middleware: 'auth' });
 const supabase = useSupabaseClient();
 
 const questions = ref([]);
+const vocabularyVersions = ref([]);
 const isLoading = ref(true);
 const isUploading = ref(false);
 
@@ -23,28 +26,47 @@ const selectedIds = ref([]);
 
 const fetchQuestions = async () => {
   isLoading.value = true;
-  const { data } = await supabase.from('grammar_questions').select('*').order('version').order('volume').order('unit').order('id');
-  if (data) questions.value = data;
+  const rows = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase.from('grammar_questions').select('*').order('id').range(from, from + 999);
+    if (error) break;
+    rows.push(...(data || []));
+    if (!data || data.length < 1000) break;
+  }
+  questions.value = rows.sort((a, b) => String(a.version).localeCompare(String(b.version), 'zh-Hant')
+    || String(a.volume).localeCompare(String(b.volume), 'zh-Hant', { numeric: true })
+    || String(a.unit).localeCompare(String(b.unit), 'zh-Hant', { numeric: true })
+    || a.id - b.id);
   isLoading.value = false;
   selectedIds.value = []; // 重新載入時清空選取
 };
 
-onMounted(fetchQuestions);
+onMounted(async () => {
+  await fetchQuestions();
+  const versions = new Set();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase.from('vocabularies').select('version').order('id').range(from, from + 999);
+    if (error || !data?.length) break;
+    data.forEach(row => { if (row.version) versions.add(row.version); });
+    if (data.length < 1000) break;
+  }
+  vocabularyVersions.value = [...versions];
+});
 
 // 🌟 連動篩選器邏輯
 const availableVersions = computed(() => {
-  return ['ALL', ...new Set(questions.value.map(q => q.version))];
+  return ['ALL', ...new Set([...questions.value.map(q => q.version), ...vocabularyVersions.value])];
 });
 
 const availableVolumes = computed(() => {
   let qs = questions.value;
-  if (selectedVersion.value !== 'ALL') qs = qs.filter(q => q.version === selectedVersion.value);
+  if (selectedVersion.value !== 'ALL') qs = qs.filter(q => sharesGrammarBank(selectedVersion.value, q.version));
   return ['ALL', ...new Set(qs.map(q => q.volume))];
 });
 
 const availableUnits = computed(() => {
   let qs = questions.value;
-  if (selectedVersion.value !== 'ALL') qs = qs.filter(q => q.version === selectedVersion.value);
+  if (selectedVersion.value !== 'ALL') qs = qs.filter(q => sharesGrammarBank(selectedVersion.value, q.version));
   if (selectedVolume.value !== 'ALL') qs = qs.filter(q => q.volume === selectedVolume.value);
   return ['ALL', ...new Set(qs.map(q => q.unit))];
 });
@@ -56,7 +78,7 @@ const onVolumeChange = () => { selectedUnit.value = 'ALL'; };
 // 🌟 計算最終顯示的題目列表
 const filteredQuestions = computed(() => {
   return questions.value.filter(q => {
-    const matchV = selectedVersion.value === 'ALL' || q.version === selectedVersion.value;
+    const matchV = selectedVersion.value === 'ALL' || sharesGrammarBank(selectedVersion.value, q.version);
     const matchVol = selectedVolume.value === 'ALL' || q.volume === selectedVolume.value;
     const matchU = selectedUnit.value === 'ALL' || q.unit === selectedUnit.value;
     return matchV && matchVol && matchU;
@@ -197,7 +219,7 @@ const deleteQ = async (id) => {
       <div class="filter-item">
         <label>📚 版本：</label>
         <select v-model="selectedVersion" @change="onVersionChange" class="retro-input">
-          <option v-for="v in availableVersions" :key="v" :value="v">{{ v === 'ALL' ? '全部版本' : v }}</option>
+          <option v-for="v in availableVersions" :key="v" :value="v">{{ v === 'ALL' ? '全部版本' : vocabularyVersionLabel(v) }}</option>
         </select>
       </div>
       <div class="filter-item">

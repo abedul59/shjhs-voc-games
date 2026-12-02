@@ -1,13 +1,15 @@
 <script setup>
 import { ref, onMounted, computed, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { isNamedVocabularyVersion } from '~/lib/vocabulary-version-names';
+import { vocabularyPublisher } from '~/lib/vocabulary-version-family';
+import { readVocabularyCatalog, visibleVocabularyVersion, catalogVocabularyVersionLabel } from '~/lib/vocabulary-catalog';
 
 const supabase = useSupabaseClient();
 const studentCookie = useCookie('currentStudent');
 const route = useRoute();
 
 const vocabularies = ref([]);
+const vocabularyCatalog = ref(null);
 const gameRecords = ref([]);
 const manualUnlocked1 = ref([]);
 const manualUnlocked2 = ref([]);
@@ -38,17 +40,21 @@ const selectedVersion = ref('翰林');
 const selectedVolume = ref('B4');
 const selectedUnit = ref('U1');
 
-const versions = ['翰林', '康軒', '南一'];
-const volumes = ['B1', 'B2', 'B3', 'B4', 'B5', 'B6'];
-const unitOptions = ['U1', 'U2', 'U3', 'U4', 'U5', 'U6', 'U7', 'U8', 'U9'];
+const versions = computed(() => [...new Set(vocabularies.value.map(row => row.version))].filter(name => visibleVocabularyVersion(name, vocabularyCatalog.value)));
+const volumes = computed(() => [...new Set(vocabularies.value.filter(row => row.version === selectedVersion.value).map(row => row.volume))]);
+const unitOptions = computed(() => [...new Set(vocabularies.value.filter(row => row.version === selectedVersion.value && row.volume === selectedVolume.value).map(row => row.unit))]);
 
 // 🌟 當切換版本時，自動切換到該版本的預設卡牌套系
 watch(selectedVersion, (newVer) => {
-  if (newVer === '康軒') {
+  if (!volumes.value.includes(selectedVolume.value)) selectedVolume.value = volumes.value[0] || '';
+  if (vocabularyPublisher(newVer) === '康軒') {
     if (!String(activeSet.value).includes('k')) activeSet.value = '1k';
   } else {
     if (String(activeSet.value).includes('k')) activeSet.value = '1';
   }
+});
+watch(selectedVolume, () => {
+  if (!unitOptions.value.includes(selectedUnit.value)) selectedUnit.value = unitOptions.value[0] || '';
 });
 
 onMounted(async () => {
@@ -59,14 +65,24 @@ onMounted(async () => {
     targetStudentId.value = studentCookie.value.id || studentCookie.value.student_id || studentCookie.value;
   } else { navigateTo('/'); return; }
   
-  const { data: sysSettings } = await supabase.from('system_settings').select('tarot_unlock_count, tarot_unlock_score').eq('id', 1).single();
+  const { data: sysSettings } = await supabase.from('system_settings').select('tarot_unlock_count, tarot_unlock_score,locked_units').eq('id', 1).single();
   if (sysSettings) {
+    vocabularyCatalog.value = readVocabularyCatalog(sysSettings.locked_units);
     unlockCount.value = sysSettings.tarot_unlock_count || 10;
     unlockScore.value = sysSettings.tarot_unlock_score || 0;
   }
 
-  const { data: vData } = await supabase.from('vocabularies').select('version, volume, unit, en_us').order('id', { ascending: true });
-  if (vData) vocabularies.value = vData.filter(row => !isNamedVocabularyVersion(row.version));
+  const words = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase.from('vocabularies').select('version, volume, unit, en_us').order('id').range(from, from + 999);
+    if (error || !data?.length) break;
+    words.push(...data);
+    if (data.length < 1000) break;
+  }
+  vocabularies.value = words;
+  if (!versions.value.includes(selectedVersion.value)) selectedVersion.value = versions.value[0] || '';
+  if (!volumes.value.includes(selectedVolume.value)) selectedVolume.value = volumes.value[0] || '';
+  if (!unitOptions.value.includes(selectedUnit.value)) selectedUnit.value = unitOptions.value[0] || '';
   
   const { data: records } = await supabase.from('game_records').select('version, volume, unit_played, score').eq('student_id', targetStudentId.value);
   if (records) gameRecords.value = records;
@@ -92,9 +108,9 @@ onMounted(async () => {
     
     // 如果來自康軒版抽卡，自動跳到康軒選項
     if (String(activeSet.value).includes('k')) {
-      selectedVersion.value = '康軒';
+      selectedVersion.value = versions.value.find(name => vocabularyPublisher(name) === '康軒') || selectedVersion.value;
     } else {
-      selectedVersion.value = '翰林';
+      selectedVersion.value = versions.value.find(name => vocabularyPublisher(name) === '翰林') || selectedVersion.value;
     }
     
     setTimeout(() => { showRevealModal.value = true; }, 800);
@@ -204,12 +220,12 @@ const onImageError = (e) => {
     </div>
 
     <div class="selectors retro-element">
-      <select v-model="selectedVersion" class="retro-input"><option v-for="v in versions" :key="v" :value="v">{{ v }}</option></select>
+      <select v-model="selectedVersion" class="retro-input"><option v-for="v in versions" :key="v" :value="v">{{ catalogVocabularyVersionLabel(v, vocabularyCatalog) }}</option></select>
       <select v-model="selectedVolume" class="retro-input"><option v-for="vol in volumes" :key="vol" :value="vol">{{ vol }}</option></select>
       <select v-model="selectedUnit" class="retro-input"><option v-for="u in unitOptions" :key="u" :value="u">{{ u }}</option></select>
     </div>
 
-    <div class="deck-tabs" v-if="selectedVersion !== '康軒'">
+    <div class="deck-tabs" v-if="vocabularyPublisher(selectedVersion) !== '康軒'">
       <button :class="['deck-btn', { active: activeSet === '1' }]" @click="activeSet = '1'">🌙 第一彈</button>
       <button :class="['deck-btn', { active: activeSet === '2' }]" @click="activeSet = '2'">✨ 第二彈</button>
       <button :class="['deck-btn', { active: activeSet === '3' }]" @click="activeSet = '3'">🔥 第三彈</button> 

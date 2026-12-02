@@ -1,8 +1,20 @@
 <script setup>
 import { allThemes } from '~/utils/themes';
+import { ref, onMounted } from 'vue';
 const props = defineProps({ config: Object });
 
-const versionOptions = ['翰林', '康軒', '南一'];
+const supabase = useSupabaseClient();
+const versionOptions = ref([]);
+onMounted(async () => {
+  const names = new Set([props.config?.theme_task_version, props.config?.bgm_task_version].filter(Boolean));
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase.from('vocabularies').select('version').order('id').range(from, from + 999);
+    if (error || !data?.length) break;
+    data.forEach(row => { if (row.version) names.add(row.version); });
+    if (data.length < 1000) break;
+  }
+  versionOptions.value = [...names];
+});
 const volumeOptions = ['B1', 'B2', 'B3', 'B4', 'B5', 'B6'];
 const unitOptions = ['U1', 'U2', 'U3', 'U4', 'U5', 'U6', 'U7', 'U8', 'U9', 'Review 1', 'Review 2', 'Review 3'];
 </script>
