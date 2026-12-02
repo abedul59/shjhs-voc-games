@@ -1,12 +1,20 @@
 <script setup>
 import { ref, onMounted, computed } from 'vue';
 import { isJuniorGrammarVersion, vocabularyPublisher } from '~/lib/vocabulary-version-family';
+import { vocabularyVersionLabel } from '~/lib/vocabulary-version-names';
 
 definePageMeta({ middleware: 'auth' });
 const supabase = useSupabaseClient();
 
 const availableUnits = ref([]);
+const selectedVersion = ref('');
+const selectedVolume = ref('');
 const selectedUnit = ref('');
+const availableVersions = computed(() => [...new Set(availableUnits.value.map(key => key.split('|')[0]))].sort((a, b) => a.localeCompare(b, 'zh-Hant')));
+const availableVolumes = computed(() => [...new Set(availableUnits.value.filter(key => key.startsWith(`${selectedVersion.value}|`)).map(key => key.split('|')[1]))].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })));
+const unitsForSelection = computed(() => availableUnits.value.filter(key => key.startsWith(`${selectedVersion.value}|${selectedVolume.value}|`)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })));
+const changeVersion = () => { selectedVolume.value = availableVolumes.value[0] || ''; changeVolume(); };
+const changeVolume = () => { selectedUnit.value = unitsForSelection.value[0] || ''; if (selectedUnit.value) fetchStats(); };
 const selectedClass = ref('all'); 
 
 const allQuestions = ref([]);
@@ -28,8 +36,8 @@ onMounted(async () => {
   }
   availableUnits.value = [...unique];
   if (availableUnits.value.length) {
-    selectedUnit.value = availableUnits.value[0];
-    fetchStats();
+    selectedVersion.value = availableVersions.value[0];
+    changeVersion();
   }
 });
 
@@ -241,14 +249,9 @@ const formatQ = (text) => String(text || '').replace(/　+/g, ' _____ ').replace
     </div>
 
     <div class="filter-box retro-element">
-      <div class="filter-item">
-        <label>選擇分析單元：</label>
-        <select v-model="selectedUnit" @change="fetchStats" class="retro-input">
-          <option v-for="u in availableUnits" :key="u" :value="u">
-            {{ u.split('|').join(' - ') }}
-          </option>
-        </select>
-      </div>
+      <div class="filter-item"><label>版本：</label><select v-model="selectedVersion" @change="changeVersion" class="retro-input"><option v-for="version in availableVersions" :key="version" :value="version">{{ vocabularyVersionLabel(version) }}</option></select></div>
+      <div class="filter-item"><label>冊數：</label><select v-model="selectedVolume" @change="changeVolume" class="retro-input"><option v-for="volume in availableVolumes" :key="volume" :value="volume">{{ volume }}</option></select></div>
+      <div class="filter-item"><label>單元：</label><select v-model="selectedUnit" @change="fetchStats" class="retro-input"><option v-for="key in unitsForSelection" :key="key" :value="key">{{ key.split('|')[2] }}</option></select></div>
 
       <div v-if="availableClasses.length > 0" class="filter-item">
         <label style="color: #e65100;">篩選班級：</label>

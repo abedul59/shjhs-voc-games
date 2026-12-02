@@ -3,12 +3,16 @@ import { ref, onMounted, computed, watch } from 'vue';
 import Papa from 'papaparse';
 import { isJuniorGrammarVersion, sharesGrammarBank } from '~/lib/vocabulary-version-family';
 import { vocabularyVersionLabel } from '~/lib/vocabulary-version-names';
+import { readHiddenGrammarVersions, writeHiddenGrammarVersions } from '~/lib/grammar-version-menu';
 
 definePageMeta({ middleware: 'auth' });
 const supabase = useSupabaseClient();
 
 const questions = ref([]);
 const vocabularyVersions = ref([]);
+const hiddenVersions = ref([]);
+const versionMenuBusy = ref(false);
+const versionMenuMessage = ref('');
 const isLoading = ref(true);
 const isUploading = ref(false);
 
@@ -43,6 +47,8 @@ const fetchQuestions = async () => {
 
 onMounted(async () => {
   await fetchQuestions();
+  const { data: settings } = await supabase.from('system_settings').select('locked_units').eq('id', 1).single();
+  hiddenVersions.value = readHiddenGrammarVersions(settings?.locked_units);
   const versions = new Set();
   for (let from = 0; ; from += 1000) {
     const { data, error } = await supabase.from('vocabularies').select('version,volume').order('id').range(from, from + 999);
@@ -55,8 +61,24 @@ onMounted(async () => {
 
 // 🌟 連動篩選器邏輯
 const availableVersions = computed(() => {
-  return ['ALL', ...new Set([...questions.value.map(q => q.version), ...vocabularyVersions.value])];
+  return ['ALL', ...allGrammarVersions.value.filter(version => !hiddenVersions.value.includes(version))];
 });
+const allGrammarVersions = computed(() => [...new Set([...questions.value.map(q => q.version), ...vocabularyVersions.value])].sort((a, b) => a.localeCompare(b, 'zh-Hant')));
+const setGrammarVersionVisible = async (version, visible) => {
+  versionMenuBusy.value = true;
+  versionMenuMessage.value = '';
+  const next = visible ? hiddenVersions.value.filter(name => name !== version) : [...new Set([...hiddenVersions.value, version])];
+  const { data, error: readError } = await supabase.from('system_settings').select('locked_units').eq('id', 1).single();
+  if (readError) { versionMenuMessage.value = `讀取設定失敗：${readError.message}`; versionMenuBusy.value = false; return; }
+  const { error } = await supabase.from('system_settings').update({ locked_units: writeHiddenGrammarVersions(data?.locked_units, next) }).eq('id', 1);
+  if (error) versionMenuMessage.value = `儲存失敗：${error.message}`;
+  else {
+    hiddenVersions.value = next;
+    if (selectedVersion.value === version && !visible) { onVersionChange(); selectedVersion.value = 'ALL'; }
+    versionMenuMessage.value = visible ? '已恢復版本選項。' : '已從選單移除；題目及作答紀錄仍保留。';
+  }
+  versionMenuBusy.value = false;
+};
 
 const availableVolumes = computed(() => {
   let qs = questions.value;
@@ -215,6 +237,18 @@ const deleteQ = async (id) => {
         <label for="csv-up" class="retro-btn upload-btn">{{ isUploading ? '處理中...' : '⬆️ 匯入 CSV' }}</label>
       </div>
     </div>
+
+    <details class="retro-element" style="padding:14px;margin:14px 0">
+      <summary>管理文法版本選項</summary>
+      <p>取消勾選即可從版本選單移除；題目與學生作答紀錄不會刪除。重新勾選可恢復。</p>
+      <div style="display:flex;flex-wrap:wrap;gap:12px">
+        <label v-for="version in allGrammarVersions" :key="version" style="display:inline-flex;align-items:center;gap:6px">
+          <input type="checkbox" :checked="!hiddenVersions.includes(version)" :disabled="versionMenuBusy" @change="setGrammarVersionVisible(version, $event.target.checked)">
+          {{ vocabularyVersionLabel(version) }}
+        </label>
+      </div>
+      <p role="status">{{ versionMenuMessage }}</p>
+    </details>
 
     <div class="filter-panel retro-element">
       <div class="filter-item">
