@@ -2,6 +2,7 @@
 import { ref, onMounted, computed } from 'vue';
 import { rankDuels } from '~/lib/monopoly-duel';
 import { loadVocabularyMenu } from '~/lib/vocabulary-menu';
+import { vocabularyVersionLabel } from '~/lib/vocabulary-version-names';
 
 const supabase = useSupabaseClient();
 const isAdminCookie = useCookie('isAdmin');
@@ -283,7 +284,7 @@ const getPlayerName = (id) => {
             <option v-for="c in classesList" :key="c" :value="c">班級：{{ c }}</option>
         </select>
         <template v-if="!['動詞變化大師', '動詞對戰大師', ...verbMonopolyTypes].includes(selectedGameType)">
-          <select v-model="selectedVersion" @change="onVersionChange" class="retro-input"><option value="" disabled>版本...</option><option v-for="v in availableVersions" :key="v" :value="v">{{ v }}</option></select>
+          <select v-model="selectedVersion" @change="onVersionChange" class="retro-input"><option value="" disabled>版本...</option><option v-for="v in availableVersions" :key="v" :value="v">{{ vocabularyVersionLabel(v) }}</option></select>
           <select v-model="selectedVolume" @change="onVolumeChange" class="retro-input" :disabled="!selectedVersion"><option value="" disabled>冊數...</option><option v-for="vol in availableVolumes" :key="vol" :value="vol">{{ vol }}</option></select>
           <select v-model="selectedUnit" @change="fetchLeaderboard" class="retro-input" :disabled="!selectedVolume"><option value="" disabled>單元...</option><option v-for="u in availableUnits" :key="u" :value="u">{{ u }}</option></select>
         </template>

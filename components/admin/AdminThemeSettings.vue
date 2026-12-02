@@ -1,5 +1,6 @@
 <script setup>
 import { allThemes } from '~/utils/themes';
+import { vocabularyVersionLabel } from '~/lib/vocabulary-version-names';
 import { ref, onMounted } from 'vue';
 const props = defineProps({ config: Object });
 
@@ -57,7 +58,7 @@ const unitOptions = ['U1', 'U2', 'U3', 'U4', 'U5', 'U6', 'U7', 'U8', 'U9', 'Revi
       <div v-if="config.theme_mode === 'achievement_unlock'" class="sub-box">
         <p><strong>🎁 盲盒解鎖任務條件：</strong></p>
         <div class="task-inputs">
-          <select v-model="config.theme_task_version" class="retro-input short-input"><option v-for="v in versionOptions" :key="v" :value="v">{{ v }}</option></select>
+          <select v-model="config.theme_task_version" class="retro-input short-input"><option v-for="v in versionOptions" :key="v" :value="v">{{ vocabularyVersionLabel(v) }}</option></select>
           <select v-model="config.theme_task_volume" class="retro-input short-input"><option v-for="vol in volumeOptions" :key="vol" :value="vol">{{ vol }}</option></select>
           <select v-model="config.theme_task_unit" class="retro-input short-input"><option v-for="unit in unitOptions" :key="unit" :value="unit">{{ unit }}</option></select>
         </div>
@@ -86,7 +87,7 @@ const unitOptions = ['U1', 'U2', 'U3', 'U4', 'U5', 'U6', 'U7', 'U8', 'U9', 'Revi
       <div v-if="config.bgm_mode === 'achievement_unlock'" class="sub-box">
         <p><strong>🎧 音樂解鎖任務條件：</strong></p>
         <div class="task-inputs">
-          <select v-model="config.bgm_task_version" class="retro-input short-input"><option v-for="v in versionOptions" :key="v" :value="v">{{ v }}</option></select>
+          <select v-model="config.bgm_task_version" class="retro-input short-input"><option v-for="v in versionOptions" :key="v" :value="v">{{ vocabularyVersionLabel(v) }}</option></select>
           <select v-model="config.bgm_task_volume" class="retro-input short-input"><option v-for="vol in volumeOptions" :key="vol" :value="vol">{{ vol }}</option></select>
           <select v-model="config.bgm_task_unit" class="retro-input short-input"><option v-for="unit in unitOptions" :key="unit" :value="unit">{{ unit }}</option></select>
         </div>

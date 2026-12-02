@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref, onMounted, watch, nextTick } from 'vue';
 import Papa from 'papaparse';
-import { vocabularyVersionLabel } from '~/lib/vocabulary-version-names';
+import { isNamedVocabularyVersion, namedVocabularyVersion, vocabularyVersionLabel } from '~/lib/vocabulary-version-names';
 import { readVocabularyCatalog, writeVocabularyCatalog } from '~/lib/vocabulary-catalog';
 
 definePageMeta({ middleware: 'auth' });
@@ -27,7 +27,7 @@ const exportVersionExamples = async () => {
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
   const link = document.createElement('a');
   link.href = url;
-  link.download = `${selectedVersion.value}-全冊單字例句.csv`;
+  link.download = `${vocabularyVersionLabel(selectedVersion.value)}-全冊單字例句.csv`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
@@ -204,7 +204,7 @@ const migrateVersionRecords = async (oldName, newName) => {
 const reconnectOldRecords = async () => {
   const target = selectedVersion.value;
   if (!versionExists.value || versionBusy.value) return;
-  const oldName = prompt(`將哪個舊版本的紀錄接續到「${target}」？請輸入舊版完整名稱：`)?.trim();
+  const oldName = prompt(`將哪個舊版本的紀錄接續到「${vocabularyVersionLabel(target)}」？請輸入舊版完整名稱：`)?.trim();
   if (!oldName || oldName === target) return;
   if (databaseVersions.value.includes(oldName)) { versionMessage.value = '舊名稱仍是現有單字版本，請先確認要接續的版本。'; return; }
   if (!confirm(`確認將紀錄中的「${oldName}」改為「${target}」？此操作會更新遊戲及文法作答紀錄的版本欄位。`)) return;
@@ -216,10 +216,17 @@ const reconnectOldRecords = async () => {
 const renameVersion = async () => {
   const oldName = selectedVersion.value;
   if (!versionExists.value || versionBusy.value) return;
-  const newName = prompt(`將「${oldName}」改名為：`, oldName)?.trim();
-  if (!newName || newName === oldName) return;
-  if (newName.length > 60 || newName.includes('|')) { versionMessage.value = '版本名稱不可超過 60 字，也不可包含 |。'; return; }
-  if (databaseVersions.value.includes(newName)) { versionMessage.value = '目標版本名稱已存在，不能合併兩個版本。'; return; }
+  const visibleName = vocabularyVersionLabel(oldName);
+  const requestedName = prompt(`將「${visibleName}」改名為：`, visibleName)?.trim();
+  if (!requestedName) return;
+  if (requestedName.length > 60 || requestedName.includes('|') || requestedName.startsWith('版本庫｜')) {
+    versionMessage.value = '版本名稱不可超過 60 字，也不可包含 | 或「版本庫｜」內部前綴。'; return;
+  }
+  const newName = isNamedVocabularyVersion(oldName) ? namedVocabularyVersion(requestedName) : requestedName;
+  if (newName === oldName) return;
+  if (databaseVersions.value.some(version => version !== oldName && vocabularyVersionLabel(version) === requestedName)) {
+    versionMessage.value = '畫面上已有相同名稱的版本，請使用不同名稱。'; return;
+  }
   versionBusy.value = true;
   versionMessage.value = '';
   const { error } = await supabase.from('vocabularies').update({ version: newName }).eq('version', oldName);
@@ -238,8 +245,8 @@ const renameVersion = async () => {
     selectedVersion.value = newName;
     await fetchVersionOptions();
     versionMessage.value = settingsError || referenceErrors.length
-      ? `單字版本已改名；部分權限設定未更新：${[settingsError, ...referenceErrors].filter(Boolean).join('；')}。${recordResults.join('；')}`
-      : `版本已改名為「${newName}」。${recordResults.join('；') || '沒有舊版紀錄需要接續。'}`;
+      ? `「${vocabularyVersionLabel(newName)}」已改名；部分權限設定未更新：${[settingsError, ...referenceErrors].filter(Boolean).join('；')}。${recordResults.join('；')}`
+      : `版本已改名為「${vocabularyVersionLabel(newName)}」。${recordResults.join('；') || '沒有舊版紀錄需要接續。'}`;
   }
   versionBusy.value = false;
 };
@@ -249,7 +256,7 @@ const deleteVersion = async () => {
   if (!versionExists.value || versionBusy.value) return;
   const { count, error: countError } = await supabase.from('vocabularies').select('id', { count: 'exact', head: true }).eq('version', name);
   if (countError) { versionMessage.value = `無法確認筆數：${countError.message}`; return; }
-  if (prompt(`將刪除「${name}」全部 ${count} 筆單字，且無法復原。請輸入完整版本名稱確認：`) !== name) return;
+  if (prompt(`將刪除「${vocabularyVersionLabel(name)}」全部 ${count} 筆單字，且無法復原。請輸入畫面上的版本名稱確認：`) !== vocabularyVersionLabel(name)) return;
   versionBusy.value = true;
   versionMessage.value = '';
   const { error } = await supabase.from('vocabularies').delete().eq('version', name);
@@ -267,8 +274,8 @@ const deleteVersion = async () => {
     selectedVersion.value = databaseVersions.value.find(version => version !== name) || '翰林';
     await fetchVersionOptions();
     versionMessage.value = settingsError || referenceErrors.length
-      ? `已刪除 ${count} 筆；部分權限設定未更新：${[settingsError, ...referenceErrors].filter(Boolean).join('；')}`
-      : `已刪除「${name}」的 ${count} 筆單字。既有遊玩紀錄仍保留。`;
+      ? `已刪除「${vocabularyVersionLabel(name)}」的 ${count} 筆；部分權限設定未更新：${[settingsError, ...referenceErrors].filter(Boolean).join('；')}`
+      : `已刪除「${vocabularyVersionLabel(name)}」的 ${count} 筆單字。既有遊玩紀錄仍保留。`;
   }
   versionBusy.value = false;
 };
@@ -403,7 +410,7 @@ const exportToCSV = () => {
   const encodedUri = encodeURI(csvContent);
   const link = document.createElement("a");
   link.setAttribute("href", encodedUri);
-  link.setAttribute("download", `vocabularies_${selectedVersion.value}_${selectedVolume.value}_${selectedUnit.value}.csv`);
+  link.setAttribute("download", `vocabularies_${vocabularyVersionLabel(selectedVersion.value)}_${selectedVolume.value}_${selectedUnit.value}.csv`);
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
