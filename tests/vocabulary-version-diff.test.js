@@ -82,3 +82,10 @@ test('word comparison keeps meaningful word boundaries', () => {
   assert.equal(normalizeHeadword('year(s) old'), normalizeHeadword('years old'));
   assert.notEqual(normalizeHeadword('every day'), normalizeHeadword('everyday'));
 });
+
+test('counts a removed extra lesson as a lesson distribution change', () => {
+  const word = unit => ({ volume: 'B1', unit, en_us: 'apple', zh_tw: '蘋果' });
+  const result = compareVocabularyByUnit([word('U1')], [word('U1'), word('U2')]);
+  assert.deepEqual([result.oldCount, result.newCount, result.addedWords, result.removedWords, result.movedWords], [1, 1, 0, 0, 1]);
+  assert.equal(result.units.find(group => group.unit === 'U2').rows[0].status, 'moved-out');
+});

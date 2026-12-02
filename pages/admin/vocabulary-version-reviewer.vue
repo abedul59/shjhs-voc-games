@@ -60,7 +60,7 @@ const units = computed(() => [...new Set([...oldWords.value, ...newWords.value]
 const inScope = row => (volume.value === 'ALL' || row.volume === volume.value) && (unit.value === 'ALL' || row.unit === unit.value);
 const difference = computed(() => compareVocabularyByUnit(newWords.value.filter(inScope), oldWords.value.filter(inScope)));
 const visibleUnits = computed(() => difference.value.units.filter(group => showSame.value || group.rows.some(row => row.status !== 'same')));
-const statusLabel = { same: '相同', added: '新版新增', removed: '原版獨有', 'moved-in': '移入此課', 'moved-out': '移出此課' };
+const statusLabel = { same: '兩版皆有', added: '新版新增', removed: '原版獨有', 'moved-in': '此課新增（原版其他課已有）', 'moved-out': '此課移除（新版其他課仍有）' };
 </script>
 
 <template>
@@ -80,11 +80,11 @@ const statusLabel = { same: '相同', added: '新版新增', removed: '原版獨
       </section>
       <section class="card">
         <h2>差異摘要</h2>
-        <div class="metrics"><div>原版不同單字<strong>{{ difference.oldCount }}</strong></div><div>新版不同單字<strong>{{ difference.newCount }}</strong></div><div>新版多出<strong>{{ difference.addedWords }}</strong></div><div>原版獨有<strong>{{ difference.removedWords }}</strong></div><div>換課<strong>{{ difference.movedWords }}</strong></div></div>
-        <p>比較時略過英文的大小寫、空格及標點；中文釋義變更不列為單字差異。</p>
+        <div class="metrics"><div>原版單字數（不重複）<strong>{{ difference.oldCount }}</strong></div><div>新版單字數（不重複）<strong>{{ difference.newCount }}</strong></div><div>新版新增單字<strong>{{ difference.addedWords }}</strong></div><div>原版獨有單字<strong>{{ difference.removedWords }}</strong></div><div>課次分布變動單字<strong>{{ difference.movedWords }}</strong></div></div>
+        <p>單字數依英文拼字去重；比較時忽略大小寫、空格及標點。中文釋義變更不計入單字增減；課次分布變動指同一單字在兩版本出現的課次不同。</p>
       </section>
       <section v-for="group in visibleUnits" :key="`${group.volume}|${group.unit}`" class="card">
-        <h2>{{ group.volume }} {{ group.unit }}　原版 {{ group.oldCount }}／新版 {{ group.newCount }}　新增 {{ group.added }}、原版獨有 {{ group.removed }}、移入 {{ group.movedIn }}、移出 {{ group.movedOut }}</h2>
+        <h2>{{ group.volume }} {{ group.unit }}　原版 {{ group.oldCount }} 字／新版 {{ group.newCount }} 字　新版新增 {{ group.added }}、原版獨有 {{ group.removed }}、此課新增但原版其他課已有 {{ group.movedIn }}、此課移除但新版其他課仍有 {{ group.movedOut }}</h2>
         <div class="scroll"><table><thead><tr><th>{{ vocabularyVersionLabel(oldVersion) }}（原版）</th><th>{{ vocabularyVersionLabel(newVersion) }}（新版）</th><th>差異</th></tr></thead><tbody>
           <tr v-for="row in group.rows.filter(item => showSame || item.status !== 'same')" :key="row.key" :class="`status-${row.status}`">
             <td>{{ row.old?.en_us || '—' }}<small v-if="row.old">{{ row.old.zh_tw }}</small></td>
