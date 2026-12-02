@@ -1,5 +1,6 @@
 <script setup>
 import { ref, onMounted, computed } from 'vue';
+import { isJuniorGrammarVersion, vocabularyPublisher } from '~/lib/vocabulary-version-family';
 
 definePageMeta({ middleware: 'auth' });
 const supabase = useSupabaseClient();
@@ -18,14 +19,17 @@ const questionSort = ref({ key: 'wrong', direction: 'desc' });
 
 onMounted(async () => {
   // 取得目前題庫中有哪些「版本-冊數-單元」
-  const { data } = await supabase.from('grammar_questions').select('version, volume, unit');
-  if (data) {
-    const unique = new Set(data.map(q => `${q.version}|${q.volume}|${q.unit}`));
-    availableUnits.value = Array.from(unique);
-    if (availableUnits.value.length > 0) {
-      selectedUnit.value = availableUnits.value[0];
-      fetchStats();
-    }
+  const unique = new Set();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase.from('grammar_questions').select('version,volume,unit').order('id').range(from, from + 999);
+    if (error || !data?.length) break;
+    data.filter(q => isJuniorGrammarVersion(q.version, q.volume)).forEach(q => unique.add(`${q.version}|${q.volume}|${q.unit}`));
+    if (data.length < 1000) break;
+  }
+  availableUnits.value = [...unique];
+  if (availableUnits.value.length) {
+    selectedUnit.value = availableUnits.value[0];
+    fetchStats();
   }
 });
 
@@ -37,16 +41,21 @@ const fetchStats = async () => {
   const [version, volume, unit] = selectedUnit.value.split('|');
 
   // 1. 抓取該單元所有題目
-  const { data: qData } = await supabase.from('grammar_questions')
-    .select('id, question_text')
-    .eq('version', version).eq('volume', volume).eq('unit', unit);
-  allQuestions.value = qData || [];
+  const publisher = vocabularyPublisher(version);
+  let questionQuery = supabase.from('grammar_questions')
+    .select('id, question_text, version, volume')
+    .eq('volume', volume).eq('unit', unit);
+  questionQuery = publisher ? questionQuery.ilike('version', `%${publisher}%`) : questionQuery.eq('version', version);
+  const { data: qData } = await questionQuery;
+  allQuestions.value = (qData || []).filter(row => isJuniorGrammarVersion(row.version, row.volume));
 
   // 2. 抓取該單元所有學生的作答紀錄
-  const { data: aData } = await supabase.from('grammar_student_answers')
+  let answerQuery = supabase.from('grammar_student_answers')
     .select('*')
-    .eq('version', version).eq('volume', volume).eq('unit', unit);
-  allAnswers.value = aData || [];
+    .eq('volume', volume).eq('unit', unit);
+  answerQuery = publisher ? answerQuery.ilike('version', `%${publisher}%`) : answerQuery.eq('version', version);
+  const { data: aData } = await answerQuery;
+  allAnswers.value = (aData || []).filter(row => isJuniorGrammarVersion(row.version, row.volume));
 
   const studentIds = [...new Set(allAnswers.value.map(answer => answer.student_id).filter(Boolean))];
   studentDirectory.value = {};

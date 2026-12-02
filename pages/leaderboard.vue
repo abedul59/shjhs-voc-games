@@ -1,11 +1,13 @@
 <script setup>
 import { ref, onMounted, computed } from 'vue';
 import { rankDuels } from '~/lib/monopoly-duel';
-import { isNamedVocabularyVersion } from '~/lib/vocabulary-version-names';
+import { readVocabularyCatalog, visibleVocabularyVersion } from '~/lib/vocabulary-catalog';
+import { loadVocabularyMenu } from '~/lib/vocabulary-menu';
 
 const supabase = useSupabaseClient();
 
 const vocabMenu = ref([]);
+const vocabularyCatalog = ref(null);
 const studentsMap = ref({});
 
 const route = useRoute();
@@ -29,12 +31,10 @@ onMounted(async () => {
   const { data: sData } = await supabase.from('students').select('student_id, class_name, hidden_name').limit(10000);
   if (sData) sData.forEach(s => { studentsMap.value[s.student_id] = `${s.class_name} - ${s.hidden_name}`; });
 
-  const { data: vData } = await supabase.from('vocabularies').select('version, volume, unit').limit(10000);
-  if (vData) {
-    const uniqueMenu = [];
-    vData.forEach(item => { if (!isNamedVocabularyVersion(item.version) && !uniqueMenu.find(u => u.version === item.version && u.volume === item.volume && u.unit === item.unit)) uniqueMenu.push(item); });
-    vocabMenu.value = uniqueMenu;
-  }
+  const { data: settings } = await supabase.from('system_settings').select('locked_units').eq('id', 1).maybeSingle();
+  vocabularyCatalog.value = readVocabularyCatalog(settings?.locked_units);
+  try { vocabMenu.value = (await loadVocabularyMenu(supabase)).filter(item => visibleVocabularyVersion(item.version, vocabularyCatalog.value)); }
+  catch (error) { console.error('單字版本載入失敗', error); }
   if (fromMonopoly && (selectedUnit.value || verbMonopolyTypes.includes(selectedGameType.value))) await fetchLeaderboard();
 });
 

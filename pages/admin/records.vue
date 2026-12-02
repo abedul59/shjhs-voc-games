@@ -108,7 +108,7 @@ const openStudentHistory = (studentId) => {
   showStudentModal.value = true;
 };
 
-const openAddModal = () => { isEditing.value = false; formData.value = { id: null, student_id: '', version: '康軒', volume: 'B1', unit_played: 'L1', score: 100, time_taken_seconds: 15, mistakes: 0, wrong_words: '', correct_words: '', device_info: '手動輸入' }; showModal.value = true; };
+const openAddModal = () => { isEditing.value = false; formData.value = { id: null, student_id: '', version: '', volume: 'B1', unit_played: 'U1', score: 100, time_taken_seconds: 15, mistakes: 0, wrong_words: '', correct_words: '', device_info: '手動輸入' }; showModal.value = true; };
 const openEditModal = (record) => { isEditing.value = true; formData.value = { ...record }; showModal.value = true; };
 
 const saveRecord = async () => {
