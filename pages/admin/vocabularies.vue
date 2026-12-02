@@ -2,6 +2,7 @@
 import { computed, ref, onMounted, watch, nextTick } from 'vue';
 import Papa from 'papaparse';
 import { vocabularyVersionLabel } from '~/lib/vocabulary-version-names';
+import { readVocabularyCatalog, writeVocabularyCatalog } from '~/lib/vocabulary-catalog';
 
 definePageMeta({ middleware: 'auth' });
 const supabase = useSupabaseClient();
@@ -92,22 +93,139 @@ const applyExampleImport = async () => {
 
 // 畫面上的篩選器狀態
 const selectedVersion = ref('翰林');
-const versionOptions = ref(['康軒', '翰林', '南一', '康軒國小', '翰林國小']);
+const versionOptions = ref([]);
+const databaseVersions = ref([]);
+const versionBusy = ref(false);
+const versionMessage = ref('');
 const versionVolumes = ref({});
 const selectedVolume = ref('B4');
 const selectedUnit = ref('U1');
 const isElementaryVersion = computed(() => versionVolumes.value[selectedVersion.value]?.some(volume => String(volume).startsWith('E')) || selectedVersion.value.includes('國小'));
 const fetchVersionOptions = async () => {
-  const versions = new Set(versionOptions.value);
+  const versions = new Set();
+  const stored = new Set();
   const volumes = {};
   for (let from = 0; ; from += 1000) {
     const { data, error } = await supabase.from('vocabularies').select('version,volume').order('id').range(from, from + 999);
     if (error) break;
-    data?.forEach(row => { if (row.version) { versions.add(row.version); (volumes[row.version] ||= new Set()).add(row.volume); } });
+    data?.forEach(row => { if (row.version) { versions.add(row.version); stored.add(row.version); (volumes[row.version] ||= new Set()).add(row.volume); } });
     if (!data || data.length < 1000) break;
   }
-  versionOptions.value = [...versions];
+  versionOptions.value = versions.size ? [...versions] : [selectedVersion.value];
+  databaseVersions.value = [...stored];
   versionVolumes.value = Object.fromEntries(Object.entries(volumes).map(([name, list]) => [name, [...list]]));
+  if (versionOptions.value.length && !versionOptions.value.includes(selectedVersion.value)) selectedVersion.value = versionOptions.value[0];
+};
+
+const versionExists = computed(() => databaseVersions.value.includes(selectedVersion.value));
+const updateCatalogVersion = async (oldName, newName = '') => {
+  const { data, error } = await supabase.from('system_settings')
+    .select('locked_units,theme_task_version,bgm_task_version').eq('id', 1).maybeSingle();
+  if (error || !data) return error?.message || '';
+  const locked = Array.isArray(data.locked_units) ? data.locked_units : [];
+  const catalog = readVocabularyCatalog(locked);
+  let updated = locked.filter(item => typeof item === 'string' && !item.startsWith(`${oldName}|`));
+  if (newName) updated = locked.map(item => typeof item === 'string' && item.startsWith(`${oldName}|`) ? `${newName}${item.slice(oldName.length)}` : item);
+  if (catalog) {
+    catalog.versions = catalog.versions.map(name => name === oldName ? newName : name).filter(Boolean);
+    if (catalog.names[oldName]) {
+      if (newName) catalog.names[newName] = catalog.names[oldName];
+      delete catalog.names[oldName];
+    }
+    updated = writeVocabularyCatalog(updated, catalog);
+  }
+  const payload = { locked_units: updated };
+  for (const field of ['theme_task_version', 'bgm_task_version']) {
+    if (data[field] === oldName) payload[field] = newName || databaseVersions.value.find(version => version !== oldName) || oldName;
+  }
+  const result = await supabase.from('system_settings').update(payload).eq('id', 1);
+  return result.error?.message || '';
+};
+
+const updateVersionReferences = async (oldName, newName = '') => {
+  const failures = [];
+  const replaceKeys = values => values.map(value => typeof value === 'string' && value.startsWith(`${oldName}|`)
+    ? (newName ? `${newName}${value.slice(oldName.length)}` : null) : value).filter(Boolean);
+  for (const [table, key, field] of [
+    ['students', 'id', 'allowed_vocab_scope'],
+    ['happy_farm_lesson_access', 'class_name', 'units'],
+    ['isekai_farm_lesson_access', 'class_name', 'units'],
+    ['class_game_unlock_rules', 'id', 'requirement_scope']
+  ]) {
+    for (let from = 0; ; from += 500) {
+      const { data, error } = await supabase.from(table).select(`${key},${field}`).order(key).range(from, from + 499);
+      if (error) { failures.push(`${table}：${error.message}`); break; }
+      for (const row of data || []) {
+        const original = row[field];
+        const list = Array.isArray(original) ? original : original?.scopes;
+        if (!Array.isArray(list) || !list.some(value => typeof value === 'string' && value.startsWith(`${oldName}|`))) continue;
+        const updated = Array.isArray(original) ? replaceKeys(original) : { ...original, scopes: replaceKeys(list) };
+        const result = await supabase.from(table).update({ [field]: updated }).eq(key, row[key]);
+        if (result.error) failures.push(`${table}：${result.error.message}`);
+      }
+      if (!data || data.length < 500) break;
+    }
+  }
+  return failures;
+};
+
+const renameVersion = async () => {
+  const oldName = selectedVersion.value;
+  if (!versionExists.value || versionBusy.value) return;
+  const newName = prompt(`將「${oldName}」改名為：`, oldName)?.trim();
+  if (!newName || newName === oldName) return;
+  if (newName.length > 60 || newName.includes('|')) { versionMessage.value = '版本名稱不可超過 60 字，也不可包含 |。'; return; }
+  if (databaseVersions.value.includes(newName)) { versionMessage.value = '目標版本名稱已存在，不能合併兩個版本。'; return; }
+  versionBusy.value = true;
+  versionMessage.value = '';
+  const { error } = await supabase.from('vocabularies').update({ version: newName }).eq('version', oldName);
+  if (error) versionMessage.value = `改名失敗：${error.message}`;
+  else {
+    const { count: remaining, error: verifyError } = await supabase.from('vocabularies').select('id', { count: 'exact', head: true }).eq('version', oldName);
+    if (verifyError || remaining) {
+      versionMessage.value = `部分單字未改名，請先檢查舊版本剩餘筆數：${verifyError?.message || remaining}`;
+      await fetchVersionOptions();
+      versionBusy.value = false;
+      return;
+    }
+    const settingsError = await updateCatalogVersion(oldName, newName);
+    const referenceErrors = await updateVersionReferences(oldName, newName);
+    selectedVersion.value = newName;
+    await fetchVersionOptions();
+    versionMessage.value = settingsError || referenceErrors.length
+      ? `單字版本已改名；部分權限設定未更新：${[settingsError, ...referenceErrors].filter(Boolean).join('；')}`
+      : `版本已改名為「${newName}」。既有遊玩紀錄仍保留原版本名稱。`;
+  }
+  versionBusy.value = false;
+};
+
+const deleteVersion = async () => {
+  const name = selectedVersion.value;
+  if (!versionExists.value || versionBusy.value) return;
+  const { count, error: countError } = await supabase.from('vocabularies').select('id', { count: 'exact', head: true }).eq('version', name);
+  if (countError) { versionMessage.value = `無法確認筆數：${countError.message}`; return; }
+  if (prompt(`將刪除「${name}」全部 ${count} 筆單字，且無法復原。請輸入完整版本名稱確認：`) !== name) return;
+  versionBusy.value = true;
+  versionMessage.value = '';
+  const { error } = await supabase.from('vocabularies').delete().eq('version', name);
+  if (error) versionMessage.value = `刪除失敗：${error.message}`;
+  else {
+    const { count: remaining, error: verifyError } = await supabase.from('vocabularies').select('id', { count: 'exact', head: true }).eq('version', name);
+    if (verifyError || remaining) {
+      versionMessage.value = `部分單字未刪除，請先檢查剩餘筆數：${verifyError?.message || remaining}`;
+      await fetchVersionOptions();
+      versionBusy.value = false;
+      return;
+    }
+    const settingsError = await updateCatalogVersion(name);
+    const referenceErrors = await updateVersionReferences(name);
+    selectedVersion.value = databaseVersions.value.find(version => version !== name) || '翰林';
+    await fetchVersionOptions();
+    versionMessage.value = settingsError || referenceErrors.length
+      ? `已刪除 ${count} 筆；部分權限設定未更新：${[settingsError, ...referenceErrors].filter(Boolean).join('；')}`
+      : `已刪除「${name}」的 ${count} 筆單字。既有遊玩紀錄仍保留。`;
+  }
+  versionBusy.value = false;
 };
 
 // 編輯或新增單字的表單資料 (🌟 已修正為 example_en 與 example_zh)
@@ -335,7 +453,10 @@ const handleFileUpload = (event) => {
         <select v-model="selectedVersion" class="retro-input">
           <option v-for="name in versionOptions" :key="name" :value="name">{{ vocabularyVersionLabel(name) }}</option>
         </select>
+        <button class="retro-btn export-btn" type="button" :disabled="!versionExists || versionBusy" @click="renameVersion">修改版本名稱</button>
+        <button class="retro-btn" type="button" :disabled="!versionExists || versionBusy" @click="deleteVersion">刪除整個版本</button>
       </div>
+      <p v-if="versionMessage" role="status">{{ versionMessage }}</p>
       <div class="filter-group">
         <label>冊數：</label>
         <select v-model="selectedVolume" class="retro-input">

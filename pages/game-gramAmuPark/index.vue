@@ -1,5 +1,6 @@
 <script setup>
 import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
+import { vocabularyPublisher } from '~/lib/vocabulary-version-family';
 import { ref, onMounted, computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
@@ -26,8 +27,11 @@ let timeSpentThisQuestion = 0;
 onMounted(async () => {
   if (!studentCookie.value) { router.push('/'); return; }
   
-  const { data } = await supabase.from('grammar_questions')
-    .select('*').eq('version', version).in('volume', resolveVocabularyVolumes(volume)).in('unit', resolveVocabularyUnits(unit));
+  const publisher = vocabularyPublisher(version);
+  let query = supabase.from('grammar_questions').select('*')
+    .in('volume', resolveVocabularyVolumes(volume)).in('unit', resolveVocabularyUnits(unit));
+  query = publisher ? query.ilike('version', `%${publisher}%`) : query.eq('version', version);
+  const { data } = await query;
 
   if (!data || data.length < 10) {
     alert(`題庫題目不足 (目前僅 ${data?.length || 0} 題)，請老師先到後台匯入至少 10 題！`);

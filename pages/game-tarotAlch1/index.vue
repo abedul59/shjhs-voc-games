@@ -1,5 +1,6 @@
 <script setup>
 import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
+import { vocabularyPublisher } from '~/lib/vocabulary-version-family';
 import { prepareEnglishUtterance } from '~/utils/englishSpeech';
 import { ref, onMounted, onUnmounted, computed } from 'vue';
 
@@ -90,7 +91,7 @@ const getCardImage = (word) => {
     const version = route.query.version;
     let setNum = '';
 
-    if (version === '康軒') {
+    if (vocabularyPublisher(version) === '康軒') {
         setNum = config.value.card_set_kangxuan || '1k';
         if (setNum === 'random') {
             const kSets = ['1k', '2k', '3k'];

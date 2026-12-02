@@ -1,5 +1,6 @@
 <script setup>
 import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
+import { vocabularyPublisher } from '~/lib/vocabulary-version-family';
 import { prepareEnglishUtterance } from '~/utils/englishSpeech';
 import { ref, onMounted, computed, onUnmounted } from 'vue';
 import confetti from 'canvas-confetti';
@@ -90,7 +91,7 @@ const loadQuestion = () => {
   const version = route.query.version;
   let setNum = '';
 
-  if (version === '康軒') {
+  if (vocabularyPublisher(version) === '康軒') {
       setNum = puzzleCardSetKangxuanSetting.value;
       if (setNum === 'random') {
           const kSets = ['1k', '2k', '3k'];
