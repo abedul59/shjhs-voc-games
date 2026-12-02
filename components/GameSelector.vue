@@ -5,6 +5,7 @@ import { ALL_VOCAB_SCOPE, isVocabScopeAllowed, normalizeVocabScope } from '~/lib
 import { SCHOOL_HOURS_LABEL, isTaipeiSchoolHours } from '~/lib/school-hours-access';
 import { evaluateGameUnlockRule, unlockProgressText } from '~/lib/game-unlock-access';
 import { UNIT_RANGES, VOLUME_RANGES, readVocabularyCatalog, resolveVocabularyUnits, resolveVocabularyVolumes, visibleVocabularyVersion, visibleVocabularyUnit, catalogVocabularyVersionLabel } from '~/lib/vocabulary-catalog';
+import { isJuniorGrammarVersion } from '~/lib/vocabulary-version-family';
 
 const props = defineProps({ autoLogoutMinutes: { type: Number, default: 10 } });
 const supabase = useSupabaseClient();
@@ -364,6 +365,8 @@ const isUnitLocked = computed(() => {
 });
 
 const checkGameDisabled = (gameId) => {
+    if (gameId === 'gramAmuPark' && selectedVersion.value && selectedVolume.value
+      && !resolveVocabularyVolumes(selectedVolume.value).every(book => isJuniorGrammarVersion(selectedVersion.value, book))) return true;
     if (accessSettings.value.disabled_games?.includes(gameId)) return true;
     const gData = gameDict[gameId];
     if (gData && gData.pvpKey && pvpStatus.value) { if (pvpStatus.value[gData.pvpKey] === false) return true; }
@@ -379,6 +382,11 @@ const handleStartGame = async () => {
   if (!isTimeAllowed.value) { errorMsg.value = '⚠️ 目前非開放遊玩時段！'; return; }
   
   if (checkGameDisabled(selectedGameType.value)) { 
+      if (selectedGameType.value === 'gramAmuPark' && selectedVersion.value && selectedVolume.value
+        && !resolveVocabularyVolumes(selectedVolume.value).every(book => isJuniorGrammarVersion(selectedVersion.value, book))) {
+        errorMsg.value = '文法遊樂園只適用國中 B1～B6 版本。';
+        return;
+      }
       const unlockState = unlockStateForGame(selectedGameType.value);
       if (unlockState?.locked) {
           errorMsg.value = `🔒 尚未達成解鎖條件：${unlockState.tasks.map(task => `${task.rule.name}（${unlockProgressText(task)}）`).join('；')}`;

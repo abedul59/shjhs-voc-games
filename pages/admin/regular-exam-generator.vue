@@ -8,6 +8,7 @@ import { findRegularExamAnswerLeaks } from '~/lib/regular-exam-answer-leaks';
 import { sentenceTokens, buildTranslationFill, chooseTranslationBlanks, splitTranslationText } from '~/lib/regular-exam-translation';
 import { groupTitle, orderExamGroups, writtenTitle, scoreSlots } from '~/lib/regular-exam-sections';
 import { lessonKey, sortLessons, cumulativeLessonKeys, cumulativeReviewLessonKeys } from '~/lib/regular-exam-scope';
+import { isJuniorGrammarVersion } from '~/lib/vocabulary-version-family';
 
 definePageMeta({ middleware: 'auth' });
 
@@ -979,7 +980,7 @@ onMounted(async () => {
   ]);
   if (vocabResult.error || grammarResult.error) message.value = `題庫讀取失敗：${vocabResult.error?.message || grammarResult.error?.message}`;
   allVocabulary.value = vocabResult.data || [];
-  allGrammar.value = grammarResult.data || [];
+  allGrammar.value = (grammarResult.data || []).filter(row => isJuniorGrammarVersion(row.version, row.volume));
   isLoading.value = false;
 });
 </script>

@@ -1,7 +1,7 @@
 <script setup>
 import { ref, onMounted, computed, watch } from 'vue';
 import Papa from 'papaparse';
-import { sharesGrammarBank } from '~/lib/vocabulary-version-family';
+import { isJuniorGrammarVersion, sharesGrammarBank } from '~/lib/vocabulary-version-family';
 import { vocabularyVersionLabel } from '~/lib/vocabulary-version-names';
 
 definePageMeta({ middleware: 'auth' });
@@ -33,7 +33,7 @@ const fetchQuestions = async () => {
     rows.push(...(data || []));
     if (!data || data.length < 1000) break;
   }
-  questions.value = rows.sort((a, b) => String(a.version).localeCompare(String(b.version), 'zh-Hant')
+  questions.value = rows.filter(q => isJuniorGrammarVersion(q.version, q.volume)).sort((a, b) => String(a.version).localeCompare(String(b.version), 'zh-Hant')
     || String(a.volume).localeCompare(String(b.volume), 'zh-Hant', { numeric: true })
     || String(a.unit).localeCompare(String(b.unit), 'zh-Hant', { numeric: true })
     || a.id - b.id);
@@ -45,9 +45,9 @@ onMounted(async () => {
   await fetchQuestions();
   const versions = new Set();
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await supabase.from('vocabularies').select('version').order('id').range(from, from + 999);
+    const { data, error } = await supabase.from('vocabularies').select('version,volume').order('id').range(from, from + 999);
     if (error || !data?.length) break;
-    data.forEach(row => { if (row.version) versions.add(row.version); });
+    data.forEach(row => { if (isJuniorGrammarVersion(row.version, row.volume)) versions.add(row.version); });
     if (data.length < 1000) break;
   }
   vocabularyVersions.value = [...versions];
@@ -164,7 +164,7 @@ const handleImportCsv = (event) => {
         question_text: row['題目'], 
         option_1: row['選項1'], option_2: row['選項2'], option_3: row['選項3'], option_4: row['選項4'],
         answer: parseInt(row['答案'])
-      })).filter(r => r.version && r.question_text && r.answer);
+      })).filter(r => isJuniorGrammarVersion(r.version, r.volume) && r.question_text && r.answer);
 
       if (formatted.length > 0) {
         const { error } = await supabase.from('grammar_questions').insert(formatted);
@@ -185,6 +185,7 @@ const openEdit = (q) => { editingQ.value = { ...q }; showEditModal.value = true;
 const saveEdit = async () => {
   const { id, ...updateData } = editingQ.value;
   if(!updateData.question_text || !updateData.answer) return alert("題目與答案不得為空！");
+  if (!isJuniorGrammarVersion(updateData.version, updateData.volume)) return alert('文法題庫只適用國中 B1～B6 版本。');
 
   const { error } = await supabase.from('grammar_questions').update(updateData).eq('id', id);
   if (error) alert("更新失敗：" + error.message);

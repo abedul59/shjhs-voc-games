@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted, computed } from 'vue';
 import { rankDuels } from '~/lib/monopoly-duel';
+import { loadVocabularyMenu } from '~/lib/vocabulary-menu';
 
 const supabase = useSupabaseClient();
 const isAdminCookie = useCookie('isAdmin');
@@ -42,12 +43,7 @@ onMounted(async () => {
     classesList.value = Array.from(cSet).sort();
   }
 
-  const { data: vData } = await supabase.from('vocabularies').select('version, volume, unit').limit(10000);
-  if (vData) {
-    const uniqueMenu = [];
-    vData.forEach(item => { if (!uniqueMenu.find(u => u.version === item.version && u.volume === item.volume && u.unit === item.unit)) uniqueMenu.push(item); });
-    vocabMenu.value = uniqueMenu;
-  }
+  try { vocabMenu.value = await loadVocabularyMenu(supabase); } catch (error) { console.error('單字版本載入失敗', error); }
 });
 
 const availableVersions = computed(() => [...new Set(vocabMenu.value.map(item => item.version))].filter(Boolean));

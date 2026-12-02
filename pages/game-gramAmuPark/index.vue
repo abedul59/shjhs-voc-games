@@ -1,6 +1,6 @@
 <script setup>
 import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
-import { vocabularyPublisher } from '~/lib/vocabulary-version-family';
+import { isJuniorGrammarVersion, vocabularyPublisher } from '~/lib/vocabulary-version-family';
 import { ref, onMounted, computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
@@ -26,20 +26,26 @@ let timeSpentThisQuestion = 0;
 
 onMounted(async () => {
   if (!studentCookie.value) { router.push('/'); return; }
+  if (!resolveVocabularyVolumes(volume).every(book => isJuniorGrammarVersion(version, book))) {
+    alert('文法遊樂園只適用國中 B1～B6 版本。');
+    router.push('/');
+    return;
+  }
   
   const publisher = vocabularyPublisher(version);
   let query = supabase.from('grammar_questions').select('*')
     .in('volume', resolveVocabularyVolumes(volume)).in('unit', resolveVocabularyUnits(unit));
   query = publisher ? query.ilike('version', `%${publisher}%`) : query.eq('version', version);
   const { data } = await query;
+  const usableQuestions = (data || []).filter(question => isJuniorGrammarVersion(question.version, question.volume));
 
-  if (!data || data.length < 10) {
-    alert(`題庫題目不足 (目前僅 ${data?.length || 0} 題)，請老師先到後台匯入至少 10 題！`);
+  if (usableQuestions.length < 10) {
+    alert(`題庫題目不足 (目前僅 ${usableQuestions.length} 題)，請老師先到後台匯入至少 10 題！`);
     router.push('/');
     return;
   }
 
-  allQuestions.value = data.sort(() => Math.random() - 0.5).slice(0, 10);
+  allQuestions.value = usableQuestions.sort(() => Math.random() - 0.5).slice(0, 10);
   gameState.value = 'playing';
   
   // ✨ 第一題開始計時
@@ -108,7 +114,9 @@ const endGame = async () => {
     student_id: studentCookie.value.id,
     real_name: studentCookie.value.real_name || studentCookie.value.name,
     class_name: studentCookie.value.class,
-    unit_played: `${version} ${volume}-${unit}`,
+    version,
+    volume,
+    unit_played: unit,
     game_type: '文法遊樂園',
     score: score.value,
     time_taken_seconds: 0,

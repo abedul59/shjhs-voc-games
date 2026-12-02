@@ -169,6 +169,50 @@ const updateVersionReferences = async (oldName, newName = '') => {
   return failures;
 };
 
+const migrateVersionRecords = async (oldName, newName) => {
+  const results = [];
+  for (const table of ['game_records', 'grammar_student_answers']) {
+    const { count, error: countError } = await supabase.from(table).select('*', { count: 'exact', head: true }).eq('version', oldName);
+    if (countError) { results.push(`${table} 查詢失敗：${countError.message}`); continue; }
+    if (!count) continue;
+    const { error } = await supabase.from(table).update({ version: newName }).eq('version', oldName);
+    if (error) { results.push(`${table} 更新失敗：${error.message}`); continue; }
+    const { count: remaining, error: verifyError } = await supabase.from(table).select('*', { count: 'exact', head: true }).eq('version', oldName);
+    results.push(verifyError ? `${table} 無法核對：${verifyError.message}` : remaining ? `${table} 仍有 ${remaining} 筆舊版紀錄` : `${table} 已接續 ${count} 筆`);
+  }
+  const legacy = [];
+  for (let from = 0; ; from += 500) {
+    const { data, error } = await supabase.from('game_records').select('id,unit_played')
+      .eq('game_type', '文法遊樂園').is('version', null).like('unit_played', `${oldName} %`)
+      .order('id').range(from, from + 499);
+    if (error) { results.push(`舊文法遊樂園紀錄查詢失敗：${error.message}`); break; }
+    legacy.push(...(data || []));
+    if (!data || data.length < 500) break;
+  }
+  let legacyDone = 0;
+  for (const row of legacy) {
+    const match = row.unit_played?.slice(oldName.length).trim().match(/^(B[1-6])-(.+)$/);
+    if (!match) continue;
+    const { error } = await supabase.from('game_records').update({ version: newName, volume: match[1], unit_played: match[2] }).eq('id', row.id);
+    if (!error) legacyDone++;
+    else results.push(`舊文法遊樂園紀錄更新失敗：${error.message}`);
+  }
+  if (legacyDone) results.push(`舊文法遊樂園紀錄已接續 ${legacyDone} 筆`);
+  return results;
+};
+
+const reconnectOldRecords = async () => {
+  const target = selectedVersion.value;
+  if (!versionExists.value || versionBusy.value) return;
+  const oldName = prompt(`將哪個舊版本的紀錄接續到「${target}」？請輸入舊版完整名稱：`)?.trim();
+  if (!oldName || oldName === target) return;
+  if (databaseVersions.value.includes(oldName)) { versionMessage.value = '舊名稱仍是現有單字版本，請先確認要接續的版本。'; return; }
+  if (!confirm(`確認將紀錄中的「${oldName}」改為「${target}」？此操作會更新遊戲及文法作答紀錄的版本欄位。`)) return;
+  versionBusy.value = true;
+  versionMessage.value = (await migrateVersionRecords(oldName, target)).join('；') || '找不到使用舊版本名稱的紀錄。';
+  versionBusy.value = false;
+};
+
 const renameVersion = async () => {
   const oldName = selectedVersion.value;
   if (!versionExists.value || versionBusy.value) return;
@@ -190,11 +234,12 @@ const renameVersion = async () => {
     }
     const settingsError = await updateCatalogVersion(oldName, newName);
     const referenceErrors = await updateVersionReferences(oldName, newName);
+    const recordResults = await migrateVersionRecords(oldName, newName);
     selectedVersion.value = newName;
     await fetchVersionOptions();
     versionMessage.value = settingsError || referenceErrors.length
-      ? `單字版本已改名；部分權限設定未更新：${[settingsError, ...referenceErrors].filter(Boolean).join('；')}`
-      : `版本已改名為「${newName}」。既有遊玩紀錄仍保留原版本名稱。`;
+      ? `單字版本已改名；部分權限設定未更新：${[settingsError, ...referenceErrors].filter(Boolean).join('；')}。${recordResults.join('；')}`
+      : `版本已改名為「${newName}」。${recordResults.join('；') || '沒有舊版紀錄需要接續。'}`;
   }
   versionBusy.value = false;
 };
@@ -454,6 +499,7 @@ const handleFileUpload = (event) => {
           <option v-for="name in versionOptions" :key="name" :value="name">{{ vocabularyVersionLabel(name) }}</option>
         </select>
         <button class="retro-btn export-btn" type="button" :disabled="!versionExists || versionBusy" @click="renameVersion">修改版本名稱</button>
+        <button class="retro-btn export-btn" type="button" :disabled="!versionExists || versionBusy" @click="reconnectOldRecords">接續舊版紀錄</button>
         <button class="retro-btn" type="button" :disabled="!versionExists || versionBusy" @click="deleteVersion">刪除整個版本</button>
       </div>
       <p v-if="versionMessage" role="status">{{ versionMessage }}</p>
