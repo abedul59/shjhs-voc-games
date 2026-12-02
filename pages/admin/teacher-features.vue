@@ -26,6 +26,14 @@ const isSuperAdmin = computed(() => (
 
 const selectedCount = computed(() => selectedFeatures.value.length);
 const allFeatureIds = adminFeatureCatalog.map(feature => feature.id);
+const groupSelectedCount = group => group.features.filter(feature => selectedFeatures.value.includes(feature.id)).length;
+const setGroup = (group, checked) => {
+  const ids = new Set(group.features.map(feature => feature.id));
+  selectedFeatures.value = checked
+    ? [...new Set([...selectedFeatures.value, ...ids])]
+    : selectedFeatures.value.filter(id => !ids.has(id));
+  statusMessage.value = '';
+};
 
 const selectAll = () => {
   selectedFeatures.value = [...allFeatureIds];
@@ -131,15 +139,12 @@ onMounted(async () => {
       <p v-if="isLoading" class="state-message">正在讀取設定……</p>
 
       <template v-else>
-        <div v-for="group in adminFeatureGroups" :key="group.id" class="feature-group">
-          <h2>{{ group.label }}</h2>
+        <div v-for="group in adminFeatureGroups" :key="group.id" class="feature-group" :data-section="group.id">
+          <div class="group-header"><h2>{{ group.label }}</h2><span>{{ groupSelectedCount(group) }} / {{ group.features.length }} 項</span><button type="button" @click="setGroup(group, true)">全選本區</button><button type="button" @click="setGroup(group, false)">清空本區</button></div>
           <div class="feature-grid">
             <label v-for="feature in group.features" :key="feature.id" class="feature-option">
               <input v-model="selectedFeatures" type="checkbox" :value="feature.id">
-              <span>
-                <strong>{{ feature.label }}</strong>
-                <small>{{ feature.path }}</small>
-              </span>
+              <strong>{{ feature.label }}</strong>
             </label>
           </div>
         </div>
@@ -183,8 +188,8 @@ onMounted(async () => {
 .notice-card, .permission-card {
   margin-bottom: 20px;
   padding: 22px;
-  border: 2px solid var(--border-color);
-  border-radius: 12px;
+  border: var(--box-border-width) solid var(--border-color);
+  border-radius: var(--radius-box);
   background: var(--box-bg);
   box-shadow: var(--shadow-box);
 }
@@ -207,8 +212,14 @@ onMounted(async () => {
   font-weight: 800;
   cursor: pointer;
 }
-.feature-group { margin-top: 24px; }
-.feature-group h2 { margin: 0 0 12px; font-size: 1.2rem; }
+.feature-group { margin-top: 18px; padding: 18px; border: var(--box-border-width) solid var(--border-color); border-radius: var(--radius-box); background: var(--box-bg); }
+.feature-group[data-section='exams'] { background: var(--info-bg); }
+.feature-group[data-section='vocabulary'] { background: var(--success-bg); }
+.feature-group[data-section='games'] { background: var(--tab-bg); }
+.group-header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.group-header h2 { margin: 0 auto 0 0; font-size: 1.2rem; }
+.group-header span { font-weight: 800; color: var(--text-muted); }
+.group-header button { padding: 6px 10px; border: var(--border-width) solid var(--border-color); border-radius: var(--radius-element); background: var(--btn-secondary-bg); color: var(--btn-secondary-text); cursor: pointer; font-weight: 800; }
 .feature-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -219,16 +230,14 @@ onMounted(async () => {
   align-items: flex-start;
   gap: 10px;
   padding: 13px;
-  border: 2px solid #cbd5e1;
-  border-radius: 9px;
-  background: #f8fafc;
-  color: #0f172a;
+  border: var(--border-width) solid var(--border-color);
+  border-radius: var(--radius-element);
+  background: var(--box-bg);
+  color: var(--text-main);
   cursor: pointer;
 }
-.feature-option:has(input:checked) { border-color: #6d28d9; background: #f3e8ff; }
-.feature-option input { width: 18px; height: 18px; margin-top: 2px; accent-color: #6d28d9; }
-.feature-option span { display: flex; flex-direction: column; gap: 4px; }
-.feature-option small { color: #64748b; word-break: break-all; }
+.feature-option:has(input:checked) { border-color: var(--border-color); background: var(--tab-active-bg); color: var(--tab-active-text); }
+.feature-option input { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--btn-primary-bg); }
 .state-message, .error-message, .success-message { padding: 12px; border-radius: 8px; font-weight: 800; }
 .error-message { background: #fee2e2; color: #991b1b; }
 .success-message { background: #dcfce7; color: #166534; }
@@ -236,14 +245,14 @@ onMounted(async () => {
   width: 100%;
   margin-top: 24px;
   padding: 15px;
-  border: 2px solid #4c1d95;
-  border-radius: 9px;
-  background: #6d28d9;
-  color: white;
+  border: var(--border-width) solid var(--border-color);
+  border-radius: var(--radius-element);
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-text);
   font-size: 1.1rem;
   font-weight: 900;
   cursor: pointer;
-  box-shadow: 0 4px 0 #4c1d95;
+  box-shadow: var(--shadow-btn);
 }
 .save-button:disabled { opacity: .65; cursor: wait; }
 @media (max-width: 720px) {
