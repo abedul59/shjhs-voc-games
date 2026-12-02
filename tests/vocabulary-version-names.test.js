@@ -6,5 +6,5 @@ test('named vocabulary copies remain distinguishable from playable publisher ver
   const saved = namedVocabularyVersion('翰林 115 新版');
   assert.equal(isNamedVocabularyVersion(saved), true);
   assert.equal(isNamedVocabularyVersion('翰林'), false);
-  assert.equal(vocabularyVersionLabel(saved), '翰林 115 新版（命名版本）');
+  assert.equal(vocabularyVersionLabel(saved), '翰林 115 新版');
 });

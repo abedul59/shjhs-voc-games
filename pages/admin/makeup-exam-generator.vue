@@ -1,5 +1,6 @@
 <script setup>
 import { computed, nextTick, onMounted, ref } from 'vue';
+import { vocabularyVersionLabel } from '~/lib/vocabulary-version-names';
 import { MAKEUP_QUESTION_COUNT, averageMakeupCounts, bankQuestions, eligibleMakeupWords, generateMakeupExam, lessonKey, makeQuestionBankOrder } from '~/lib/makeup-exam';
 
 definePageMeta({ middleware: 'auth' });
@@ -115,7 +116,7 @@ onMounted(async () => {
     <AdminNamedExamDrafts tool="makeup-exam" :access-code="accessCode" :get-payload="draftPayload" @loaded="loadDraft" />
     <section class="panel"><h2>一、標題與檔名</h2><div class="form-grid"><label>學校名稱<input v-model="metadata.schoolName"></label><label>學年度<input v-model="metadata.schoolYear"></label><label>學期<input v-model="metadata.semester"></label><label>年級<input v-model="metadata.grade"></label><label>考卷名稱<input v-model="metadata.examTitle"></label><label>下載檔名<input v-model="metadata.fileName"></label></div></section>
     <section class="panel"><div class="section-heading"><div><h2>二、選擇單字課次</h2><p>只統計英文例句中包含該單字的資料；20 題盡量平均分配，餘數依課次順序分配。</p></div><div><button type="button" @click="setFilteredLessons(true)">全選目前篩選</button><button type="button" @click="setFilteredLessons(false)">取消目前篩選</button></div></div>
-      <div class="filters"><label>版本<select v-model="filterVersion" @change="filterVolume = ''"><option value="">全部版本</option><option v-for="version in versions" :key="version">{{ version }}</option></select></label><label>冊別<select v-model="filterVolume"><option value="">全部冊別</option><option v-for="volume in volumes" :key="volume">{{ volume }}</option></select></label></div>
+      <div class="filters"><label>版本<select v-model="filterVersion" @change="filterVolume = ''"><option value="">全部版本</option><option v-for="version in versions" :key="version" :value="version">{{ vocabularyVersionLabel(version) }}</option></select></label><label>冊別<select v-model="filterVolume"><option value="">全部冊別</option><option v-for="volume in volumes" :key="volume">{{ volume }}</option></select></label></div>
       <p v-if="loading">正在讀取單字與例句……</p><div v-else class="lesson-grid"><label v-for="lesson in visibleLessons" :key="lesson.key" :class="{ selected: selectedKeys.includes(lesson.key) }"><input v-model="selectedKeys" type="checkbox" :value="lesson.key"><span><b>{{ lesson.version }} {{ lesson.volume }} {{ lesson.unit }}</b><small>可出 {{ lesson.count }} 題</small></span></label></div>
       <div v-if="chosenLessons.length" class="allocation"><b>已選 {{ chosenLessons.length }} 課，預計分配：</b><span v-for="lesson in chosenLessons" :key="lesson.key">{{ lesson.version }} {{ lesson.volume }} {{ lesson.unit }}：{{ quotas[lesson.key] }} 題</span></div>
       <button class="primary" type="button" :disabled="loading || !selectedKeys.length" @click="createExam">{{ hasExam ? '🎲 重新隨機產題' : '🎲 產生 20 題' }}</button>

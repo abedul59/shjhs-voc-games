@@ -1,5 +1,6 @@
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { vocabularyVersionLabel } from '~/lib/vocabulary-version-names';
 
 definePageMeta({ middleware: 'auth' });
 
@@ -252,7 +253,7 @@ onMounted(async () => {
 
     <section class="panel lesson-panel">
       <div class="section-heading"><div><h2>二、選擇單字範圍</h2><p>可跨版本、冊別多選數課。目前選取約 {{ selectedWordCount }} 筆原始單字。</p></div><div class="filter-actions"><button @click="setFilteredLessons(true)">☑ 全選目前篩選</button><button @click="setFilteredLessons(false)">☐ 取消目前篩選</button></div></div>
-      <div class="filters"><label>版本<select v-model="filterVersion" @change="filterVolume = ''"><option value="">全部版本</option><option v-for="version in versions" :key="version">{{ version }}</option></select></label><label>冊別<select v-model="filterVolume"><option value="">全部冊別</option><option v-for="volume in volumes" :key="volume">{{ volume }}</option></select></label></div>
+      <div class="filters"><label>版本<select v-model="filterVersion" @change="filterVolume = ''"><option value="">全部版本</option><option v-for="version in versions" :key="version" :value="version">{{ vocabularyVersionLabel(version) }}</option></select></label><label>冊別<select v-model="filterVolume"><option value="">全部冊別</option><option v-for="volume in volumes" :key="volume">{{ volume }}</option></select></label></div>
       <p v-if="isLoading">讀取單字資料中…</p>
       <div v-else class="lesson-grid"><label v-for="lesson in filteredLessons" :key="lesson.key" :class="{ selected: selectedLessonKeys.includes(lesson.key) }"><input v-model="selectedLessonKeys" type="checkbox" :value="lesson.key"><span><b>{{ lesson.version }} {{ lesson.volume }} {{ lesson.unit }}</b><small>{{ lesson.count }} 個單字</small></span></label></div>
       <div v-if="selectedLessons.length" class="distribution-panel">

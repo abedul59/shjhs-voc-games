@@ -6,7 +6,7 @@ import { GAME_ACCESS_CATALOG, gamesGroupedByCategory, normalizeGameCategories } 
 import { formatVocabScope, normalizeVocabScope, sameVocabScope, vocabScopeKey } from '~/lib/vocab-scope-access';
 import { SCHOOL_HOURS_LABEL } from '~/lib/school-hours-access';
 import { RANGE_OPTIONS, readVocabularyCatalog, writeVocabularyCatalog } from '~/lib/vocabulary-catalog';
-import { isNamedVocabularyVersion } from '~/lib/vocabulary-version-names';
+import { isNamedVocabularyVersion, vocabularyVersionLabel } from '~/lib/vocabulary-version-names';
 
 const supabase = useSupabaseClient();
 const isLoading = ref(true);
@@ -417,7 +417,7 @@ const saveStudentAccess = async () => {
           <h3>📚 學生可選版本與考試範圍</h3>
           <p>勾選後，學生首頁才會顯示該版本或範圍。U1＋U2 等組合會套用到每一冊；全冊與跨冊範圍直接讀取原課單字。</p>
           <div class="catalog-grid">
-            <label v-for="version in availableVersions" :key="version"><input v-model="vocabularyCatalog.versions" type="checkbox" :value="version"> {{ version }}<input v-model="vocabularyCatalog.names[version]" type="text" :placeholder="`顯示名稱：${version}`" :aria-label="`${version} 的學生顯示名稱`" maxlength="60" style="display:block;box-sizing:border-box;width:100%;margin-top:5px;padding:6px"></label>
+            <label v-for="version in availableVersions" :key="version"><input v-model="vocabularyCatalog.versions" type="checkbox" :value="version"> {{ vocabularyVersionLabel(version) }}</label>
           </div>
           <div class="catalog-grid">
             <label v-for="range in RANGE_OPTIONS" :key="range"><input v-model="vocabularyCatalog.ranges" type="checkbox" :value="range"> {{ range }}{{ range === 'U1+U2' ? '（第一次段考）' : range.endsWith('全冊') ? '' : range.startsWith('U') ? '（單冊課次）' : '（跨冊全冊）' }}</label>
@@ -474,7 +474,7 @@ const saveStudentAccess = async () => {
           <h3>🔒 鎖定特定單元</h3>
           <p style="font-size: 0.9rem; color: #555;">被鎖定的單元，學生在前台選中時將無法按「開始挑戰」。</p>
           <div class="unit-selector">
-            <select v-model="selVer" @change="onVersionChange" class="retro-input"><option value="" disabled>版本...</option><option v-for="v in availableVersions" :key="v" :value="v">{{ v }}</option></select>
+            <select v-model="selVer" @change="onVersionChange" class="retro-input"><option value="" disabled>版本...</option><option v-for="v in availableVersions" :key="v" :value="v">{{ vocabularyVersionLabel(v) }}</option></select>
             <select v-model="selVol" @change="onVolumeChange" class="retro-input" :disabled="!selVer"><option value="" disabled>冊數...</option><option v-for="vol in availableVolumes" :key="vol" :value="vol">{{ vol }}</option></select>
             <select v-model="selUnit" class="retro-input" :disabled="!selVol"><option value="" disabled>單元...</option><option v-for="u in availableUnits" :key="u" :value="u">{{ u }}</option></select>
             <button class="retro-btn btn-danger" @click="addLockedUnit" :disabled="!selUnit">加入黑名單</button>
@@ -503,7 +503,7 @@ const saveStudentAccess = async () => {
         <p><strong>目前班級：{{ selStudentClass || '請先選班級' }}</strong></p>
         <div class="unit-selector"><label><input v-model="farmPolicy.mode" type="radio" value="all"> 全部開放</label><label><input v-model="farmPolicy.mode" type="radio" value="allow"> 只准清單</label><label><input v-model="farmPolicy.mode" type="radio" value="deny"> 禁止清單</label></div>
         <template v-if="farmPolicy.mode !== 'all'">
-          <div class="unit-selector"><select v-model="farmVer" class="retro-input" @change="farmVol = ''; farmUnit = ''"><option value="">版本</option><option v-for="version in availableVersions" :key="version">{{ version }}</option></select><select v-model="farmVol" class="retro-input" @change="farmUnit = ''"><option value="">冊數</option><option v-for="volume in farmVolumes" :key="volume">{{ volume }}</option></select><select v-model="farmUnit" class="retro-input"><option value="">單元</option><option v-for="unit in farmUnits" :key="unit">{{ unit }}</option></select><button class="retro-btn btn-primary" type="button" :disabled="!farmUnit" @click="addFarmUnit">加入單元</button><button class="retro-btn btn-secondary" type="button" :disabled="!farmVol" @click="addFarmVolume">加入整冊</button></div>
+          <div class="unit-selector"><select v-model="farmVer" class="retro-input" @change="farmVol = ''; farmUnit = ''"><option value="">版本</option><option v-for="version in availableVersions" :key="version" :value="version">{{ vocabularyVersionLabel(version) }}</option></select><select v-model="farmVol" class="retro-input" @change="farmUnit = ''"><option value="">冊數</option><option v-for="volume in farmVolumes" :key="volume">{{ volume }}</option></select><select v-model="farmUnit" class="retro-input"><option value="">單元</option><option v-for="unit in farmUnits" :key="unit">{{ unit }}</option></select><button class="retro-btn btn-primary" type="button" :disabled="!farmUnit" @click="addFarmUnit">加入單元</button><button class="retro-btn btn-secondary" type="button" :disabled="!farmVol" @click="addFarmVolume">加入整冊</button></div>
           <div class="locked-list"><span v-for="key in farmPolicy.units" :key="key" class="locked-tag">{{ key.replace(/\|/g, ' · ') }} <button type="button" class="del-btn" @click="farmPolicy.units = farmPolicy.units.filter(item => item !== key)">✖</button></span><span v-if="!farmPolicy.units.length">目前尚未選單元</span></div>
           <small>共 {{ farmUnitOptions.length }} 個單元可選；白名單若為空，這個班暫時不能玩{{ farmPolicyGameName }}。</small>
         </template>
@@ -609,7 +609,7 @@ const saveStudentAccess = async () => {
             <template v-if="classScopeMode === 'CUSTOM'">
               <div class="scope-builder">
                 <select v-model="classScopeVer" class="retro-input" @change="classScopeVol = ''; classScopeUnit = ''">
-                  <option value="">選擇版本</option><option v-for="version in availableVersions" :key="version" :value="version">{{ version }}</option>
+                  <option value="">選擇版本</option><option v-for="version in availableVersions" :key="version" :value="version">{{ vocabularyVersionLabel(version) }}</option>
                 </select>
                 <select v-model="classScopeVol" class="retro-input" :disabled="!classScopeVer" @change="classScopeUnit = ''">
                   <option value="">選擇冊別</option><option v-for="volume in scopeVolumes(classScopeVer)" :key="volume" :value="volume">{{ volume }}</option>
@@ -733,7 +733,7 @@ const saveStudentAccess = async () => {
           <template v-if="tempScopeMode === 'CUSTOM'">
             <div class="scope-builder">
               <select v-model="tempScopeVer" class="retro-input" @change="tempScopeVol = ''; tempScopeUnit = ''">
-                <option value="">選擇版本</option><option v-for="version in availableVersions" :key="version" :value="version">{{ version }}</option>
+                <option value="">選擇版本</option><option v-for="version in availableVersions" :key="version" :value="version">{{ vocabularyVersionLabel(version) }}</option>
               </select>
               <select v-model="tempScopeVol" class="retro-input" :disabled="!tempScopeVer" @change="tempScopeUnit = ''">
                 <option value="">選擇冊別</option><option v-for="volume in scopeVolumes(tempScopeVer)" :key="volume" :value="volume">{{ volume }}</option>
