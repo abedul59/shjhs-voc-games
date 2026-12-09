@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generateHolidayHomework, holidayGradeBooks, holidayPages, holidayQuestionPools } from '../lib/holiday-homework.js';
+import { averageHolidayAllocation, generateHolidayHomework, holidayGradeBooks, holidayItems, holidayQuestionPools } from '../lib/holiday-homework.js';
 
 const vocabulary = Array.from({ length: 8 }, (_, index) => ({
   id: index + 1, version: '翰林115', volume: index < 6 ? 'B1' : 'B3', unit: 'U1',
@@ -25,7 +25,22 @@ test('custom question counts keep answers and avoid reusing vocabulary words', (
   assert.equal(new Set([...result.writing.map(row => row.answer), ...result.vocabulary.map(row => row.options[row.answerIndex])]).size, 4);
   assert.equal(result.vocabulary.every(row => row.options.length === 4), true);
   assert.equal(result.grammar[0].options[result.grammar[0].answerIndex], 'one');
-  assert.equal(holidayPages(result).flat().length, 5);
+  assert.deepEqual(holidayItems(result).map(item => item.number), [1, 2, 3, 4, 5]);
+});
+
+test('even and custom lesson counts use the requested number from each lesson', () => {
+  const words = Array.from({ length: 8 }, (_, index) => ({ ...vocabulary[0], id: index + 20,
+    unit: index < 4 ? 'U1' : 'U2', en_us: `target${index}`, zh_tw: `中文${index}` }));
+  const pool = holidayQuestionPools(words, [], '翰林115', '7', ['B1|U1', 'B1|U2']);
+  const average = averageHolidayAllocation(['B1|U1', 'B1|U2'], { writing: 3, vocabulary: 1, grammar: 0 });
+  assert.deepEqual([average['B1|U1'].writing, average['B1|U2'].writing], [2, 1]);
+  const capacityAware = averageHolidayAllocation(['B1|U1', 'B1|U2'], { writing: 3, vocabulary: 1, grammar: 0 },
+    { words: pool.words.filter(row => row.unit === 'U2'), grammar: [] });
+  assert.deepEqual([capacityAware['B1|U1'].writing, capacityAware['B1|U2'].writing], [0, 3]);
+  const custom = { 'B1|U1': { writing: 1, vocabulary: 0, grammar: 0 }, 'B1|U2': { writing: 0, vocabulary: 2, grammar: 0 } };
+  const result = generateHolidayHomework(pool, { writing: 1, vocabulary: 2, grammar: 0 }, () => 0.5, custom);
+  assert.deepEqual(result.writing.map(item => item.lesson), ['B1|U1']);
+  assert.deepEqual(result.vocabulary.map(item => item.lesson), ['B1|U2', 'B1|U2']);
 });
 
 test('insufficient bank is reported before generating a partial worksheet', () => {
