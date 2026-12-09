@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { averageHolidayAllocation, generateHolidayHomework, holidayGradeBooks, holidayItems, holidayQuestionPools } from '../lib/holiday-homework.js';
+import { averageHolidayAllocation, generateHolidayHomework, holidayAnswerGroups, holidayGradeBooks, holidayItems, holidayQuestionPools } from '../lib/holiday-homework.js';
 
 const vocabulary = Array.from({ length: 8 }, (_, index) => ({
   id: index + 1, version: '翰林115', volume: index < 6 ? 'B1' : 'B3', unit: 'U1',
@@ -47,4 +47,11 @@ test('insufficient bank is reported before generating a partial worksheet', () =
   const pools = holidayQuestionPools(vocabulary, grammar, '翰林115', '7', ['B1|U1']);
   assert.throws(() => generateHolidayHomework(pools, { writing: 5, vocabulary: 2, grammar: 0 }), /只有 6 個不重複單字/);
   assert.throws(() => generateHolidayHomework(pools, { writing: 0, vocabulary: 0, grammar: 4 }), /只有 3 題可用文法題/);
+});
+
+test('section headings follow nonempty sections and answer groups stay in order', () => {
+  const items = holidayItems({ writing: [], vocabulary: Array.from({ length: 7 }, (_, index) => ({ id: index, type: 'vocabulary', answerIndex: index % 4 })), grammar: [{ id: 10, type: 'grammar', answerIndex: 2 }] });
+  assert.deepEqual(items.filter(item => item.sectionLabel).map(item => item.sectionLabel), ['一、字彙選擇', '二、文法選擇']);
+  assert.deepEqual(holidayAnswerGroups(items, 5).map(group => group.map(item => item.number)), [[1, 2, 3, 4, 5], [6, 7, 8]]);
+  assert.deepEqual(holidayAnswerGroups(items, 10).map(group => group.length), [8]);
 });
