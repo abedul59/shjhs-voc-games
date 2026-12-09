@@ -3,15 +3,19 @@ import { prepareEnglishUtterance } from '~/utils/englishSpeech';
 import { ref, onMounted, computed, onUnmounted } from 'vue';
 import { useRouter } from 'vue-router';
 import confetti from 'canvas-confetti';
+import { isVerbGrade, needsPastParticiple, verbGradeLabel, verbQuestionPoints } from '~/lib/verb-grade-mode';
 
 const supabase = useSupabaseClient();
 const router = useRouter();
 const studentCookie = useCookie('currentStudent');
 
+const allFetchedVerbs = ref([]);
 const gameVerbs = ref([]);
+const selectedGrade = ref(0);
+const requiresPp = computed(() => needsPastParticiple(selectedGrade.value));
 const currentIndex = ref(0);
 const score = ref(0);
-const gameState = ref('loading'); // loading, playing, end
+const gameState = ref('loading'); // loading, setup, playing, end
 const currentQuestionCount = ref(10);
 
 const pastInput = ref('');
@@ -91,15 +95,24 @@ onMounted(async () => {
     return;
   }
 
-  gameVerbs.value = verbs.sort(() => Math.random() - 0.5).slice(0, currentQuestionCount.value);
+  allFetchedVerbs.value = verbs;
+  gameState.value = 'setup';
+});
+
+const startGame = grade => {
+  if (!isVerbGrade(grade) || gameState.value !== 'setup') return;
+  selectedGrade.value = grade;
+  gameVerbs.value = [...allFetchedVerbs.value].sort(() => Math.random() - 0.5).slice(0, currentQuestionCount.value);
+  currentIndex.value = 0;
+  score.value = 0;
   gameState.value = 'playing';
   startQuestion();
-});
+};
 
 const currentVerb = computed(() => gameVerbs.value[currentIndex.value] || {});
 
 const startQuestion = async () => {
-  pastInput.value = ''; ppInput.value = ''; isPastLocked.value = false; isPpLocked.value = false;
+  pastInput.value = ''; ppInput.value = ''; isPastLocked.value = false; isPpLocked.value = !requiresPp.value;
   activeField.value = 'past'; isChecking.value = true; isPreparing.value = true; currentWrongCount.value = 0;
 
   currentSequenceId = Date.now();
@@ -117,8 +130,10 @@ const startQuestion = async () => {
       await new Promise(r => setTimeout(r, 400));
       
       if (currentSequenceId !== seqId) break;
-      await playPronunciationAsync(currentVerb.value.past_participle, seqId);
-      if (currentSequenceId !== seqId) break;
+      if (requiresPp.value) {
+        await playPronunciationAsync(currentVerb.value.past_participle, seqId);
+        if (currentSequenceId !== seqId) break;
+      }
       await new Promise(r => setTimeout(r, 800)); 
   }
 
@@ -171,13 +186,13 @@ const recordMastery = async (isCorrect) => {
   }
 };
 
-const finalizeQuestion = () => {
+const finalizeQuestion = (skipped = false) => {
   isChecking.value = true;
   currentSequenceId = Date.now(); 
   
   // 計算分數：一格 5 分，錯一次扣 3 分，無時間限制
-  let basePoints = (isPastLocked.value ? 5 : 0) + (isPpLocked.value ? 5 : 0);
-  let earned = Math.max(0, basePoints - (currentWrongCount.value * 3));
+  let basePoints = verbQuestionPoints(selectedGrade.value, isPastLocked.value, isPpLocked.value);
+  let earned = skipped ? 0 : Math.max(0, basePoints - (currentWrongCount.value * 3));
   score.value += earned;
 
   setTimeout(() => {
@@ -206,7 +221,7 @@ const submitAnswer = async () => {
     else { currentSubmitCorrect = false; pastInput.value = ''; }
   }
 
-  if (!isPpLocked.value) {
+  if (requiresPp.value && !isPpLocked.value) {
     if (validPp.includes(ppInput.value.trim())) { isPpLocked.value = true; hitPp = true; }
     else { currentSubmitCorrect = false; ppInput.value = ''; }
   }
@@ -230,7 +245,7 @@ const submitAnswer = async () => {
       new Audio('/sounds/correct.mp3').play();
       setTimeout(async () => {
           await playPronunciationAsync(currentVerb.value.past_tense);
-          await playPronunciationAsync(currentVerb.value.past_participle);
+          if (requiresPp.value) await playPronunciationAsync(currentVerb.value.past_participle);
       }, 300);
   } else if (hitPast) {
       new Audio('/sounds/correct.mp3').play();
@@ -250,11 +265,11 @@ const skipQuestion = () => {
   recordMastery(false); // 🌟 放棄算錯誤
   
   pastInput.value = String(currentVerb.value.past_tense || '').split('/')[0];
-  ppInput.value = String(currentVerb.value.past_participle || '').split('/')[0];
+  if (requiresPp.value) ppInput.value = String(currentVerb.value.past_participle || '').split('/')[0];
   isPastLocked.value = true; 
   isPpLocked.value = true;
   new Audio('/sounds/wrong.mp3').play();
-  finalizeQuestion();
+  finalizeQuestion(true);
 };
 
 const endGame = async () => {
@@ -264,7 +279,7 @@ const endGame = async () => {
 
   await supabase.from('game_records').insert([{
     student_id: studentCookie.value.id, 
-    unit_played: '精熟度鍵盤', 
+    unit_played: `${verbGradeLabel(selectedGrade.value)}・精熟度鍵盤`,
     game_type: '動詞變化遊樂園', 
     score: Math.floor(score.value), 
     time_taken_seconds: 0
@@ -282,16 +297,27 @@ const endGame = async () => {
        <h2>載入中...</h2>
     </div>
 
+    <div v-else-if="gameState === 'setup'" class="setup-screen retro-element">
+      <h1>🎢 動詞變化遊樂園</h1>
+      <p>請選擇年級與考試範圍：</p>
+      <div class="grade-cards">
+        <button type="button" class="retro-btn grade-btn" @click="startGame(8)">八年級<br><small>原形動詞 → 過去式</small></button>
+        <button type="button" class="retro-btn grade-btn" @click="startGame(9)">九年級<br><small>原形、過去式、過去分詞</small></button>
+      </div>
+      <NuxtLink to="/" class="retro-btn home-btn">🏠 回到首頁</NuxtLink>
+    </div>
+
     <div v-else-if="gameState === 'playing' || gameState === 'end'">
       <div class="header">
         <div class="stats-board">💯 總分: {{ score }} / 100</div>
+        <div class="grade-indicator">{{ verbGradeLabel(selectedGrade) }}</div>
         <div v-if="gameState === 'playing'" class="progress">第 {{ currentIndex + 1 }} / {{ currentQuestionCount }} 題</div>
       </div>
 
       <div v-if="gameState === 'playing'" class="play-area">
         <div class="timer-box retro-element">
           <!-- 🌟 準備階段提示 -->
-          <span v-if="isPreparing" style="color: #1976d2;">🎧 請仔細聽三態發音...</span>
+          <span v-if="isPreparing" style="color: #1976d2;">🎧 請仔細聽{{ requiresPp ? '三態' : '原形與過去式' }}發音...</span>
           <span v-else>💡 請輸入正確的動詞變化</span>
         </div>
 
@@ -314,7 +340,7 @@ const endGame = async () => {
             </label>
             <div class="typed-text"><span v-if="activeField === 'past' && !isPastLocked && !isPreparing" class="cursor">|</span> {{ pastInput }}</div>
           </div>
-          <div class="input-group" :class="{ active: activeField === 'pp' && !isPpLocked, locked: isPpLocked }" @click="switchField('pp')">
+          <div v-if="requiresPp" class="input-group" :class="{ active: activeField === 'pp' && !isPpLocked, locked: isPpLocked }" @click="switchField('pp')">
             <label>
               <span style="display:flex; align-items:center; gap:8px;">
                 過去分詞 (P.P.) <button class="sound-btn-small" @click.stop="playPronunciation(currentVerb.past_participle)" :disabled="isPreparing">🔊</button>
@@ -357,7 +383,12 @@ const endGame = async () => {
 
 <style scoped>
 .game-container { max-width: 600px; margin: 20px auto; padding: 15px; font-family: 'PingFang TC', sans-serif;}
-.header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;}
+.setup-screen { text-align: center; padding: 35px 20px; background: #fff; border-radius: 20px; border: 3px solid #1976d2; }
+.grade-cards { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; margin: 22px 0; }
+.grade-btn { min-width: 205px; background: #e3f2fd; color: #0d47a1; line-height: 1.5; }
+.grade-btn small { font-size: .85rem; }
+.grade-indicator { font-weight: 800; color: #0d47a1; }
+.header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;}
 .stats-board { background: #ff9800; color: white; padding: 8px 15px; border-radius: 20px; font-size: 1.1rem; font-weight: bold; border: 2px solid #e65100;}
 .progress { font-size: 1.1rem; font-weight: bold; color: #333;}
 
