@@ -3,6 +3,7 @@ import { prepareEnglishUtterance } from '~/utils/englishSpeech';
 import { ref, onMounted, computed, onUnmounted } from 'vue';
 import { useRouter } from 'vue-router';
 import confetti from 'canvas-confetti';
+import { isVerbGrade, needsPastParticiple, verbGradeLabel, verbQuestionPoints } from '~/lib/verb-grade-mode';
 
 const supabase = useSupabaseClient();
 const router = useRouter();
@@ -14,6 +15,8 @@ const currentIndex = ref(0);
 const score = ref(0);
 const gameState = ref('loading'); // loading, setup, playing, end
 const gameMode = ref('mode1'); // mode1: 鍵盤輸入, mode2: 選擇題, mode3: 打地鼠
+const selectedGrade = ref(0);
+const requiresPp = computed(() => needsPastParticiple(selectedGrade.value));
 const currentQuestionCount = ref(10);
 
 // 🌟 遊戲設定
@@ -131,6 +134,7 @@ onMounted(async () => {
 });
 
 const startGame = (mode) => {
+  if (!isVerbGrade(selectedGrade.value)) return;
   gameMode.value = mode;
   if (mode === 'mode1') {
     currentQuestionCount.value = 10;
@@ -156,11 +160,12 @@ const generateDistractors = (verbObj) => {
   const past = String(verbObj.past_tense || base + 'ed').split('/')[0].trim().toLowerCase();
   const pp = String(verbObj.past_participle || base + 'ed').split('/')[0].trim().toLowerCase();
   
-  const correctStr = `${past} / ${pp}`;
+  const answer = (pastForm, ppForm) => requiresPp.value ? `${pastForm} / ${ppForm}` : pastForm;
+  const correctStr = answer(past, pp);
   const set = new Set();
   
   let d1 = base.endsWith('e') ? base + 'd' : (base.endsWith('y') ? base.slice(0,-1)+'ied' : base + 'ed');
-  set.add(`${d1} / ${d1}`);
+  set.add(answer(d1, d1));
   
   const vowels = ['a','e','i','o','u'];
   let vReplaced = past;
@@ -173,22 +178,22 @@ const generateDistractors = (verbObj) => {
       }
   }
   if (!replaced || vReplaced === past) vReplaced += 't';
-  set.add(`${vReplaced} / ${pp}`);
+  set.add(answer(vReplaced, pp));
   
-  if (past !== pp) set.add(`${pp} / ${past}`);
-  else set.add(`${past} / ${base}en`);
+  if (past !== pp) set.add(answer(pp, past));
+  else set.add(answer(`${past}en`, `${base}en`));
   
-  set.add(`${base}t / ${base}t`);
-  set.add(`${base}en / ${base}en`);
+  set.add(answer(`${base}t`, `${base}t`));
+  set.add(answer(`${base}en`, `${base}en`));
 
   let arr = Array.from(set).filter(x => x !== correctStr);
   arr.sort(() => Math.random() - 0.5);
   
   let options = [
       { text: correctStr, isCorrect: true, disabled: false },
-      { text: arr[0] || `${base}s / ${base}es`, isCorrect: false, disabled: false },
-      { text: arr[1] || `${base}ing / ${base}ing`, isCorrect: false, disabled: false },
-      { text: arr[2] || `${base}ed / ${base}en`, isCorrect: false, disabled: false }
+      { text: arr[0] || answer(`${base}s`, `${base}es`), isCorrect: false, disabled: false },
+      { text: arr[1] || answer(`${base}ing`, `${base}ing`), isCorrect: false, disabled: false },
+      { text: arr[2] || answer(`${base}ed`, `${base}en`), isCorrect: false, disabled: false }
   ];
   return options.sort(() => Math.random() - 0.5);
 };
@@ -205,7 +210,8 @@ const generateMode3Pool = (verbObj) => {
 
     const wrongs = Array.from(set).sort(() => Math.random() - 0.5).slice(0, 4);
     
-    let pool = [ { text: past, type: 'past' }, { text: pp, type: 'pp' } ];
+    let pool = [ { text: past, type: 'past' } ];
+    if (requiresPp.value) pool.push({ text: pp, type: 'pp' });
     wrongs.forEach(w => pool.push({ text: w, type: 'wrong' }));
     return pool;
 };
@@ -219,7 +225,7 @@ const spawnMole = () => {
     const holeIdx = emptyHoles[Math.floor(Math.random() * emptyHoles.length)];
     let candidates = [...mode3Pool.value]; 
     if (!isPastLocked.value) { const pObj = mode3Pool.value.find(w => w.type === 'past'); if (pObj) { candidates.push(pObj); candidates.push(pObj); } }
-    if (!isPpLocked.value) { const ppObj = mode3Pool.value.find(w => w.type === 'pp'); if (ppObj) { candidates.push(ppObj); candidates.push(ppObj); } }
+    if (requiresPp.value && !isPpLocked.value) { const ppObj = mode3Pool.value.find(w => w.type === 'pp'); if (ppObj) { candidates.push(ppObj); candidates.push(ppObj); } }
 
     const pickedWord = candidates[Math.floor(Math.random() * candidates.length)];
     const uid = Date.now() + Math.random();
@@ -250,7 +256,7 @@ const hitMole = (index) => {
         hitCorrect = true;
         hitSomething = true;
     }
-    if (moleText === pp && !isPpLocked.value) {
+    if (requiresPp.value && moleText === pp && !isPpLocked.value) {
         if (!hitSomething) {
             isPpLocked.value = true;
             hitCorrect = true;
@@ -270,7 +276,7 @@ const hitMole = (index) => {
 };
 
 const startQuestion = async () => {
-  pastInput.value = ''; ppInput.value = ''; isPastLocked.value = false; isPpLocked.value = false;
+  pastInput.value = ''; ppInput.value = ''; isPastLocked.value = false; isPpLocked.value = !requiresPp.value;
   activeField.value = 'past'; isChecking.value = true; isPreparing.value = true; currentWrongCount.value = 0; timeSpent.value = 0;
   
   if (gameMode.value === 'mode2') {
@@ -299,8 +305,10 @@ const startQuestion = async () => {
       await new Promise(r => setTimeout(r, 400));
       
       if (currentSequenceId !== seqId) break;
-      await playPronunciationAsync(currentVerb.value.past_participle, seqId);
-      if (currentSequenceId !== seqId) break;
+      if (requiresPp.value) {
+        await playPronunciationAsync(currentVerb.value.past_participle, seqId);
+        if (currentSequenceId !== seqId) break;
+      }
       await new Promise(r => setTimeout(r, 800)); 
   }
 
@@ -332,16 +340,16 @@ const switchField = (field) => {
   activeField.value = field;
 };
 
-const finalizeQuestion = () => {
+const finalizeQuestion = (skipped = false) => {
   clearInterval(timer);
   clearInterval(moleTimer);
   isChecking.value = true;
   currentSequenceId = Date.now(); 
   
-  let basePoints = (isPastLocked.value ? 5 : 0) + (isPpLocked.value ? 5 : 0);
+  let basePoints = verbQuestionPoints(selectedGrade.value, isPastLocked.value, isPpLocked.value);
   let overtime = Math.max(0, timeSpent.value - timeLimit.value);
   let penaltyScore = (currentWrongCount.value * wrongPenalty.value) + (overtime * timePenalty.value);
-  let earned = Math.max(0, basePoints - penaltyScore);
+  let earned = skipped ? 0 : Math.max(0, basePoints - penaltyScore);
   
   score.value += earned;
 
@@ -370,7 +378,7 @@ const submitAnswer = () => {
     else { currentSubmitCorrect = false; pastInput.value = ''; }
   }
 
-  if (!isPpLocked.value) {
+  if (requiresPp.value && !isPpLocked.value) {
     if (validPp.includes(ppInput.value.trim())) { isPpLocked.value = true; hitPp = true; }
     else { currentSubmitCorrect = false; ppInput.value = ''; }
   }
@@ -410,7 +418,7 @@ const selectOption = (opt) => {
         
         setTimeout(async () => {
             await playPronunciationAsync(currentVerb.value.past_tense);
-            await playPronunciationAsync(currentVerb.value.past_participle);
+            if (requiresPp.value) await playPronunciationAsync(currentVerb.value.past_participle);
         }, 300);
 
         let basePoints = 10;
@@ -433,9 +441,9 @@ const skipQuestion = () => {
   
   if (gameMode.value === 'mode1' || gameMode.value === 'mode3') {
       pastInput.value = String(currentVerb.value.past_tense || '').split('/')[0];
-      ppInput.value = String(currentVerb.value.past_participle || '').split('/')[0];
+      if (requiresPp.value) ppInput.value = String(currentVerb.value.past_participle || '').split('/')[0];
       isPastLocked.value = true; isPpLocked.value = true;
-      finalizeQuestion();
+      finalizeQuestion(true);
   } else {
       const correctOpt = currentOptions.value.find(o => o.isCorrect);
       if (correctOpt) { currentOptions.value.forEach(o => { if(!o.isCorrect) o.disabled = true; }); }
@@ -461,7 +469,7 @@ const endGame = async () => {
 
   const { error } = await supabase.from('game_records').insert([{
     student_id: studentCookie.value.id, 
-    unit_played: modeName, // 🌟 將模式名稱存入 unit_played 欄位
+    unit_played: `${verbGradeLabel(selectedGrade.value)}・${modeName}`,
     game_type: '動詞變化大師', 
     score: Math.floor(score.value), 
     time_taken_seconds: timeSpent.value || 0
@@ -490,18 +498,23 @@ onUnmounted(() => { clearInterval(timer); clearInterval(moleTimer); currentSeque
     <!-- 🌟 模式選擇畫面 -->
     <div v-else-if="gameState === 'setup'" class="setup-screen retro-element">
       <h1 style="color: #0d47a1; margin-top: 0; font-size: 2.2rem;">🌀 動詞變化大師</h1>
-      <p style="font-size: 1.1rem; font-weight: bold; margin-bottom: 20px; color: #555;">請選擇您的挑戰模式：</p>
+      <p style="font-size: 1.1rem; font-weight: bold; margin-bottom: 12px; color: #555;">先選擇年級與考試範圍：</p>
+      <div class="grade-cards">
+        <button type="button" class="retro-btn grade-btn" :class="{ chosen: selectedGrade === 8 }" :aria-pressed="selectedGrade === 8" @click="selectedGrade = 8">八年級<br><small>原形動詞 → 過去式</small></button>
+        <button type="button" class="retro-btn grade-btn" :class="{ chosen: selectedGrade === 9 }" :aria-pressed="selectedGrade === 9" @click="selectedGrade = 9">九年級<br><small>原形、過去式、過去分詞</small></button>
+      </div>
+      <p style="font-weight: bold; color: #555;">{{ selectedGrade ? '再選擇挑戰模式：' : '請先選擇八年級或九年級。' }}</p>
       
       <div class="mode-cards">
-        <button class="retro-btn mode-btn mode1-btn" @click="startGame('mode1')">
+        <button class="retro-btn mode-btn mode1-btn" :disabled="!selectedGrade" @click="startGame('mode1')">
           <h3>⌨️ 鍵盤拼字</h3>
           <p>滿分 100 分 (10 題)<br>依序填入正確字母</p>
         </button>
-        <button class="retro-btn mode-btn mode2-btn" @click="startGame('mode2')">
+        <button class="retro-btn mode-btn mode2-btn" :disabled="!selectedGrade" @click="startGame('mode2')">
           <h3>🎯 旋轉選擇</h3>
-          <p>滿分 80 分 (8 題)<br>從選項中找正確組合</p>
+          <p>滿分 80 分 (8 題)<br>{{ requiresPp ? '選出正確的過去式與過去分詞' : '選出正確的過去式' }}</p>
         </button>
-        <button class="retro-btn mode-btn mode3-btn" @click="startGame('mode3')">
+        <button class="retro-btn mode-btn mode3-btn" :disabled="!selectedGrade" @click="startGame('mode3')">
           <h3>🔨 打地鼠挑戰</h3>
           <p>滿分 90 分 (9 題)<br>敲擊正確的時態地鼠</p>
         </button>
@@ -515,13 +528,14 @@ onUnmounted(() => { clearInterval(timer); clearInterval(moleTimer); currentSeque
     <div v-else-if="gameState === 'playing' || gameState === 'end'">
       <div class="header" v-if="gameState !== 'setup'">
         <div class="stats-board">💯 總分: {{ score }} / {{ gameMode === 'mode1' ? 100 : (gameMode === 'mode2' ? 80 : 90) }}</div>
+        <div class="grade-indicator">{{ verbGradeLabel(selectedGrade) }}</div>
         <div v-if="gameState === 'playing'" class="progress">第 {{ currentIndex + 1 }} / {{ currentQuestionCount }} 題</div>
       </div>
 
       <div v-if="gameState === 'playing'" class="play-area">
         <div class="timer-box retro-element" :class="{'over-time': timeSpent > timeLimit && !isPreparing}">
           <!-- 🌟 準備階段提示 -->
-          <span v-if="isPreparing" style="color: #1976d2;">🎧 請仔細聽三態發音...</span>
+          <span v-if="isPreparing" style="color: #1976d2;">🎧 請仔細聽{{ requiresPp ? '三態' : '原形與過去式' }}發音...</span>
           <span v-else>⏱️ 耗時：{{ timeSpent }} 秒 <span v-if="timeSpent > timeLimit" class="penalty-text">(超時扣分中)</span></span>
         </div>
 
@@ -544,7 +558,7 @@ onUnmounted(() => { clearInterval(timer); clearInterval(moleTimer); currentSeque
             </label>
             <div class="typed-text"><span v-if="activeField === 'past' && !isPastLocked && !isPreparing" class="cursor">|</span> {{ pastInput }}</div>
           </div>
-          <div class="input-group" :class="{ active: activeField === 'pp' && !isPpLocked, locked: isPpLocked }" @click="switchField('pp')">
+          <div v-if="requiresPp" class="input-group" :class="{ active: activeField === 'pp' && !isPpLocked, locked: isPpLocked }" @click="switchField('pp')">
             <label>
               <span style="display:flex; align-items:center; gap:8px;">
                 過去分詞 (P.P.) <button class="sound-btn-small" @click.stop="playPronunciation(currentVerb.past_participle)" :disabled="isPreparing">🔊</button>
@@ -566,7 +580,7 @@ onUnmounted(() => { clearInterval(timer); clearInterval(moleTimer); currentSeque
             <div class="typed-text" style="color: #27ae60" v-if="isPastLocked">✅ 已擊中 ({{ String(currentVerb.past_tense).split('/')[0] }})</div>
             <div class="typed-text" style="color: #e67e22" v-else>👀 尋找地鼠中...</div>
           </div>
-          <div class="input-group" :class="{ locked: isPpLocked }">
+          <div v-if="requiresPp" class="input-group" :class="{ locked: isPpLocked }">
             <label>
               <span style="display:flex; align-items:center; gap:8px;">
                 過去分詞 (P.P.) <button class="sound-btn-small" @click.stop="playPronunciation(currentVerb.past_participle)" :disabled="isPreparing">🔊</button>
@@ -641,11 +655,17 @@ onUnmounted(() => { clearInterval(timer); clearInterval(moleTimer); currentSeque
 
 <style scoped>
 .game-container { max-width: 600px; margin: 20px auto; padding: 15px; font-family: 'PingFang TC', sans-serif;}
-.header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;}
+.header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;}
 .stats-board { background: #ff9800; color: white; padding: 8px 15px; border-radius: 20px; font-size: 1.1rem; font-weight: bold; border: 2px solid #e65100;}
 .progress { font-size: 1.1rem; font-weight: bold; color: #333;}
 
 .setup-screen { text-align: center; padding: 40px 20px; background: #fff; border-radius: 20px; border: 3px solid #0d47a1; }
+.grade-cards { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+.grade-btn { min-width: 190px; background: #e3f2fd; color: #0d47a1; line-height: 1.5; }
+.grade-btn.chosen { background: #0d47a1; color: white; }
+.grade-btn small { font-size: .85rem; }
+.mode-btn:disabled { opacity: .5; cursor: not-allowed; }
+.grade-indicator { font-weight: 800; color: #0d47a1; }
 .mode-cards { display: flex; gap: 15px; justify-content: center; margin-top: 20px; flex-wrap: wrap; }
 .mode-btn { flex: 1; min-width: 150px; padding: 20px 10px; text-align: center; border-radius: 16px; transition: 0.2s; background: #fff; border: 3px solid #ccc; cursor: pointer; display: flex; flex-direction: column; justify-content: center; align-items: center;}
 .mode-btn h3 { margin: 0 0 10px 0; font-size: 1.2rem; color: #0d47a1; }
