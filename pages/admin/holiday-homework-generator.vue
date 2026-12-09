@@ -23,7 +23,8 @@ const sections = ref({ writing: [], vocabulary: [], grammar: [] });
 const previewMode = ref('question');
 const answerStyle = ref('marked');
 const answerPageCount = ref(1);
-const choiceColumns = ref(2);
+const answerGroupSize = ref(5);
+const choiceColumns = ref({ vocabulary: 4, grammar: 2 });
 const preview = ref(null);
 const exporting = ref(false);
 const hasExam = computed(() => ['writing', 'vocabulary', 'grammar'].some(key => sections.value[key]?.length));
@@ -56,7 +57,8 @@ const availableInLesson = (key, type) => type === 'grammar'
   : pools.value.words.filter(row => holidayLessonKey(row) === key).length;
 const draftPayload = () => ({ metadata: metadata.value, version: version.value, selectedKeys: selectedKeys.value, counts: counts.value,
   distributionMode: distributionMode.value, lessonCounts: lessonCounts.value, sections: sections.value,
-  previewMode: previewMode.value, answerStyle: answerStyle.value, answerPageCount: answerPageCount.value, choiceColumns: choiceColumns.value });
+  previewMode: previewMode.value, answerStyle: answerStyle.value, answerPageCount: answerPageCount.value,
+  answerGroupSize: answerGroupSize.value, choiceColumns: choiceColumns.value });
 const loadDraft = draft => {
   metadata.value = { ...metadata.value, ...(draft.metadata || {}) };
   version.value = draft.version || version.value;
@@ -68,7 +70,10 @@ const loadDraft = draft => {
   previewMode.value = draft.previewMode || 'question';
   answerStyle.value = draft.answerStyle === 'key' ? 'key' : 'marked';
   answerPageCount.value = Number(draft.answerPageCount) === 2 ? 2 : 1;
-  choiceColumns.value = Number(draft.choiceColumns) === 4 ? 4 : 2;
+  answerGroupSize.value = Number(draft.answerGroupSize) === 10 ? 10 : 5;
+  choiceColumns.value = typeof draft.choiceColumns === 'object' && draft.choiceColumns
+    ? { vocabulary: Number(draft.choiceColumns.vocabulary) === 4 ? 4 : 2, grammar: Number(draft.choiceColumns.grammar) === 4 ? 4 : 2 }
+    : { vocabulary: Number(draft.choiceColumns) === 4 ? 4 : 2, grammar: Number(draft.choiceColumns) === 4 ? 4 : 2 };
 };
 const resetScope = () => { selectedKeys.value = []; lessonCounts.value = {}; sections.value = { writing: [], vocabulary: [], grammar: [] }; };
 const toggleBook = (book, checked) => {
@@ -85,15 +90,22 @@ const generate = () => {
     message.value = `已產生 ${Object.values(sections.value).reduce((sum, items) => sum + items.length, 0)} 題，可預覽題目卷與答案卷。`;
   } catch (error) { message.value = error.message; }
 };
-const exportPdf = async mode => {
+const exportFile = async (mode, format) => {
   exporting.value = true;
   try {
     previewMode.value = mode;
     await nextTick();
     await preview.value?.ensurePagination();
     if (!preview.value?.fitsPages()) throw new Error('有題目超出 A4 頁面；請縮短題目文字或調整選項排法。');
-    const { downloadMakeupPdf } = await import('~/lib/makeup-exam-export.client');
-    await downloadMakeupPdf(preview.value.getPages(), { fileName: `${metadata.value.schoolYear}學年度${metadata.value.grade}年級英語${metadata.value.season}作業${mode === 'answer' && answerStyle.value === 'key' ? '答案表' : ''}` }, mode);
+    const fileName = `${metadata.value.schoolYear}學年度${metadata.value.grade}年級英語${metadata.value.season}作業${mode === 'answer' && answerStyle.value === 'key' ? '答案表' : ''}`;
+    if (format === 'word') {
+      const { downloadHolidayWord } = await import('~/lib/holiday-homework-export.client');
+      await downloadHolidayWord({ metadata: metadata.value, pages: preview.value.getPageData(), mode,
+        answerStyle: answerStyle.value, answerGroupSize: answerGroupSize.value, choiceColumns: choiceColumns.value, fileName });
+    } else {
+      const { downloadMakeupPdf } = await import('~/lib/makeup-exam-export.client');
+      await downloadMakeupPdf(preview.value.getPages(), { fileName }, mode);
+    }
   } catch (error) { message.value = `下載失敗：${error.message}`; }
   finally { exporting.value = false; }
 };
@@ -135,7 +147,16 @@ onMounted(async () => {
       <p>目前設定：單字填寫 {{ effectiveCounts.writing }} 題、字彙選擇 {{ effectiveCounts.vocabulary }} 題、文法選擇 {{ effectiveCounts.grammar }} 題。三種題型可設為 0 題；單字填寫與字彙選擇不重複用字。</p>
       <button class="primary" type="button" :disabled="loading" @click="generate">🎲 產生作業並預覽</button>
     </section>
-    <template v-if="hasExam"><section class="panel"><h2>四、預覽與下載</h2><div class="toolbar"><label>選項排法<select v-model.number="choiceColumns"><option :value="2">兩個選項一行</option><option :value="4">四個選項一行</option></select></label><label>答案卷格式<select v-model="answerStyle"><option value="marked">每題標示答案</option><option value="key">答案集中列表</option></select></label><label v-if="answerStyle === 'key'">答案表頁數<select v-model.number="answerPageCount"><option :value="1">A4 一面</option><option :value="2">A4 兩面</option></select></label><button type="button" :class="{ active: previewMode === 'question' }" @click="previewMode = 'question'">題目卷</button><button type="button" :class="{ active: previewMode === 'answer' }" @click="previewMode = 'answer'">答案卷</button><button type="button" :disabled="exporting" @click="exportPdf('question')">下載題目卷 PDF</button><button type="button" :disabled="exporting" @click="exportPdf('answer')">下載答案卷 PDF</button></div></section><div class="preview-scroll"><AdminHolidayHomeworkSheet ref="preview" :metadata="metadata" :sections="sections" :mode="previewMode" :choice-columns="choiceColumns" :answer-style="answerStyle" :answer-page-count="answerPageCount" /></div></template>
+    <template v-if="hasExam"><section class="panel"><h2>四、預覽與下載</h2><div class="toolbar">
+      <label>字彙選擇排法<select v-model.number="choiceColumns.vocabulary"><option :value="2">兩個選項一行</option><option :value="4">四個選項一行</option></select></label>
+      <label>文法選擇排法<select v-model.number="choiceColumns.grammar"><option :value="2">兩個選項一行</option><option :value="4">四個選項一行</option></select></label>
+      <label>答案卷格式<select v-model="answerStyle"><option value="marked">每題標示答案</option><option value="key">答案集中列表</option></select></label>
+      <label v-if="answerStyle === 'key'">答案表頁數<select v-model.number="answerPageCount"><option :value="1">A4 一面</option><option :value="2">A4 兩面</option></select></label>
+      <label v-if="answerStyle === 'key'">答案排列<select v-model.number="answerGroupSize"><option :value="5">每組 5 題</option><option :value="10">每組 10 題</option></select></label>
+      <button type="button" :class="{ active: previewMode === 'question' }" @click="previewMode = 'question'">題目卷</button><button type="button" :class="{ active: previewMode === 'answer' }" @click="previewMode = 'answer'">答案卷</button>
+      <button type="button" :disabled="exporting" @click="exportFile('question','pdf')">題目卷 PDF</button><button type="button" :disabled="exporting" @click="exportFile('question','word')">題目卷 Word</button>
+      <button type="button" :disabled="exporting" @click="exportFile('answer','pdf')">答案卷 PDF</button><button type="button" :disabled="exporting" @click="exportFile('answer','word')">答案卷 Word</button>
+    </div></section><div class="preview-scroll"><AdminHolidayHomeworkSheet ref="preview" :metadata="metadata" :sections="sections" :mode="previewMode" :choice-columns="choiceColumns" :answer-style="answerStyle" :answer-page-count="answerPageCount" :answer-group-size="answerGroupSize" /></div></template>
   </main>
 </template>
 
