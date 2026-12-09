@@ -56,7 +56,7 @@ const navigationGroups = computed(() => [
     ['super', '/admin/law-exam', '管理員設定']
   ] }
 ].map(group => ({ ...group, links: group.links.filter(([id]) => id === 'super' ? isSuperAdmin.value :
-  id === 'automation' ? canUseFeature('vocab-exam-generator') || canUseFeature('regular-exam-generator') :
+  id === 'automation' ? canUseFeature('vocab-exam-generator') || canUseFeature('regular-exam-generator') || canUseFeature('holiday-homework-generator') :
   id === 'speaking' ? ['speakno1-manager', 'speakno2-manager', 'speakno3-manager'].some(canUseFeature) : canUseFeature(id))
 })).filter(group => group.links.length || (group.title.includes('系統管理') && isSuperAdmin.value)));
 
