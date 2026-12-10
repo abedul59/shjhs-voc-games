@@ -1,4 +1,5 @@
 <script setup>
+import { resolveTarotGradeRule } from '~/lib/grade-access-settings';
 import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { ref, onMounted, computed, onUnmounted } from 'vue';
 import confetti from 'canvas-confetti';
@@ -327,9 +328,8 @@ const endGame = async (isWin = false) => {
     if (unlockedThemeName) alert(`🎉 解鎖專屬風格：【${unlockedThemeName}】`);
 
     try {
-      const { data: set } = await supabase.from('system_settings').select('tarot_unlock_count, tarot_unlock_score').eq('id', 1).single();
-      const uCount = set?.tarot_unlock_count || 10;
-      const uScore = set?.tarot_unlock_score || 0;
+      const { data: set } = await supabase.from('system_settings').select('*').eq('id', 1).single();
+      const { count: uCount, score: uScore } = resolveTarotGradeRule(set || {}, studentCookie.value.class);
 
       const { count: totalPlays } = await supabase.from('game_records')
         .select('*', { count: 'exact', head: true }).eq('student_id', studentCookie.value.id).eq('unit_played', route.query.unit).gte('score', uScore);

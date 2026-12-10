@@ -1,4 +1,5 @@
 <script setup>
+definePageMeta({ middleware: 'auth' });
 import { ref, onMounted } from 'vue';
 
 const supabase = useSupabaseClient();

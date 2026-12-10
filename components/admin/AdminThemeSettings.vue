@@ -1,13 +1,15 @@
 <script setup>
 import { allThemes } from '~/utils/themes';
 import { vocabularyVersionLabel } from '~/lib/vocabulary-version-names';
-import { ref, onMounted } from 'vue';
+import { ref, onMounted, computed } from 'vue';
 const props = defineProps({ config: Object });
 
 const supabase = useSupabaseClient();
 const versionOptions = ref([]);
+const selectedGrade = ref('7');
+const gradeSettings = computed(() => props.config.grade_access_settings?.[selectedGrade.value] || props.config);
 onMounted(async () => {
-  const names = new Set([props.config?.theme_task_version, props.config?.bgm_task_version].filter(Boolean));
+  const names = new Set(Object.values(props.config?.grade_access_settings || {}).flatMap(settings => [settings?.theme_task_version, settings?.bgm_task_version]).filter(Boolean));
   for (let from = 0; ; from += 1000) {
     const { data, error } = await supabase.from('vocabularies').select('version').order('id').range(from, from + 999);
     if (error || !data?.length) break;
@@ -35,69 +37,73 @@ const unitOptions = ['U1', 'U2', 'U3', 'U4', 'U5', 'U6', 'U7', 'U8', 'U9', 'Revi
       </div>
     </div>
 
+  <div class="grade-tabs" role="group" aria-label="設定年級">
+    <button v-for="grade in ['7','8','9']" :key="grade" type="button" :class="{ active: selectedGrade === grade }" @click="selectedGrade = grade">{{ grade }} 年級</button>
+  </div>
   <div class="settings-section">
     <div class="setting-item highlight-item bgm-panel" style="border-color: #9c27b0;">
       <label class="panel-title" style="color: #9c27b0; border-bottom-color: #9c27b0;">🎨 介面風格開放模式</label>
-      <select v-model="config.theme_mode" class="retro-input select-full">
+      <select v-model="gradeSettings.theme_mode" class="retro-input select-full">
         <option value="always_off">🔴 完全關閉 (全站強制預設風格)</option>
         <option value="always_on">🟢 完全開放 (學生自由選全部)</option>
         <option value="custom_favorites">⭐ 自選預設最愛 (自選多款輪播)</option>
         <option value="achievement_unlock">🏆 成績達標解鎖 (盲盒機制)</option>
       </select>
       
-      <div v-if="config.theme_mode === 'custom_favorites'" class="sub-box">
+      <div v-if="gradeSettings.theme_mode === 'custom_favorites'" class="sub-box">
         <p><strong>勾選開放給學生的預設風格 (可複選)：</strong></p>
         <div class="themes-grid">
           <label v-for="theme in allThemes" :key="theme.id" class="theme-checkbox" :title="theme.desc">
-            <input type="checkbox" :value="theme.id" v-model="config.theme_favorites" />
+            <input type="checkbox" :value="theme.id" v-model="gradeSettings.theme_favorites" />
             <span>{{ theme.name }}</span>
           </label>
         </div>
       </div>
 
-      <div v-if="config.theme_mode === 'achievement_unlock'" class="sub-box">
+      <div v-if="gradeSettings.theme_mode === 'achievement_unlock'" class="sub-box">
         <p><strong>🎁 盲盒解鎖任務條件：</strong></p>
         <div class="task-inputs">
-          <select v-model="config.theme_task_version" class="retro-input short-input"><option v-for="v in versionOptions" :key="v" :value="v">{{ vocabularyVersionLabel(v) }}</option></select>
-          <select v-model="config.theme_task_volume" class="retro-input short-input"><option v-for="vol in volumeOptions" :key="vol" :value="vol">{{ vol }}</option></select>
-          <select v-model="config.theme_task_unit" class="retro-input short-input"><option v-for="unit in unitOptions" :key="unit" :value="unit">{{ unit }}</option></select>
+          <select v-model="gradeSettings.theme_task_version" class="retro-input short-input"><option v-for="v in versionOptions" :key="v" :value="v">{{ vocabularyVersionLabel(v) }}</option></select>
+          <select v-model="gradeSettings.theme_task_volume" class="retro-input short-input"><option v-for="vol in volumeOptions" :key="vol" :value="vol">{{ vol }}</option></select>
+          <select v-model="gradeSettings.theme_task_unit" class="retro-input short-input"><option v-for="unit in unitOptions" :key="unit" :value="unit">{{ unit }}</option></select>
         </div>
-        <div class="task-conditions" style="margin-top:10px;">完成該單元遊戲 <input type="number" v-model="config.theme_task_count" class="retro-input num-input"> 次, 且平均 <input type="number" v-model="config.theme_task_score" class="retro-input num-input"> 分以上。</div>
+        <div class="task-conditions" style="margin-top:10px;">完成該單元遊戲 <input type="number" v-model="gradeSettings.theme_task_count" class="retro-input num-input"> 次, 且平均 <input type="number" v-model="gradeSettings.theme_task_score" class="retro-input num-input"> 分以上。</div>
       </div>
     </div>
 
     <div class="setting-item highlight-item bgm-panel">
       <label class="panel-title">🎵 背景音樂開放模式</label>
-      <select v-model="config.bgm_mode" class="retro-input select-full">
+      <select v-model="gradeSettings.bgm_mode" class="retro-input select-full">
         <option value="always_off">🔴 完全關閉</option><option value="always_on">🟢 完全開放</option>
         <option value="school_hours_off">🏫 上學時間關閉 (下課才開放)</option><option value="achievement_unlock">🏆 成績達標解鎖</option>
       </select>
       
-      <div v-if="config.bgm_mode === 'school_hours_off'" class="sub-box">
+      <div v-if="gradeSettings.bgm_mode === 'school_hours_off'" class="sub-box">
         <p><strong>禁止播放日：</strong></p>
         <div class="checkbox-group">
           <label v-for="d in [{n:'一',v:1},{n:'二',v:2},{n:'三',v:3},{n:'四',v:4},{n:'五',v:5},{n:'六',v:6},{n:'日',v:0}]" :key="d.v">
-            <input type="checkbox" :value="d.v" v-model="config.school_days">{{ d.n }}
+            <input type="checkbox" :value="d.v" v-model="gradeSettings.school_days">{{ d.n }}
           </label>
         </div>
         <p style="margin-top:10px;"><strong>禁止時段：</strong></p>
-        <div class="time-group"><input type="time" v-model="config.school_start_time" class="retro-input num-input"> 到 <input type="time" v-model="config.school_end_time" class="retro-input num-input"></div>
+        <div class="time-group"><input type="time" v-model="gradeSettings.school_start_time" class="retro-input num-input"> 到 <input type="time" v-model="gradeSettings.school_end_time" class="retro-input num-input"></div>
       </div>
 
-      <div v-if="config.bgm_mode === 'achievement_unlock'" class="sub-box">
+      <div v-if="gradeSettings.bgm_mode === 'achievement_unlock'" class="sub-box">
         <p><strong>🎧 音樂解鎖任務條件：</strong></p>
         <div class="task-inputs">
-          <select v-model="config.bgm_task_version" class="retro-input short-input"><option v-for="v in versionOptions" :key="v" :value="v">{{ vocabularyVersionLabel(v) }}</option></select>
-          <select v-model="config.bgm_task_volume" class="retro-input short-input"><option v-for="vol in volumeOptions" :key="vol" :value="vol">{{ vol }}</option></select>
-          <select v-model="config.bgm_task_unit" class="retro-input short-input"><option v-for="unit in unitOptions" :key="unit" :value="unit">{{ unit }}</option></select>
+          <select v-model="gradeSettings.bgm_task_version" class="retro-input short-input"><option v-for="v in versionOptions" :key="v" :value="v">{{ vocabularyVersionLabel(v) }}</option></select>
+          <select v-model="gradeSettings.bgm_task_volume" class="retro-input short-input"><option v-for="vol in volumeOptions" :key="vol" :value="vol">{{ vol }}</option></select>
+          <select v-model="gradeSettings.bgm_task_unit" class="retro-input short-input"><option v-for="unit in unitOptions" :key="unit" :value="unit">{{ unit }}</option></select>
         </div>
-        <div class="task-conditions" style="margin-top:10px;">完成該單元遊戲 <input type="number" v-model="config.bgm_task_count" class="retro-input num-input"> 次, 且平均 <input type="number" v-model="config.bgm_task_score" class="retro-input num-input"> 分以上。</div>
+        <div class="task-conditions" style="margin-top:10px;">完成該單元遊戲 <input type="number" v-model="gradeSettings.bgm_task_count" class="retro-input num-input"> 次, 且平均 <input type="number" v-model="gradeSettings.bgm_task_score" class="retro-input num-input"> 分以上。</div>
       </div>
     </div>
   </div>
 </template>
 
 <style scoped>
+.grade-tabs{display:flex;gap:10px;margin:16px 0}.grade-tabs button{flex:1;padding:10px;border:2px solid var(--border-color);border-radius:8px;background:var(--box-bg);color:var(--text-main);font:inherit;font-weight:800;cursor:pointer}.grade-tabs button.active{background:var(--btn-primary-bg);color:var(--btn-primary-text)}
 .settings-section { display: flex; flex-direction: column; gap: 15px; margin-bottom: 20px; }
 .setting-item { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; background: var(--tab-bg); padding: 15px; border: var(--border-width) solid var(--border-color); border-radius: var(--radius-element); font-weight: bold; color: var(--text-main); gap: 10px; }
 .highlight-item { background: var(--info-bg); border-color: var(--text-main); }

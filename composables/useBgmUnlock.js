@@ -1,6 +1,7 @@
 // 檔案位置：composables/useBgmUnlock.js
 import { useState } from '#app';
 import { allThemes } from '~/utils/themes';
+import { resolveGradeAccessSettings } from '~/lib/grade-access-settings';
 
 export const useBgmUnlock = () => {
   const supabase = useSupabaseClient();
@@ -12,25 +13,27 @@ export const useBgmUnlock = () => {
 
     // 1. 抓取新的「風格解鎖」設定
     const { data: settings } = await supabase.from('system_settings').select('*').eq('id', 1).single();
-    if (!settings || settings.theme_mode !== 'achievement_unlock') return null;
+    if (!settings) return null;
+    const gradeSettings = resolveGradeAccessSettings(settings, studentCookie.value.class);
+    if (gradeSettings.theme_mode !== 'achievement_unlock') return null;
 
     // 2. 搜尋該學生在「指定範圍」的遊戲次數與分數
     const { data: records } = await supabase.from('game_records')
       .select('score')
       .eq('student_id', studentCookie.value.id)
-      .eq('version', settings.theme_task_version)
-      .eq('volume', settings.theme_task_volume)
-      .eq('unit_played', settings.theme_task_unit);
+      .eq('version', gradeSettings.theme_task_version)
+      .eq('volume', gradeSettings.theme_task_volume)
+      .eq('unit_played', gradeSettings.theme_task_unit);
 
     if (!records || records.length === 0) return null;
 
     // 計算符合條件的次數，判斷應該給幾個盲盒
-    const eligibleUnlocks = Math.floor(records.length / settings.theme_task_count);
+    const eligibleUnlocks = Math.floor(records.length / Math.max(1, Number(gradeSettings.theme_task_count) || 1));
     if (eligibleUnlocks === 0) return null; 
 
     // 檢查平均分數是否達標
     const avgScore = records.reduce((acc, r) => acc + r.score, 0) / records.length;
-    if (avgScore < settings.theme_task_score) return null; 
+    if (avgScore < Number(gradeSettings.theme_task_score || 0)) return null;
 
     // 3. 讀取他目前的背包
     const { data: student } = await supabase.from('students').select('unlocked_themes').eq('student_id', studentCookie.value.id).single();

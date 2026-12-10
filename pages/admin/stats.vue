@@ -1,4 +1,5 @@
 <script setup>
+definePageMeta({ middleware: 'auth' });
 import { ref, onMounted, computed } from 'vue';
 import { isEnglishVocabularyStat } from '~/lib/english-word-stat';
 import { loadVocabularyMenu } from '~/lib/vocabulary-menu';

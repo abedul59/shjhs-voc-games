@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { adminFeatureGroups, canTeacherUseAdminPath, defaultTeacherFeatureIds } from '../lib/admin-feature-permissions.js';
+import { readFileSync } from 'node:fs';
+import { adminFeatureGroups, adminFeatureLinks, canTeacherUseAdminPath, defaultTeacherFeatureIds } from '../lib/admin-feature-permissions.js';
 
 test('teacher settings follow dashboard sections without changing saved permission IDs', () => {
   assert.deepEqual(adminFeatureGroups.map(group => group.id), ['reports', 'exams', 'vocabulary', 'games']);
@@ -31,4 +32,22 @@ test('vocabulary comparison shares the word bank permission', () => {
 test('student vocabulary preview follows the existing answer analysis permission', () => {
   assert.equal(canTeacherUseAdminPath('/admin/student-vocabulary-mastery', ['stats']), true);
   assert.equal(canTeacherUseAdminPath('/admin/student-vocabulary-mastery', []), false);
+});
+
+test('teacher feature list includes every dashboard link and its grouped tools', () => {
+  const features = adminFeatureGroups.flatMap(group => group.features);
+  const links = features.flatMap(adminFeatureLinks);
+  for (const link of links) assert.equal(canTeacherUseAdminPath(link.path, [link.id]), true, link.path);
+  assert.equal(links.some(link => link.path === '/admin/student-vocabulary-mastery' && link.label.includes('診斷簿')), true);
+});
+
+test('every teacher feature page enforces route permission middleware', () => {
+  const paths = adminFeatureGroups.flatMap(group => [
+    ...group.features.flatMap(feature => adminFeatureLinks(feature).map(link => link.path)),
+    ...(group.hub ? [group.hub.path] : [])
+  ]);
+  for (const path of paths) {
+    const page = readFileSync(new URL(`../pages${path}.vue`, import.meta.url), 'utf8');
+    assert.match(page, /definePageMeta\(\{\s*middleware:\s*['"]auth['"]\s*\}\)/, path);
+  }
 });

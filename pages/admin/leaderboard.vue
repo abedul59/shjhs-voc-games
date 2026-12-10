@@ -1,4 +1,5 @@
 <script setup>
+definePageMeta({ middleware: 'auth' });
 import { ref, onMounted, computed } from 'vue';
 import { rankDuels } from '~/lib/monopoly-duel';
 import { loadVocabularyMenu } from '~/lib/vocabulary-menu';
