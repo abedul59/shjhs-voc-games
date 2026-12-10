@@ -31,7 +31,7 @@ const canUseFeature = (featureId) => isSuperAdmin.value || teacherFeatures.value
 const navigationGroups = computed(() => [
   { id: 'reports', title: '📊 學習報表與監控', links: [
     ['verb-mastery', '/admin/verb-mastery', '動詞變化精熟度分析'], ['records', '/admin/records', '紀錄報表'],
-    ['stats', '/admin/stats', '對錯分析'], ['leaderboard', '/admin/leaderboard', '英雄榜'],
+    ['stats', '/admin/stats', '對錯分析'], ['stats', '/admin/student-vocabulary-mastery', '學生單字練功熟練書預覽'], ['leaderboard', '/admin/leaderboard', '英雄榜'],
     ['grammar-stats', '/admin/grammar-stats', '學生文法答題分析'], ['exam-stats', '/admin/exam-stats', '會考單題數據分析'],
     ['exam-stats2', '/admin/exam-stats2', '會考題組數據分析'], ['live-activity', '/admin/live-activity', '學生動態與專注監控'],
     ['student-logs', '/admin/student-logs', '學生足跡'], ['logs', '/admin/logs', '登入紀錄'], ['teacher-logs', '/admin/teacher-logs', '教師足跡追蹤']

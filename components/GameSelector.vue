@@ -485,7 +485,7 @@ onUnmounted(() => { removeIdleTracking(); clearInterval(schoolHoursTimer); });
           📊 動詞變化診斷簿
         </NuxtLink>
         <NuxtLink v-if="!studentCookie.isAnon" to="/student-vocabulary-mastery" class="retro-btn stats-btn vocab-stats-btn">
-          🌳 我的單字練功熟練度
+          🌳 我的單字練功熟練書
         </NuxtLink>
         <button class="retro-btn logout-btn" @click="handleLogout">🚪 登出帳號</button>
       </div>
