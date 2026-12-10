@@ -27,3 +27,8 @@ test('vocabulary comparison shares the word bank permission', () => {
   assert.equal(canTeacherUseAdminPath('/admin/vocabulary-version-reviewer', ['vocabularies']), true);
   assert.equal(canTeacherUseAdminPath('/admin/vocabulary-version-reviewer', []), false);
 });
+
+test('student vocabulary preview follows the existing answer analysis permission', () => {
+  assert.equal(canTeacherUseAdminPath('/admin/student-vocabulary-mastery', ['stats']), true);
+  assert.equal(canTeacherUseAdminPath('/admin/student-vocabulary-mastery', []), false);
+});
