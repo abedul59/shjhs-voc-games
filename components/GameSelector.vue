@@ -2,8 +2,9 @@
 import { ref, onMounted, computed, onUnmounted, watch } from 'vue';
 import { farmLessonAllowed, farmPolicyTableMissing } from '~/lib/happy-farm-access';
 import { ALL_VOCAB_SCOPE, isVocabScopeAllowed, normalizeVocabScope } from '~/lib/vocab-scope-access';
+import { formatVocabScope } from '~/lib/vocab-scope-access';
 import { SCHOOL_HOURS_LABEL, isTaipeiSchoolHours } from '~/lib/school-hours-access';
-import { evaluateGameUnlockRule, unlockProgressText } from '~/lib/game-unlock-access';
+import { evaluateGameUnlockRule, unlockProgressText, unlockRequirementText } from '~/lib/game-unlock-access';
 import { UNIT_RANGES, VOLUME_RANGES, readVocabularyCatalog, resolveVocabularyUnits, resolveVocabularyVolumes, visibleVocabularyVersion, visibleVocabularyUnit, catalogVocabularyVersionLabel } from '~/lib/vocabulary-catalog';
 import { isJuniorGrammarVersion } from '~/lib/vocabulary-version-family';
 
@@ -139,6 +140,15 @@ const unlockStateByGame = computed(() => {
   }));
 });
 const unlockStateForGame = gameId => unlockStateByGame.value.get(gameId);
+const unlockGameName = id => gameDict[id]?.name || id;
+const taskSourceNames = task => task.rule.source_game_ids.map(unlockGameName);
+const taskTargetNames = task => task.rule.target_game_ids.map(unlockGameName);
+const taskScopeNames = task => task.rule.requirement_scope.mode === 'ALL'
+  ? ['所有教材範圍'] : task.rule.requirement_scope.scopes.map(formatVocabScope);
+const taskResultText = task => task.forcedLock ? '老師目前為你設定了個別鎖定。'
+  : task.overrideMode === 'force_unlock' ? '老師已為你直接解鎖這項任務。'
+    : task.unlocked ? '已達成目標，這項任務的遊戲鎖已解除。'
+      : '尚未達標；達成後會解除這項任務的遊戲鎖。';
 
 const loadGameUnlockTasks = async () => {
   gameUnlockTasks.value = [];
@@ -378,6 +388,24 @@ const checkGameDisabled = (gameId) => {
     return false;
 };
 
+const selectedGameStatus = computed(() => {
+  const id = selectedGameType.value;
+  const unlock = unlockStateForGame(id);
+  if (accessSettings.value.disabled_games?.includes(id)) return '老師目前停用了這個遊戲。';
+  if (gameDict[id]?.pvpKey && pvpStatus.value[gameDict[id].pvpKey] === false) return '老師目前關閉了這個對戰遊戲。';
+  if (id === 'gramAmuPark' && selectedVersion.value && selectedVolume.value
+    && !resolveVocabularyVolumes(selectedVolume.value).every(book => isJuniorGrammarVersion(selectedVersion.value, book))) return '文法遊樂園只適用國中 B1～B6 版本。';
+  if (unlock?.locked) return unlock.tasks.some(task => task.forcedLock)
+    ? '老師目前為你個別鎖定了這個遊戲。'
+    : `尚未達成解鎖任務：${unlock.tasks.filter(task => !task.unlocked).map(task => task.rule.name).join('、')}。`;
+  if (schoolHoursActive.value && !effectiveAllowedGames.value.includes('ALL') && !effectiveAllowedGames.value.includes(id)) return '上學時段白名單目前未開放這個遊戲。';
+  if (!unlock?.unlocked && !effectiveAllowedGames.value.includes('ALL') && !effectiveAllowedGames.value.includes(id)) return '老師目前沒有開放這個遊戲。';
+  if (!isTimeAllowed.value) return '目前不在遊戲開放時段。';
+  if (!isNoUnitGame.value && isUnitLocked.value) return '目前選擇的單元已鎖定，請改選其他單元。';
+  if (unlock?.unlocked) return '解鎖任務已達成，現在可以挑戰這個遊戲。';
+  return '這個遊戲目前可以挑戰。';
+});
+
 const handleStartGame = async () => {
   if (!isTimeAllowed.value) { errorMsg.value = '⚠️ 目前非開放遊玩時段！'; return; }
   
@@ -456,6 +484,9 @@ onUnmounted(() => { removeIdleTracking(); clearInterval(schoolHoursTimer); });
         <NuxtLink v-if="!studentCookie.isAnon" to="/student-verb-stats" class="retro-btn stats-btn" style="background: #e3f2fd; color: #0d47a1; border-color: #1976d2; text-decoration: none;">
           📊 動詞變化診斷簿
         </NuxtLink>
+        <NuxtLink v-if="!studentCookie.isAnon" to="/student-vocabulary-mastery" class="retro-btn stats-btn vocab-stats-btn">
+          🌳 我的單字練功熟練度
+        </NuxtLink>
         <button class="retro-btn logout-btn" @click="handleLogout">🚪 登出帳號</button>
       </div>
     </div>
@@ -470,11 +501,20 @@ onUnmounted(() => { removeIdleTracking(); clearInterval(schoolHoursTimer); });
 
       <div v-if="gameUnlockTasks.length && !studentCookie.isAnon" class="unlock-tasks-panel">
         <h4>🔓 我的遊戲解鎖任務</h4>
+        <p class="unlock-intro">先玩指定的來源遊戲、達成次數或分數目標，便能解除目標遊戲的任務鎖。多項任務可解鎖同一遊戲；老師的個別鎖定會優先適用。</p>
         <div v-for="task in gameUnlockTasks" :key="task.rule.id" :class="['unlock-task', { done: task.unlocked }]">
           <strong>{{ task.unlocked ? '✅' : '🔒' }} {{ task.rule.name }}</strong>
-          <span>{{ unlockProgressText(task) }}</span>
-          <small>目標：{{ task.rule.target_game_ids.map(id => gameDict[id]?.name || id).join('、') }}</small>
+          <p><b>要玩哪些遊戲：</b>{{ taskSourceNames(task).slice(0, 3).join('、') }}{{ taskSourceNames(task).length > 3 ? ` 等 ${taskSourceNames(task).length} 款` : '' }}</p>
+          <details v-if="taskSourceNames(task).length > 3"><summary>查看全部來源遊戲</summary><div class="unlock-tags"><span v-for="game in taskSourceNames(task)" :key="game">{{ game }}</span></div></details>
+          <p><b>指定教材：</b>{{ taskScopeNames(task).slice(0, 2).join('、') }}{{ taskScopeNames(task).length > 2 ? ` 等 ${taskScopeNames(task).length} 個範圍` : '' }}</p>
+          <details v-if="taskScopeNames(task).length > 2"><summary>查看全部教材範圍</summary><div class="unlock-tags"><span v-for="scope in taskScopeNames(task)" :key="scope">{{ scope }}</span></div></details>
+          <p><b>解鎖目標：</b>{{ unlockRequirementText(task) }}</p>
+          <div class="unlock-progress"><b>目前進度</b><span>{{ unlockProgressText(task) }}</span></div>
+          <p><b>達成後開放：</b>{{ taskTargetNames(task).slice(0, 3).join('、') }}{{ taskTargetNames(task).length > 3 ? ` 等 ${taskTargetNames(task).length} 款遊戲` : '' }}</p>
+          <details v-if="taskTargetNames(task).length > 3"><summary>查看全部可解鎖遊戲</summary><div class="unlock-tags"><span v-for="game in taskTargetNames(task)" :key="game">{{ game }}</span></div></details>
+          <p class="unlock-result"><b>目前結果：</b>{{ taskResultText(task) }}</p>
         </div>
+        <p class="unlock-footnote">任務解鎖後，仍需遵守全校停用、上學時段白名單與遊戲開放時間。</p>
       </div>
       
       <div v-if="!isTimeAllowed" class="lock-banner">
@@ -496,6 +536,7 @@ onUnmounted(() => { removeIdleTracking(); clearInterval(schoolHoursTimer); });
           </template>
         </div>
       </div>
+      <div class="selected-game-status"><b>{{ gameDict[selectedGameType]?.name || selectedGameType }}</b><span>{{ selectedGameStatus }}</span></div>
 
       <div v-if="!isNoUnitGame">
         <h3 style="margin-top: 30px;">📚 選擇挑戰單元</h3>
@@ -525,6 +566,7 @@ onUnmounted(() => { removeIdleTracking(); clearInterval(schoolHoursTimer); });
 .unlock-task { display: grid; gap: 3px; padding: 8px; border-top: 1px dashed #5eead4; }
 .unlock-task.done { color: #166534; background: #dcfce7; }
 .unlock-task small { color: inherit; opacity: .85; }
+.unlock-intro,.unlock-footnote{margin:6px 2px 12px;line-height:1.5;font-size:.9rem}.unlock-task p{margin:2px 0;line-height:1.55}.unlock-task b{color:#0f766e}.unlock-task details{margin:2px 0 5px;padding:7px;border:1px solid #99d5c4;border-radius:7px;background:#fff}.unlock-task summary{cursor:pointer;font-weight:800}.unlock-tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}.unlock-tags span{padding:4px 7px;border-radius:6px;background:#e0f2f1;font-size:.82rem}.unlock-progress{display:grid;gap:3px;padding:8px;border-radius:7px;background:#d9f5ec}.unlock-result{margin-top:5px!important;padding:8px;border-left:4px solid #0f766e;background:#eefaf5;font-weight:700}.selected-game-status{display:grid;gap:4px;margin:0 0 16px;padding:10px 12px;border:2px solid #1d4ed8;border-radius:9px;background:#eff6ff;color:#1e3a8a;text-align:left;line-height:1.5}.vocab-stats-btn{background:#e4f5dc!important;color:#176136!important;border-color:#318a4e!important;text-decoration:none}
 
 .picture2meaning-btn { background: #e1f5fe; color: #0288d1; border-color: #03a9f4;}
 .picture2meaning-btn.active { background: #0288d1; color: #fff; box-shadow: 0 4px 0 #01579b; border-color: #01579b; }
