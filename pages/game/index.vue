@@ -180,7 +180,7 @@ const flipCard = (index) => {
     firstSelection.value = { index, card };
   } else {
     const isMatch = firstSelection.value.card.pairId === card.pairId;
-    let enWord = card.type === 'en' ? card.text : firstSelection.value.card.text;
+    const enWord = card.vocab.en_us;
 
     if (isMatch) {
       sfx.match(); // 播放配對成功音效
@@ -204,7 +204,9 @@ const flipCard = (index) => {
     } else {
       sfx.error(); // 播放點錯音效
       score.value -= gameConfig.value.match_penalty_points;
-      wrongWords.value.add(enWord);
+      // 兩張中文卡也要記錄各自對應的英文單字，供個人熟練度分析。
+      wrongWords.value.add(firstSelection.value.card.vocab.en_us);
+      wrongWords.value.add(card.vocab.en_us);
       
       const firstIdx = firstSelection.value.index;
       setTimeout(() => {
