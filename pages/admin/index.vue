@@ -3,7 +3,10 @@ import { ref, onMounted, computed } from 'vue';
 import AdminGeneralSettings from '~/components/admin/AdminGeneralSettings.vue';
 import AdminGameSettings from '~/components/admin/AdminGameSettings.vue';
 import AdminThemeSettings from '~/components/admin/AdminThemeSettings.vue';
+import { initializeGradeAccessSettings } from '~/lib/grade-access-settings';
 import {
+  adminFeatureGroups,
+  adminFeatureLinks,
   defaultTeacherFeatureIds,
   normalizeTeacherFeatureIds
 } from '~/lib/admin-feature-permissions';
@@ -29,36 +32,26 @@ const teacherFeatures = computed(() => normalizeTeacherFeatureIds(
 ));
 const canUseFeature = (featureId) => isSuperAdmin.value || teacherFeatures.value.includes(featureId);
 const navigationGroups = computed(() => [
-  { id: 'reports', title: '📊 學習報表與監控', links: [
-    ['verb-mastery', '/admin/verb-mastery', '動詞變化精熟度分析'], ['records', '/admin/records', '紀錄報表'],
-    ['stats', '/admin/stats', '對錯分析'], ['stats', '/admin/student-vocabulary-mastery', '學生單字練功熟練書預覽'], ['leaderboard', '/admin/leaderboard', '英雄榜'],
-    ['grammar-stats', '/admin/grammar-stats', '學生文法答題分析'], ['exam-stats', '/admin/exam-stats', '會考單題數據分析'],
-    ['exam-stats2', '/admin/exam-stats2', '會考題組數據分析'], ['live-activity', '/admin/live-activity', '學生動態與專注監控'],
-    ['student-logs', '/admin/student-logs', '學生足跡'], ['logs', '/admin/logs', '登入紀錄'], ['teacher-logs', '/admin/teacher-logs', '教師足跡追蹤']
-  ] },
-  { id: 'exams', title: '📚 出題與題庫', links: [
-    ['automation', '/admin/automation-engineering', '自動化工程'], ['manage-grammar', '/admin/manage-grammar', '文法題庫管理'],
-    ['import-exam', '/admin/import-exam', '會考題庫匯入'], ['manage-exam', '/admin/manage-exam', '會考單題題庫管理'],
-    ['manage-exam2', '/admin/manage-exam2', '會考題組題庫管理']
-  ] },
-  { id: 'vocabulary', title: '🔤 單字與教學內容', links: [
-    ['vocabularies', '/admin/vocabularies', '編輯單字庫'], ['vocabularies', '/admin/vocabulary-version-reviewer', '單字版本差異比對'],
-    ['manage-verbs', '/admin/manage-verbs', '不規則動詞管理'], ['speaking', '/admin/speaking-management', '口說學霸管理'],
-    ['manage-announcements', '/admin/manage-announcements', '公佈欄管理'], ['categories', '/admin/categories', '前台排版管理']
-  ] },
-  { id: 'games', title: '🎮 遊戲與學生', links: [
-    ['students', '/admin/students', '學生名單管理'], ['access', '/admin/access', '遊戲權限與時間管理'],
-    ['game-unlocks', '/admin/game-unlocks', '班級遊戲達標解鎖'], ['tarot-manager', '/admin/tarot-manager', '塔羅牌手動發放'],
-    ['tenchi-manager', '/admin/tenchi-manager', '吞食天地兵法庫'], ['alchemy-characters', '/admin/alchemy-characters', '鍊金工房角色管理']
-  ] },
-  { id: 'system', title: '⚙️ 系統管理', links: [
-    ['super', '/admin/teacher-features', '教師後台功能開放設定'], ['super', '/admin/teachers', '教師帳號與班級權限管理'],
-    ['super', '/admin/law-exam', '管理員設定']
-  ] }
-].map(group => ({ ...group, links: group.links.filter(([id]) => id === 'super' ? isSuperAdmin.value :
-  id === 'automation' ? canUseFeature('vocab-exam-generator') || canUseFeature('regular-exam-generator') || canUseFeature('holiday-homework-generator') :
-  id === 'speaking' ? ['speakno1-manager', 'speakno2-manager', 'speakno3-manager'].some(canUseFeature) : canUseFeature(id))
-})).filter(group => group.links.length || (group.title.includes('系統管理') && isSuperAdmin.value)));
+  ...adminFeatureGroups.map(group => ({
+    id: group.id,
+    title: group.label,
+    links: [
+      ...(group.hub && group.hub.featureIds.some(canUseFeature)
+        ? [['hub', group.hub.path, group.hub.label]] : []),
+      ...group.features.filter(feature => canUseFeature(feature.id)
+        && !group.hub?.featureIds.includes(feature.id))
+      .flatMap(adminFeatureLinks)
+      .map(link => [link.id, link.path, link.label])]
+  })),
+  {
+    id: 'system', title: '⚙️ 系統管理',
+    links: isSuperAdmin.value ? [
+      ['super', '/admin/teacher-features', '教師後台功能開放設定'],
+      ['super', '/admin/teachers', '教師帳號與班級權限管理'],
+      ['super', '/admin/law-exam', '管理員設定']
+    ] : []
+  }
+].filter(group => group.links.length || (group.id === 'system' && isSuperAdmin.value)));
 
 // 系統預設設定
 const config = ref({
@@ -74,6 +67,7 @@ const config = ref({
   match_base_score_per_pair: 10, match_bonus_tier1_time: 10, match_bonus_tier1_score: 20,
   match_bonus_tier2_time: 15, match_bonus_tier2_score: 15, match_bonus_tier3_time: 20, match_bonus_tier3_score: 10,
   theme_mode: 'always_on', theme_favorites: [], theme_task_version: '翰林', theme_task_volume: 'B1', theme_task_unit: 'U1', theme_task_count: 10, theme_task_score: 70,
+  grade_access_settings: {},
   bgm_mode: 'always_off', school_days: [1,2,3,4,5], school_start_time: '07:30', school_end_time: '16:00',
   bgm_task_version: '翰林', bgm_task_volume: 'B1', bgm_task_unit: 'U1', bgm_task_count: 10, bgm_task_score: 70,
   speak_max_score: 10, speak_retry_penalty: 3, speak_skip_penalty: 3,
@@ -123,6 +117,7 @@ onMounted(async () => {
         if (data[key] !== undefined && data[key] !== null) config.value[key] = data[key];
       });
     }
+    config.value.grade_access_settings = initializeGradeAccessSettings(config.value);
   }
   isLoading.value = false;
 });

@@ -120,7 +120,7 @@ const fetchVersionOptions = async () => {
 const versionExists = computed(() => databaseVersions.value.includes(selectedVersion.value));
 const updateCatalogVersion = async (oldName, newName = '') => {
   const { data, error } = await supabase.from('system_settings')
-    .select('locked_units,theme_task_version,bgm_task_version').eq('id', 1).maybeSingle();
+    .select('*').eq('id', 1).maybeSingle();
   if (error || !data) return error?.message || '';
   const locked = Array.isArray(data.locked_units) ? data.locked_units : [];
   const catalog = readVocabularyCatalog(locked);
@@ -137,6 +137,15 @@ const updateCatalogVersion = async (oldName, newName = '') => {
   const payload = { locked_units: updated };
   for (const field of ['theme_task_version', 'bgm_task_version']) {
     if (data[field] === oldName) payload[field] = newName || databaseVersions.value.find(version => version !== oldName) || oldName;
+  }
+  if (data.grade_access_settings) {
+    const grades = structuredClone(data.grade_access_settings);
+    for (const settings of Object.values(grades)) {
+      for (const field of ['theme_task_version', 'bgm_task_version']) {
+        if (settings?.[field] === oldName) settings[field] = newName || databaseVersions.value.find(version => version !== oldName) || oldName;
+      }
+    }
+    payload.grade_access_settings = grades;
   }
   const result = await supabase.from('system_settings').update(payload).eq('id', 1);
   return result.error?.message || '';

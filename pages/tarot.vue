@@ -3,6 +3,7 @@ import { ref, onMounted, computed, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { vocabularyPublisher } from '~/lib/vocabulary-version-family';
 import { readVocabularyCatalog, visibleVocabularyVersion, catalogVocabularyVersionLabel } from '~/lib/vocabulary-catalog';
+import { resolveTarotGradeRule } from '~/lib/grade-access-settings';
 
 const supabase = useSupabaseClient();
 const studentCookie = useCookie('currentStudent');
@@ -65,11 +66,12 @@ onMounted(async () => {
     targetStudentId.value = studentCookie.value.id || studentCookie.value.student_id || studentCookie.value;
   } else { navigateTo('/'); return; }
   
-  const { data: sysSettings } = await supabase.from('system_settings').select('tarot_unlock_count, tarot_unlock_score,locked_units').eq('id', 1).single();
+  const { data: sysSettings } = await supabase.from('system_settings').select('*').eq('id', 1).single();
   if (sysSettings) {
     vocabularyCatalog.value = readVocabularyCatalog(sysSettings.locked_units);
-    unlockCount.value = sysSettings.tarot_unlock_count || 10;
-    unlockScore.value = sysSettings.tarot_unlock_score || 0;
+    const rule = resolveTarotGradeRule(sysSettings, studentCookie.value?.class);
+    unlockCount.value = rule.count;
+    unlockScore.value = rule.score;
   }
 
   const words = [];
@@ -89,10 +91,15 @@ onMounted(async () => {
 
   // 讀取所有版本的抽獎解鎖紀錄
   const { data: studentData } = await supabase.from('students')
-    .select('unlocked_tarot, unlocked_tarot_2, unlocked_tarot_3, unlocked_tarot_1k, unlocked_tarot_2k, unlocked_tarot_3k, unlocked_tarot_4k')
+    .select('class_name, unlocked_tarot, unlocked_tarot_2, unlocked_tarot_3, unlocked_tarot_1k, unlocked_tarot_2k, unlocked_tarot_3k, unlocked_tarot_4k')
     .eq('student_id', targetStudentId.value).maybeSingle();
     
   if (studentData) {
+    if (sysSettings) {
+      const rule = resolveTarotGradeRule(sysSettings, studentData.class_name);
+      unlockCount.value = rule.count;
+      unlockScore.value = rule.score;
+    }
     manualUnlocked1.value = studentData.unlocked_tarot || [];
     manualUnlocked2.value = studentData.unlocked_tarot_2 || [];
     manualUnlocked3.value = studentData.unlocked_tarot_3 || [];

@@ -78,7 +78,7 @@ watch(() => props.studentId, async studentId => {
 
 <template>
   <main class="mastery-page">
-    <header class="page-header"><div><span class="eyebrow">MY VOCABULARY GROWTH</span><h1>🌳 我的單字練功熟練書</h1><p>從遊戲中的英文單字作答紀錄，看見熟悉的字與需要多練習的字。</p></div><NuxtLink :to="backPath" class="back">← {{ backPath === "/" ? "返回首頁" : "返回後台" }}</NuxtLink></header>
+    <header class="page-header"><div><span class="eyebrow">MY VOCABULARY GROWTH</span><h1>🌳 我的單字武功祕笈</h1><p>從遊戲中的英文單字作答紀錄，看見熟悉的字與需要多練習的字。</p></div><NuxtLink :to="backPath" class="back">← {{ backPath === "/" ? "返回首頁" : "返回後台" }}</NuxtLink></header>
     <p v-if="loading" class="notice">正在整理你的單字練功紀錄……</p>
     <p v-else-if="errorMessage" class="notice error" role="alert">{{ errorMessage }}</p>
     <div v-else-if="!rows.length" class="notice"><h2>還沒有可分析的單字紀錄</h2><p>先玩方塊消消樂或其他單字遊戲，完成一局後再回來看看。</p></div>

@@ -1,11 +1,13 @@
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { allThemes } from '~/utils/themes'; 
+import { resolveGradeAccessSettings } from '~/lib/grade-access-settings';
 
 const route = useRoute(); 
 const supabase = useSupabaseClient();
 const sysSettings = ref(null);
 const studentCookie = useCookie('currentStudent');
+const gradeSettings = computed(() => resolveGradeAccessSettings(sysSettings.value || {}, studentCookie.value?.class));
 const studentUnlockedThemes = useState('unlockedThemes', () => []);
 
 const currentTime = ref(new Date());
@@ -56,11 +58,11 @@ const hideControlsEntirely = computed(() => {
 
 const availableThemes = computed(() => {
   if (!sysSettings.value) return [allThemes[0]]; 
-  const mode = sysSettings.value.theme_mode;
+  const mode = gradeSettings.value.theme_mode;
   if (mode === 'always_off') return [allThemes[0]]; 
   if (mode === 'always_on') return allThemes; 
   if (mode === 'custom_favorites') {
-    const favs = sysSettings.value.theme_favorites || [];
+    const favs = gradeSettings.value.theme_favorites || [];
     if (favs.length === 0) return [allThemes[0]]; 
     return allThemes.filter(t => favs.includes(t.id));
   }
@@ -88,7 +90,32 @@ const toggleTheme = () => {
 };
 
 const isMusicPlaying = ref(false);
+const bgmAchievementReached = ref(false);
+let bgmCheckSequence = 0;
 let bgmAudio = null;
+
+watch([() => route.fullPath, () => studentCookie.value?.id, gradeSettings], async () => {
+  const sequence = ++bgmCheckSequence;
+  bgmAchievementReached.value = false;
+  const student = studentCookie.value;
+  const settings = gradeSettings.value;
+  if (!student?.id || student.isAnon || settings.bgm_mode !== 'achievement_unlock') return;
+  const records = [];
+  for (let offset = 0; ; offset += 1000) {
+    const { data, error } = await supabase.from('game_records').select('id,score')
+      .eq('student_id', student.id)
+      .eq('version', settings.bgm_task_version)
+      .eq('volume', settings.bgm_task_volume)
+      .eq('unit_played', settings.bgm_task_unit)
+      .order('id').range(offset, offset + 999);
+    if (sequence !== bgmCheckSequence || error) return;
+    records.push(...(data || []));
+    if (!data || data.length < 1000) break;
+  }
+  const minimum = Math.max(1, Number(settings.bgm_task_count) || 1);
+  const average = records.length ? records.reduce((sum, record) => sum + Number(record.score || 0), 0) / records.length : 0;
+  bgmAchievementReached.value = records.length >= minimum && average >= Number(settings.bgm_task_score || 0);
+}, { immediate: true });
 
 onMounted(async () => {
   // 🌟 註冊鍵盤監聽
@@ -121,21 +148,21 @@ onUnmounted(() => {
 
 const isBgmAllowed = computed(() => {
   if (!sysSettings.value) return false;
-  const mode = sysSettings.value.bgm_mode;
+  const mode = gradeSettings.value.bgm_mode;
   if (mode === 'always_on') return true;
   if (mode === 'always_off') return false;
   if (mode === 'school_hours_off') {
     const day = currentTime.value.getDay();
-    const daysArray = sysSettings.value.school_days || [1,2,3,4,5];
+    const daysArray = gradeSettings.value.school_days || [1,2,3,4,5];
     if (!daysArray.includes(day)) return true;
     const currentStr = currentTime.value.getHours().toString().padStart(2, '0') + ':' + currentTime.value.getMinutes().toString().padStart(2, '0');
-    const start = sysSettings.value.school_start_time || '07:30';
-    const end = sysSettings.value.school_end_time || '16:00';
+    const start = gradeSettings.value.school_start_time || '07:30';
+    const end = gradeSettings.value.school_end_time || '16:00';
     return !(currentStr >= start && currentStr <= end);
   }
   if (mode === 'achievement_unlock') {
     if (!studentCookie.value || studentCookie.value.isAnon) return false; 
-    return studentUnlockedThemes.value.includes(themeCookie.value);
+    return bgmAchievementReached.value;
   }
   return false;
 });

@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue';
 import {
   adminFeatureCatalog,
   adminFeatureGroups,
+  adminFeatureLinks,
   defaultTeacherFeatureIds,
   normalizeTeacherFeatureIds
 } from '~/lib/admin-feature-permissions';
@@ -141,10 +142,11 @@ onMounted(async () => {
       <template v-else>
         <div v-for="group in adminFeatureGroups" :key="group.id" class="feature-group" :data-section="group.id">
           <div class="group-header"><h2>{{ group.label }}</h2><span>{{ groupSelectedCount(group) }} / {{ group.features.length }} 項</span><button type="button" @click="setGroup(group, true)">全選本區</button><button type="button" @click="setGroup(group, false)">清空本區</button></div>
+          <p v-if="group.hub" class="state-message">「{{ group.hub.label }}」入口會在下列相關功能至少開放一項時顯示。</p>
           <div class="feature-grid">
             <label v-for="feature in group.features" :key="feature.id" class="feature-option">
               <input v-model="selectedFeatures" type="checkbox" :value="feature.id">
-              <strong>{{ feature.label }}</strong>
+              <span class="feature-label"><strong>{{ feature.label }}</strong><small v-if="adminFeatureLinks(feature).length > 1">包含：{{ adminFeatureLinks(feature).map(link => link.label).join('、') }}</small></span>
             </label>
           </div>
         </div>
@@ -238,6 +240,7 @@ onMounted(async () => {
 }
 .feature-option:has(input:checked) { border-color: var(--border-color); background: var(--tab-active-bg); color: var(--tab-active-text); }
 .feature-option input { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--btn-primary-bg); }
+.feature-label{display:grid;gap:4px}.feature-label small{font-size:.85rem;opacity:.8}
 .state-message, .error-message, .success-message { padding: 12px; border-radius: 8px; font-weight: 800; }
 .error-message { background: #fee2e2; color: #991b1b; }
 .success-message { background: #dcfce7; color: #166534; }

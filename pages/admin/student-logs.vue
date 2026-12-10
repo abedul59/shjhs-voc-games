@@ -1,4 +1,5 @@
 <script setup>
+definePageMeta({ middleware: 'auth' });
 import { ref, onMounted, computed, watch } from 'vue';
 import { getStudentActivity, studentActivityPaths } from '~/lib/student-activity-labels';
 import { regularClassPermissions, specialClassPermissionIds } from '~/lib/admin-class-permissions';

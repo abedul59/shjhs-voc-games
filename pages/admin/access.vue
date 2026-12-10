@@ -1,4 +1,5 @@
 <script setup>
+definePageMeta({ middleware: 'auth' });
 import { ref, onMounted, computed, watch } from 'vue';
 import { farmLessonKey } from '~/lib/happy-farm-access';
 import { regularClassPermissions, schoolClassNames } from '~/lib/admin-class-permissions';

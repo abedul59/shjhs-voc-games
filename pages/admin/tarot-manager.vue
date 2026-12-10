@@ -1,9 +1,13 @@
 <script setup>
+definePageMeta({ middleware: 'auth' });
 import { ref, onMounted, computed } from 'vue';
+import { gradeFromClass, schoolGrades } from '~/lib/grade-access-settings';
 
 const supabase = useSupabaseClient();
 const students = ref([]);
 const selectedStudent = ref(null);
+const selectedGrade = ref('7');
+const visibleStudents = computed(() => students.value.filter(student => (gradeFromClass(student.class_name) || 'other') === selectedGrade.value));
 
 // 🌟 版本與卡包切換
 const adminActiveVersion = ref('翰林'); // '翰林' 或 '康軒'
@@ -21,27 +25,37 @@ const newWordInput = ref('');
 const isSaving = ref(false);
 
 // 🌟 塔羅牌全域規則設定
-const unlockCount = ref(10);
-const unlockScore = ref(60);
+const gradeRules = ref({ '7': { count: 10, score: 60 }, '8': { count: 10, score: 60 }, '9': { count: 10, score: 60 } });
+const currentRule = computed(() => gradeRules.value[selectedGrade.value]);
 const isSavingRules = ref(false);
 
 onMounted(async () => {
-  const { data: sysData } = await supabase.from('system_settings').select('tarot_unlock_count, tarot_unlock_score').eq('id', 1).single();
+  const { data: sysData } = await supabase.from('system_settings').select('*').eq('id', 1).single();
   if (sysData) {
-    unlockCount.value = sysData.tarot_unlock_count || 10;
-    unlockScore.value = sysData.tarot_unlock_score || 0;
+    gradeRules.value = Object.fromEntries(schoolGrades.map(grade => [grade, {
+      count: sysData.tarot_grade_rules?.[grade]?.count ?? sysData.tarot_unlock_count ?? 10,
+      score: sysData.tarot_grade_rules?.[grade]?.score ?? sysData.tarot_unlock_score ?? 60
+    }]));
   }
-  const { data } = await supabase.from('students').select('*').order('class_name').order('seat_number');
-  if (data) students.value = data;
+  const roster = [];
+  for (let offset = 0; ; offset += 1000) {
+    const { data, error } = await supabase.from('students').select('*').order('student_id').range(offset, offset + 999);
+    if (error || !data?.length) break;
+    roster.push(...data);
+    if (data.length < 1000) break;
+  }
+  students.value = roster.sort((a, b) => String(a.class_name).localeCompare(String(b.class_name), 'zh-Hant', { numeric: true }) || Number(a.seat_number) - Number(b.seat_number));
 });
 
 const saveRules = async () => {
+  if (schoolGrades.some(grade => !Number.isInteger(Number(gradeRules.value[grade].count)) || Number(gradeRules.value[grade].count) < 1 || Number(gradeRules.value[grade].score) < 0)) {
+    alert('請填入至少 1 次遊戲及非負的達標分數。');
+    return;
+  }
   isSavingRules.value = true;
-  await supabase.from('system_settings').update({ 
-    tarot_unlock_count: unlockCount.value, 
-    tarot_unlock_score: unlockScore.value 
-  }).eq('id', 1);
-  setTimeout(() => { isSavingRules.value = false; alert('✅ 解鎖規則已更新！'); }, 500);
+  const { error } = await supabase.from('system_settings').update({ tarot_grade_rules: gradeRules.value }).eq('id', 1);
+  isSavingRules.value = false;
+  alert(error ? `儲存失敗：${error.message}` : '✅ 三個年級的解鎖規則已更新！');
 };
 
 const selectStudent = (student) => {
@@ -131,28 +145,30 @@ const saveToSupabase = async () => {
     </div>
 
     <div class="rules-panel">
-      <h3>⚙️ 遊戲解鎖規則設定 (全站通用)</h3>
-      <div class="rules-inputs">
-        <label>需玩滿 <input type="number" v-model="unlockCount" class="rule-input" min="1"/> 次</label>
-        <label>且每次分數需 ≥ <input type="number" v-model="unlockScore" class="rule-input" min="0"/> 分</label>
+      <h3>⚙️ 塔羅牌解鎖規則（分年級）</h3>
+      <div class="grade-tabs"><button v-for="grade in [...schoolGrades, 'other']" :key="grade" type="button" :class="{ active: selectedGrade === grade }" @click="selectedGrade = grade; selectedStudent = null">{{ grade === 'other' ? '其他班級' : `${grade} 年級` }}</button></div>
+      <div v-if="selectedGrade !== 'other'" class="rules-inputs">
+        <label>需玩滿 <input type="number" v-model.number="currentRule.count" class="rule-input" min="1"/> 次</label>
+        <label>且每次分數需 ≥ <input type="number" v-model.number="currentRule.score" class="rule-input" min="0"/> 分</label>
         <button @click="saveRules" class="save-rule-btn">{{ isSavingRules ? '儲存中...' : '儲存規則' }}</button>
       </div>
+      <p v-else>其他班級沿用原本的全站解鎖規則；下方仍可編輯個別學生的卡片。</p>
     </div>
 
     <div class="layout">
       <div class="student-list">
-        <h3>選擇學生</h3>
+        <h3>選擇 {{ selectedGrade }} 年級學生</h3>
         <div 
-          v-for="student in students" :key="student.id" class="student-item"
+          v-for="student in visibleStudents" :key="student.id" class="student-item"
           :class="{ active: selectedStudent?.id === student.id }" @click="selectStudent(student)"
         >
-          {{ student.class_name }}班 {{ student.seat_number }}號 - {{ student.name }}
+          {{ student.class_name }}班 {{ student.seat_number }}號 - {{ student.real_name }}
         </div>
       </div>
 
       <div class="editor-panel" v-if="selectedStudent">
         <div class="panel-header">
-          <h2>編輯 {{ selectedStudent.name }} 的解鎖紀錄</h2>
+          <h2>編輯 {{ selectedStudent.real_name }} 的解鎖紀錄</h2>
           <a :href="`/tarot?student_id=${selectedStudent.student_id}`" target="_blank" class="preview-btn">
             👁️ 預覽該學生的圖鑑
           </a>
@@ -205,6 +221,7 @@ const saveToSupabase = async () => {
 </template>
 
 <style scoped>
+.grade-tabs{display:flex;gap:8px;margin:12px 0}.grade-tabs button{padding:8px 20px;border:1px solid #0277bd;border-radius:6px;background:white;cursor:pointer}.grade-tabs button.active{background:#0277bd;color:white}
 .rules-panel { background: #e3f2fd; border: 2px solid #90caf9; padding: 15px 20px; border-radius: 8px; margin-bottom: 20px; }
 .rules-panel h3 { margin: 0 0 10px 0; color: #0277bd; }
 .rules-inputs { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; font-weight: bold; }
