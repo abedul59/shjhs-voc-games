@@ -1,6 +1,6 @@
 <script setup>
 import { ref } from 'vue';
-import { defaultTeacherFeatureIds, normalizeTeacherFeatureIds } from '~/lib/admin-feature-permissions';
+import { defaultTeacherFeatureIds, migrateLegacyTeacherFeatureIds } from '~/lib/admin-feature-permissions';
 import { adminDailyPassword } from '~/lib/admin-daily-password';
 
 const supabase = useSupabaseClient();
@@ -68,7 +68,7 @@ const handleLogin = async () => {
         classes: teacher.allowed_classes, // 將陣列寫入 Cookie (例如 ['704', '901', '907'])
         role: 'teacher',
         features: featureSettings
-          ? normalizeTeacherFeatureIds(featureSettings.allowed_features, [])
+          ? migrateLegacyTeacherFeatureIds(featureSettings.allowed_features, [])
           : [...defaultTeacherFeatureIds]
       };
       alert(`身分驗證：${teacher.teacher_name}！\n正在進入報表系統...`);

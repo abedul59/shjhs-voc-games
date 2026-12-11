@@ -13,12 +13,17 @@ test('automation hub includes every permitted exam and question bank tool', () =
   assert.equal(canTeacherUseAdminPath(hub, ['vocab-exam-generator']), true);
   assert.equal(canTeacherUseAdminPath(`${hub}/`, ['vocab-exam-generator']), true);
   assert.equal(canTeacherUseAdminPath(hub, ['regular-exam-generator']), true);
+  assert.equal(canTeacherUseAdminPath(hub, ['makeup-exam-generator']), true);
+  assert.equal(canTeacherUseAdminPath(hub, ['vocabulary-scope-reviewer']), true);
   assert.equal(canTeacherUseAdminPath(hub, ['manage-grammar']), true);
   assert.equal(canTeacherUseAdminPath(hub, ['import-exam']), true);
   assert.equal(canTeacherUseAdminPath(hub, ['manage-exam2']), true);
   assert.equal(canTeacherUseAdminPath(hub, []), false);
   assert.equal(canTeacherUseAdminPath('/admin/vocab-exam-generator', ['regular-exam-generator']), false);
-  assert.equal(canTeacherUseAdminPath('/admin/vocabulary-scope-reviewer', ['regular-exam-generator']), true);
+  assert.equal(canTeacherUseAdminPath('/admin/vocabulary-scope-reviewer', ['regular-exam-generator']), false);
+  assert.equal(canTeacherUseAdminPath('/admin/makeup-exam-generator', ['vocab-exam-generator']), false);
+  assert.equal(canTeacherUseAdminPath('/admin/vocabulary-scope-reviewer', ['vocabulary-scope-reviewer']), true);
+  assert.equal(canTeacherUseAdminPath('/admin/makeup-exam-generator', ['makeup-exam-generator']), true);
   const group = adminFeatureGroups.find(item => item.id === 'exams');
   const paths = group.features.filter(feature => adminHubFeatureIds(group).includes(feature.id)).flatMap(adminFeatureLinks).map(link => link.path);
   assert.deepEqual(paths, [
