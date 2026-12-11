@@ -1,13 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { adminFeatureGroups, adminFeatureLinks, canTeacherUseAdminPath, defaultTeacherFeatureIds } from '../lib/admin-feature-permissions.js';
+import { adminFeatureGroups, adminFeatureLinks, canTeacherUseAdminPath, defaultTeacherFeatureIds, migrateLegacyTeacherFeatureIds, teacherFeatureSelectionMarker } from '../lib/admin-feature-permissions.js';
 
 test('teacher settings follow dashboard sections without changing saved permission IDs', () => {
   assert.deepEqual(adminFeatureGroups.map(group => group.id), ['reports', 'exams', 'vocabulary', 'games']);
-  assert.equal(new Set(adminFeatureGroups.flatMap(group => group.features.map(feature => feature.id))).size, 31);
-  assert.equal(defaultTeacherFeatureIds.length, 12);
+  assert.equal(new Set(adminFeatureGroups.flatMap(group => group.features.map(feature => feature.id))).size, 33);
+  assert.equal(defaultTeacherFeatureIds.length, 14);
   assert.equal(defaultTeacherFeatureIds.includes('regular-exam-generator'), true);
+});
+
+test('old combined exam permissions keep both tools until the new selection is saved', () => {
+  assert.deepEqual(migrateLegacyTeacherFeatureIds(['vocab-exam-generator', 'regular-exam-generator'], []), [
+    'vocab-exam-generator', 'regular-exam-generator', 'makeup-exam-generator', 'vocabulary-scope-reviewer'
+  ]);
+  assert.deepEqual(migrateLegacyTeacherFeatureIds(['vocab-exam-generator', teacherFeatureSelectionMarker], []), ['vocab-exam-generator']);
 });
 
 test('holiday homework permission opens the generator and automation hub', () => {

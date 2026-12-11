@@ -5,6 +5,8 @@ import {
   adminFeatureGroups,
   adminFeatureLinks,
   defaultTeacherFeatureIds,
+  migrateLegacyTeacherFeatureIds,
+  teacherFeatureSelectionMarker,
   normalizeTeacherFeatureIds
 } from '~/lib/admin-feature-permissions';
 
@@ -66,7 +68,7 @@ const loadSettings = async () => {
     selectedFeatures.value = [...defaultTeacherFeatureIds];
   } else {
     selectedFeatures.value = data
-      ? normalizeTeacherFeatureIds(data.allowed_features, [])
+      ? migrateLegacyTeacherFeatureIds(data.allowed_features, [])
       : [...defaultTeacherFeatureIds];
   }
 
@@ -85,7 +87,7 @@ const saveSettings = async () => {
     .from('teacher_admin_feature_settings')
     .upsert({
       id: 1,
-      allowed_features: allowedFeatures,
+      allowed_features: [...allowedFeatures, teacherFeatureSelectionMarker],
       updated_at: new Date().toISOString()
     }, { onConflict: 'id' });
 
