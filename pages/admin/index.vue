@@ -7,6 +7,7 @@ import { initializeGradeAccessSettings } from '~/lib/grade-access-settings';
 import {
   adminFeatureGroups,
   adminFeatureLinks,
+  adminHubFeatureIds,
   defaultTeacherFeatureIds,
   normalizeTeacherFeatureIds
 } from '~/lib/admin-feature-permissions';
@@ -36,10 +37,10 @@ const navigationGroups = computed(() => [
     id: group.id,
     title: group.label,
     links: [
-      ...(group.hub && group.hub.featureIds.some(canUseFeature)
+      ...(group.hub && adminHubFeatureIds(group).some(canUseFeature)
         ? [['hub', group.hub.path, group.hub.label]] : []),
       ...group.features.filter(feature => canUseFeature(feature.id)
-        && !group.hub?.featureIds.includes(feature.id))
+        && !(group.hub && adminHubFeatureIds(group).includes(feature.id)))
       .flatMap(adminFeatureLinks)
       .map(link => [link.id, link.path, link.label])]
   })),

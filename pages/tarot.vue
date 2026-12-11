@@ -3,10 +3,13 @@ import { ref, onMounted, computed, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { vocabularyPublisher } from '~/lib/vocabulary-version-family';
 import { readVocabularyCatalog, visibleVocabularyVersion, catalogVocabularyVersionLabel } from '~/lib/vocabulary-catalog';
+import { canTeacherUseAdminPath, defaultTeacherFeatureIds } from '~/lib/admin-feature-permissions';
 import { resolveTarotGradeRule } from '~/lib/grade-access-settings';
 
 const supabase = useSupabaseClient();
 const studentCookie = useCookie('currentStudent');
+const adminCookie = useCookie('isAdmin');
+const teacherAuth = useCookie('teacher_auth');
 const route = useRoute();
 
 const vocabularies = ref([]);
@@ -60,6 +63,10 @@ watch(selectedVolume, () => {
 
 onMounted(async () => {
   if (route.query.student_id) {
+    if (!adminCookie.value || (adminCookie.value === 'teacher' && !canTeacherUseAdminPath('/admin/tarot-manager', teacherAuth.value?.features || defaultTeacherFeatureIds))) {
+      await navigateTo('/');
+      return;
+    }
     targetStudentId.value = route.query.student_id;
     isPreviewMode.value = true;
   } else if (studentCookie.value) {
