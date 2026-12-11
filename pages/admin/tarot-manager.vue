@@ -7,7 +7,33 @@ const supabase = useSupabaseClient();
 const students = ref([]);
 const selectedStudent = ref(null);
 const selectedGrade = ref('7');
-const visibleStudents = computed(() => students.value.filter(student => (gradeFromClass(student.class_name) || 'other') === selectedGrade.value));
+const selectionMode = ref('class');
+const selectedClass = ref('');
+const studentNumberQuery = ref('');
+const classOptions = computed(() => [...new Set(students.value
+  .filter(student => (gradeFromClass(student.class_name) || 'other') === selectedGrade.value)
+  .map(student => String(student.class_name || '')).filter(Boolean))]
+  .sort((a, b) => a.localeCompare(b, 'zh-Hant', { numeric: true })));
+const visibleStudents = computed(() => {
+  if (selectionMode.value === 'number') {
+    const query = studentNumberQuery.value.trim().toLowerCase();
+    if (!query) return [];
+    return students.value.filter(student => [student.school_student_id, student.student_id]
+      .some(number => String(number || '').toLowerCase().includes(query))).slice(0, 30);
+  }
+  if (!selectedClass.value) return [];
+  return students.value.filter(student => String(student.class_name || '') === selectedClass.value
+    && (gradeFromClass(student.class_name) || 'other') === selectedGrade.value);
+});
+const chooseGrade = grade => {
+  selectedGrade.value = grade;
+  selectedClass.value = '';
+  selectedStudent.value = null;
+};
+const chooseMode = mode => {
+  selectionMode.value = mode;
+  selectedStudent.value = null;
+};
 
 // 🌟 版本與卡包切換
 const adminActiveVersion = ref('翰林'); // '翰林' 或 '康軒'
@@ -60,6 +86,8 @@ const saveRules = async () => {
 
 const selectStudent = (student) => {
   selectedStudent.value = student;
+  if (selectionMode.value === 'number') selectedClass.value = '';
+  selectedGrade.value = gradeFromClass(student.class_name) || 'other';
   manualUnlocks1.value = student.unlocked_tarot || [];
   manualUnlocks2.value = student.unlocked_tarot_2 || [];
   manualUnlocks3.value = student.unlocked_tarot_3 || [];
@@ -146,7 +174,7 @@ const saveToSupabase = async () => {
 
     <div class="rules-panel">
       <h3>⚙️ 塔羅牌解鎖規則（分年級）</h3>
-      <div class="grade-tabs"><button v-for="grade in [...schoolGrades, 'other']" :key="grade" type="button" :class="{ active: selectedGrade === grade }" @click="selectedGrade = grade; selectedStudent = null">{{ grade === 'other' ? '其他班級' : `${grade} 年級` }}</button></div>
+      <div class="grade-tabs"><button v-for="grade in [...schoolGrades, 'other']" :key="grade" type="button" :class="{ active: selectedGrade === grade }" @click="chooseGrade(grade)">{{ grade === 'other' ? '其他班級' : `${grade} 年級` }}</button></div>
       <div v-if="selectedGrade !== 'other'" class="rules-inputs">
         <label>需玩滿 <input type="number" v-model.number="currentRule.count" class="rule-input" min="1"/> 次</label>
         <label>且每次分數需 ≥ <input type="number" v-model.number="currentRule.score" class="rule-input" min="0"/> 分</label>
@@ -157,13 +185,19 @@ const saveToSupabase = async () => {
 
     <div class="layout">
       <div class="student-list">
-        <h3>選擇 {{ selectedGrade }} 年級學生</h3>
+        <h3>選擇學生預覽圖鑑</h3>
+        <div class="search-modes"><button type="button" :class="{ active: selectionMode === 'class' }" @click="chooseMode('class')">依年級、班級</button><button type="button" :class="{ active: selectionMode === 'number' }" @click="chooseMode('number')">依學號</button></div>
+        <label v-if="selectionMode === 'class'" class="student-filter">{{ selectedGrade === 'other' ? '其他班級' : `${selectedGrade} 年級` }}班級<select v-model="selectedClass" @change="selectedStudent = null"><option value="">請選擇班級</option><option v-for="className in classOptions" :key="className" :value="className">{{ className }} 班</option></select></label>
+        <label v-else class="student-filter">正式學號或遊戲帳號<input v-model.trim="studentNumberQuery" type="search" inputmode="numeric" autocomplete="off" placeholder="輸入學號或遊戲帳號" @input="selectedStudent = null"></label>
+        <p v-if="selectionMode === 'number' && studentNumberQuery && visibleStudents.length === 30" class="filter-hint">目前顯示前 30 筆，請輸入更完整的學號。</p>
         <div 
           v-for="student in visibleStudents" :key="student.id" class="student-item"
           :class="{ active: selectedStudent?.id === student.id }" @click="selectStudent(student)"
         >
-          {{ student.class_name }}班 {{ student.seat_number }}號 - {{ student.real_name }}
+          <strong>{{ student.class_name }} 班 {{ student.seat_number }} 號　{{ student.real_name }}</strong>
+          <small>正式學號：{{ student.school_student_id || '未設定' }} · 遊戲帳號：{{ student.student_id }}</small>
         </div>
+        <p v-if="!visibleStudents.length" class="filter-hint">{{ selectionMode === 'class' ? '請先選擇班級。' : studentNumberQuery ? '找不到符合的學號。' : '請輸入學號或遊戲帳號。' }}</p>
       </div>
 
       <div class="editor-panel" v-if="selectedStudent">
@@ -236,6 +270,7 @@ const saveToSupabase = async () => {
 .back-btn { background: #eee; padding: 8px 15px; text-decoration: none; color: #333; border-radius: 6px; font-weight: bold; border: 1px solid #ccc;}
 .layout { display: flex; gap: 20px; height: 75vh; }
 .student-list { flex: 1; background: #f9f9f9; border: 1px solid #ddd; border-radius: 8px; overflow-y: auto; padding: 10px; }
+.search-modes{display:flex;gap:6px;margin-bottom:10px}.search-modes button{flex:1;padding:8px;border:1px solid #0277bd;border-radius:6px;background:#fff;cursor:pointer}.search-modes button.active{background:#0277bd;color:#fff}.student-filter{display:grid;gap:6px;margin-bottom:10px;font-weight:700}.student-filter input,.student-filter select{width:100%;box-sizing:border-box;padding:9px;border:1px solid #aaa;border-radius:6px;font:inherit}.filter-hint{color:#64748b;font-size:.9rem}.student-item strong,.student-item small{display:block}.student-item small{margin-top:4px;font-size:.78rem}
 .student-item { padding: 12px; border-bottom: 1px solid #eee; cursor: pointer; border-radius: 4px; transition: background 0.2s; }
 .student-item:hover { background: #eef; }
 .student-item.active { background: #4a90e2; color: white; font-weight: bold; }
@@ -263,4 +298,5 @@ const saveToSupabase = async () => {
 .word-tag { background: #e2e3e5; padding: 8px 15px; border-radius: 20px; display: flex; align-items: center; gap: 8px; font-size: 1.1rem; font-weight: bold; border: 1px solid #ccc;}
 .del-btn { background: none; border: none; color: #dc3545; font-size: 1.2rem; cursor: pointer; font-weight: bold; padding: 0;}
 .empty-text { color: #999; font-style: italic; width: 100%; text-align: center; margin-top: 20px;}
+@media(max-width:750px){.layout{display:block;height:auto}.student-list{max-height:340px;margin-bottom:16px}.panel-header{display:block}.preview-btn{display:inline-flex;margin-top:10px}.grade-tabs{flex-wrap:wrap}}
 </style>
