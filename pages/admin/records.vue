@@ -59,7 +59,11 @@ const formatIntervals = (jsonObj) => {
 const fetchRecords = async () => {
   isLoading.value = true;
   const { data: gameData } = await supabase.from('game_records').select('*').order('played_at', { ascending: false }).limit(10000);
-  const { data: studentData } = await supabase.from('students').select('student_id, real_name, class_name, seat_number, school').limit(10000);
+  let { data: studentData, error: studentError } = await supabase.from('students').select('student_id, school_student_id, real_name, class_name, seat_number, school').limit(10000);
+  if (studentError) {
+    // 舊資料庫尚未增設正式學號欄位時，仍可檢視既有遊戲紀錄。
+    ({ data: studentData } = await supabase.from('students').select('student_id, real_name, class_name, seat_number, school').limit(10000));
+  }
 
   if (gameData && studentData) {
     const studentMap = {};
@@ -73,6 +77,7 @@ const fetchRecords = async () => {
         class_name: isAnon ? '無' : (stu.class_name || '未知'),
         seat_number: isAnon ? '-' : (stu.seat_number || '-'),
         school: isAnon ? '無' : (stu.school || '未知'),
+        school_student_id: isAnon ? '' : (stu.school_student_id || ''),
         short_device: parseDevice(record.device_info),
         formatted_datetime: formatDateTime(record.played_at),
         speaking_details: parseSpeakingDetails(record.correct_words),
@@ -112,7 +117,7 @@ const openAddModal = () => { isEditing.value = false; formData.value = { id: nul
 const openEditModal = (record) => { isEditing.value = true; formData.value = { ...record }; showModal.value = true; };
 
 const saveRecord = async () => {
-  if (!formData.value.student_id || !formData.value.unit_played) { alert('學號與單元為必填！'); return; }
+  if (!formData.value.student_id || !formData.value.unit_played) { alert('遊戲紀錄識別碼與單元為必填！'); return; }
   const payload = {
     student_id: formData.value.student_id, game_type: selectedGameType.value, version: formData.value.version, volume: formData.value.volume,
     unit_played: formData.value.unit_played, score: formData.value.score, time_taken_seconds: formData.value.time_taken_seconds,
@@ -129,7 +134,7 @@ const exportToCSV = () => {
   if (filteredRecords.value.length === 0) return alert('目前沒有任何成績可以匯出！');
   const exportData = filteredRecords.value.map(r => {
     const row = {
-      '測驗時間': r.formatted_datetime, '學校': r.school, '班級': r.class_name, '座號': r.seat_number, '學號': r.student_id, '姓名': r.real_name,
+      '測驗時間': r.formatted_datetime, '學校': r.school, '班級': r.class_name, '座號': r.seat_number, '正式學號': r.school_student_id, '遊戲紀錄識別碼': r.student_id, '姓名': r.real_name,
       '遊戲模式': r.game_type || '單字方塊消消樂', '教科書版本': r.version, '冊數': r.volume, '單元(課)': r.unit_played,
       '總分': r.score, '滿分': r.speaking_details?.totalMaxScore || '', '耗時(秒)': r.time_taken_seconds, '錯漏字數': r.mistakes,
       '錯漏字': r.wrong_words || '無', '熟練單字(對)': r.speaking_details ? '' : (r.correct_words || '無'),
@@ -324,7 +329,7 @@ const exportToCSV = () => {
       <div class="modal-box retro-element edit-modal">
         <h2>{{ isEditing ? '✏️ 編輯' : '➕ 補登' }}</h2>
         <div class="form-grid">
-          <div class="input-group"><label>學號 *</label><input type="text" v-model="formData.student_id" class="retro-input" /></div>
+          <div class="input-group"><label>遊戲紀錄識別碼 *</label><input type="text" v-model="formData.student_id" class="retro-input" /></div>
           <div class="input-group"><label>版本</label><input type="text" v-model="formData.version" class="retro-input" /></div>
           <div class="input-group"><label>冊數</label><input type="text" v-model="formData.volume" class="retro-input" placeholder="例如: B1" /></div>
           <div class="input-group"><label>單元 *</label><input type="text" v-model="formData.unit_played" class="retro-input" /></div>

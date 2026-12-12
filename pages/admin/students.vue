@@ -305,10 +305,22 @@ const saveStudent = async () => {
     return;
   }
 
+  const seat = Number(formData.value.seat_number);
+  if (!Number.isInteger(seat) || seat < 1) { alert('請輸入有效座號！'); return; }
+  const { data: classmates, error: classError } = await supabase.from('students')
+    .select('id,seat_number').eq('class_name', formData.value.class_name);
+  if (classError) { alert('無法核對班級座號：' + classError.message); return; }
+  if (classmates?.some(student => student.id !== formData.value.id && Number(student.seat_number) === seat)) {
+    alert('此班級已有相同座號的學生，請先核對名單。');
+    return;
+  }
+
   const payload = {
-    student_id: formData.value.student_id, real_name: formData.value.real_name, hidden_name: formData.value.hidden_name,
+    real_name: formData.value.real_name, hidden_name: formData.value.hidden_name,
     class_name: formData.value.class_name, seat_number: formData.value.seat_number, pin_code: String(formData.value.pin_code).trim(), unlocked_themes: formData.value.unlocked_themes 
   };
+  // 編輯班級、座號或正式學號時，不變更遊戲紀錄參照的內部帳號。
+  if (!isEditing.value) payload.student_id = formData.value.student_id;
   if (studentNumberSchemaAvailable.value) payload.school_student_id = officialId || null;
   const { error } = isEditing.value
     ? await supabase.from('students').update(payload).eq('id', formData.value.id)
@@ -409,7 +421,7 @@ const deleteClass = async (className) => {
       <p v-if="isLoading" class="loading-msg">⏳ 讀取中...</p>
       <p v-else-if="displayClasses.length === 0" class="empty-msg">您目前沒有被授權管理任何班級，請聯繫管理員。</p>
       <table v-else class="retro-table">
-        <thead><tr><th>班級</th><th>座號</th><th>🎮 舊制帳號</th><th>🪪 正式學號</th><th>真實姓名 (點擊查看)</th><th>🔑 筆畫密碼</th><th>🎵 解鎖風格數</th><th>操作</th></tr></thead>
+        <thead><tr><th>班級</th><th>座號</th><th>🎮 遊戲紀錄識別碼</th><th>🪪 正式學號</th><th>真實姓名 (點擊查看)</th><th>🔑 筆畫密碼</th><th>🎵 解鎖風格數</th><th>操作</th></tr></thead>
         <tbody>
           <tr v-if="students.length === 0"><td colspan="8" class="empty-msg">此班級目前沒有學生資料。</td></tr>
           <tr v-for="stu in students" :key="stu.id">
@@ -490,7 +502,7 @@ const deleteClass = async (className) => {
         <div class="form-grid">
           <div class="input-group"><label>1. 班級 (受權限保護)</label><input type="text" v-model="formData.class_name" class="retro-input" :disabled="!isSuperAdmin" /></div>
           <div class="input-group"><label>2. 座號</label><input type="number" v-model="formData.seat_number" class="retro-input" /></div>
-          <div class="input-group"><label>3. 🎮 舊制遊戲帳號 *</label><input type="text" v-model="formData.student_id" class="retro-input" placeholder="自動產生；請勿改成正式學號" /></div>
+          <div class="input-group"><label>3. 🎮 遊戲紀錄識別碼 *</label><input type="text" v-model="formData.student_id" class="retro-input" :disabled="isEditing" placeholder="新增時自動產生；編輯後保持不變" /></div>
           <div class="input-group"><label>4. 🪪 正式學號</label><input type="text" inputmode="numeric" v-model="formData.school_student_id" class="retro-input" :disabled="!studentNumberSchemaAvailable" :placeholder="studentNumberSchemaAvailable ? '七年級例如：1150001' : '請先執行本次 Supabase SQL 設定'" /></div>
           <div class="input-group"><label>5. 真實姓名 *</label><input type="text" v-model="formData.real_name" class="retro-input" /></div>
           <div class="input-group"><label>6. 顯示名稱</label><input type="text" v-model="formData.hidden_name" class="retro-input" /></div>
