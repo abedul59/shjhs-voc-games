@@ -201,7 +201,7 @@ const handleImportCsv = (e) => {
           const errors = [];
           const seenIds = new Set();
           for (const row of importRows) {
-            if (!/^7(?:0[1-9]|10)$/.test(row.className)) errors.push(`第 ${row.line} 列：第一階段僅允許 701～710 班`);
+            if (!/^70[1-9]$/.test(row.className)) errors.push(`第 ${row.line} 列：第一階段僅允許 701～709 班`);
             if (!Number.isInteger(row.seatNumber) || row.seatNumber < 1 || row.seatNumber > 99) errors.push(`第 ${row.line} 列：座號不正確`);
             if (!/^\d{7,12}$/.test(row.schoolStudentId)) errors.push(`第 ${row.line} 列：正式學號格式不正確`);
             if (seenIds.has(row.schoolStudentId)) errors.push(`第 ${row.line} 列：正式學號 ${row.schoolStudentId} 在檔案中重複`);
@@ -298,7 +298,7 @@ const saveStudent = async () => {
   if (!formData.value.student_id || !formData.value.real_name || !formData.value.pin_code) { alert('必填欄位不可為空！'); return; }
   const officialId = formData.value.school_student_id?.trim() || '';
   if (officialId && !/^\d{7,12}$/.test(officialId)) { alert('正式學號必須是 7～12 位數字！'); return; }
-  if (officialId && !/^7(?:0[1-9]|10)$/.test(String(formData.value.class_name))) { alert('第一階段僅開放 701～710 班設定正式學號！'); return; }
+  if (officialId && !/^70[1-9]$/.test(String(formData.value.class_name))) { alert('第一階段僅開放 701～709 班設定正式學號！'); return; }
   
   if (!isSuperAdmin && !allowedRegularClasses.includes(formData.value.class_name)) {
     alert('您無權修改此班級的資料！');

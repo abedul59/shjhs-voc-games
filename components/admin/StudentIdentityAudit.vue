@@ -185,18 +185,18 @@ async function runAudit() {
 
 <template>
   <section class="identity-audit">
-    <h3>🔎 七年級學號與遊戲紀錄核對</h3>
+    <h3>🔎 701～709 班學號與遊戲紀錄核對</h3>
     <p>正式學號用於登入；遊戲紀錄沿用該學生固定的遊戲識別碼。按下後讀取正式資料庫的全部學生、成績及進度，逐頁核對兩者是否對應同一人。核對只讀取資料，不修改紀錄。</p>
     <button type="button" class="retro-btn" :disabled="busy" @click="runAudit">{{ busy ? '核對中…' : '重新核對正式資料' }}</button>
-    <p>可上傳校方公告版 PDF，比對班級、正式學號與遮蔽姓名；公告版沒有座號和完整姓名，因此只能部分核對。切換七年級登入方式前，仍需校方完整 CSV（班級、座號、姓名、學號）逐人核對。檔案只在此頁瀏覽器中處理，不寫入資料庫。</p>
+    <p>本次只核對 701～709 班，710 班不列入。可上傳校方公告版 PDF，比對班級、正式學號與遮蔽姓名；公告版沒有座號和完整姓名，因此只能部分核對。切換登入方式前，仍需校方完整 CSV（班級、座號、姓名、學號）逐人核對。檔案只在此頁瀏覽器中處理，不寫入資料庫。</p>
     <input type="file" accept=".csv,.pdf,text/csv,application/pdf" :disabled="busy" @change="importOfficialRoster" />
-    <p v-if="publishedRows.length">已辨識公告版七年級 {{ publishedRows.length }} 筆；請按「重新核對正式資料」比對資料庫。</p>
+    <p v-if="publishedRows.length">已辨識公告版 701～709 班 {{ publishedRows.length }} 筆；請按「重新核對正式資料」比對資料庫。</p>
     <p v-if="progress" aria-live="polite">{{ progress }}</p>
     <p v-if="errorMessage" class="audit-error">核對未完成：{{ errorMessage }}</p>
     <template v-if="roster">
       <p><b>核對時間：</b>{{ checkedAt || '進行中' }}（台灣時間）</p>
       <div class="audit-counts">
-        <span>七年級 {{ roster.seventh }} 人</span>
+        <span>701～709 班 {{ roster.seventh }} 人</span>
         <span>已有正式學號 {{ roster.withSchoolId }} 人</span>
         <span>缺學號 {{ roster.missingSchoolIds.length }} 人</span>
         <span>學號重複 {{ roster.duplicateSchoolIds.length }} 組</span>
