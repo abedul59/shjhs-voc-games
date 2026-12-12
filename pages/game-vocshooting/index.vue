@@ -212,9 +212,9 @@ const endGame = async () => {
 
     // 幫一般登入學生加總分
     if (!studentCookie.value.isAnon) {
-      const { data } = await supabase.from('students').select('points').eq('id', studentCookie.value.id).single();
+      const { data } = await supabase.from('students').select('points').eq('student_id', studentCookie.value.id).single();
       if (data) {
-        await supabase.from('students').update({ points: data.points + Math.round(score.value) }).eq('id', studentCookie.value.id);
+        await supabase.from('students').update({ points: data.points + Math.round(score.value) }).eq('student_id', studentCookie.value.id);
       }
     }
   }

@@ -291,8 +291,8 @@ const { error } = await supabase.from('game_records').insert([{
 
     if (error) console.error("寫入紀錄失敗:", error);
 
-    const { data } = await supabase.from('students').select('points').eq('id', studentCookie.value.id).single();
-    if (data) await supabase.from('students').update({ points: data.points + finalScore }).eq('id', studentCookie.value.id);
+    const { data } = await supabase.from('students').select('points').eq('student_id', studentCookie.value.id).single();
+    if (data) await supabase.from('students').update({ points: data.points + finalScore }).eq('student_id', studentCookie.value.id);
   }
 
   leaveGame(true);

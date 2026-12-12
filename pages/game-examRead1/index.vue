@@ -145,6 +145,19 @@ const nextQuestion = async () => {
 
 // 🌟 將紀錄上傳到資料庫
 const submitGameData = async () => {
+  const student = studentCookie.value;
+  if (student?.id) {
+    await supabase.from('game_records').insert([{
+      student_id: student.id,
+      class_name: student.class || '未分班',
+      game_type: '會考閱讀考古學(單題)',
+      unit_played: String(selectedMode.value),
+      score: Math.round(score.value / questions.value.length * 100),
+      mistakes: questions.value.length - score.value,
+      correct_words: `答對 ${score.value} / 共 ${questions.value.length} 題`,
+      time_taken_seconds: questionLogs.value.reduce((sum, row) => sum + Number(row.time_spent || 0), 0)
+    }]);
+  }
   // 1. 上傳每題的對錯與時間
   if (questionLogs.value.length > 0) {
     await supabase.from('exam_question_logs').insert(questionLogs.value);

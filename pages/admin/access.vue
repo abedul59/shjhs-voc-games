@@ -8,11 +8,15 @@ import { formatVocabScope, normalizeVocabScope, sameVocabScope, vocabScopeKey } 
 import { SCHOOL_HOURS_LABEL } from '~/lib/school-hours-access';
 import { RANGE_OPTIONS, readVocabularyCatalog, writeVocabularyCatalog } from '~/lib/vocabulary-catalog';
 import { isNamedVocabularyVersion, vocabularyVersionLabel } from '~/lib/vocabulary-version-names';
+import { GRADE7_SCHOOL_ID_ONLY, grade7SchoolIdOnly, withGrade7SchoolIdOnly } from '~/lib/student-login-policy';
 
 const supabase = useSupabaseClient();
 const isLoading = ref(true);
 const isSaving = ref(false);
 const studentNumberSchemaAvailable = ref(false);
+const grade7SchoolOnlyDraft = ref(false);
+const initialGrade7SchoolOnly = ref(false);
+const identityAuditReady = ref(false);
 
 // 權限判斷
 const authCookie = useCookie('teacher_auth');
@@ -30,7 +34,7 @@ const settings = ref({
 
 const vocabMenu = ref([]);
 const vocabularyCatalog = ref({ versions: [], ranges: [], names: {} });
-const visibleLockedUnits = computed(() => settings.value.locked_units.filter(item => !String(item).startsWith('@vocabulary-catalog:') && !String(item).startsWith('@grammar-version-menu:')));
+const visibleLockedUnits = computed(() => settings.value.locked_units.filter(item => !String(item).startsWith('@vocabulary-catalog:') && !String(item).startsWith('@grammar-version-menu:') && item !== GRADE7_SCHOOL_ID_ONLY));
 const selVer = ref(''); const selVol = ref(''); const selUnit = ref('');
 
 const gamesList = GAME_ACCESS_CATALOG;
@@ -218,13 +222,19 @@ onMounted(async () => {
     const catalog = readVocabularyCatalog(s.locked_units);
     vocabularyCatalog.value = catalog || { versions: [...new Set(vocabMenu.value.map(item => item.version))].filter(version => !isNamedVocabularyVersion(version)), ranges: [...RANGE_OPTIONS], names: {} };
     gameCategories.value = normalizeGameCategories(s.game_categories);
-    studentNumberSchemaAvailable.value = Object.prototype.hasOwnProperty.call(s, 'student_number_login_enabled');
+    const hasSetting = Object.prototype.hasOwnProperty.call(s, 'student_number_login_enabled');
+    const { error: schoolIdError } = hasSetting
+      ? await supabase.from('students').select('school_student_id').limit(1)
+      : { error: true };
+    studentNumberSchemaAvailable.value = hasSetting && !schoolIdError;
     settings.value.disabled_games = s.disabled_games || []; settings.value.locked_units = s.locked_units || [];
     settings.value.restrict_play_time = s.restrict_play_time || false; settings.value.allow_play_days = s.allow_play_days || [1,2,3,4,5];
     settings.value.allow_play_start = s.allow_play_start ? s.allow_play_start.substring(0,5) : '08:00'; settings.value.allow_play_end = s.allow_play_end ? s.allow_play_end.substring(0,5) : '17:00';
     settings.value.login_blocked_message = s.login_blocked_message || '⚠️ 目前為系統管制時間，暫不開放登入喔！'; 
     settings.value.disable_anon_login = s.disable_anon_login || false;
     settings.value.student_number_login_enabled = s.student_number_login_enabled === true;
+    grade7SchoolOnlyDraft.value = grade7SchoolIdOnly(s);
+    initialGrade7SchoolOnly.value = grade7SchoolOnlyDraft.value;
   }
   
   if (displayClasses.value.length > 0) selStudentClass.value = displayClasses.value[0];
@@ -245,8 +255,14 @@ const addLockedUnit = () => {
 const removeLockedUnit = (index) => { settings.value.locked_units.splice(index, 1); };
 
 const saveSettings = async () => {
+  if (settings.value.student_number_login_enabled && grade7SchoolOnlyDraft.value && !initialGrade7SchoolOnly.value && !identityAuditReady.value) {
+    alert('請先完成七年級正式學號與遊戲紀錄核對，並處理所有待確認項目。');
+    return;
+  }
   isSaving.value = true;
   settings.value.locked_units = writeVocabularyCatalog(settings.value.locked_units, vocabularyCatalog.value);
+  if (!settings.value.student_number_login_enabled) grade7SchoolOnlyDraft.value = false;
+  settings.value.locked_units = withGrade7SchoolIdOnly(settings.value.locked_units, grade7SchoolOnlyDraft.value);
   const payload = {
     disabled_games: settings.value.disabled_games, locked_units: settings.value.locked_units, restrict_play_time: settings.value.restrict_play_time,
     allow_play_days: settings.value.allow_play_days, allow_play_start: settings.value.allow_play_start, allow_play_end: settings.value.allow_play_end,
@@ -257,7 +273,11 @@ const saveSettings = async () => {
   const { error } = await supabase.from('system_settings').update(payload).eq('id', 1);
   isSaving.value = false;
   if (error) alert('❌ 儲存失敗：' + error.message);
-  else alert('✅ 全域權限與時間設定已成功儲存！');
+  else {
+    initialGrade7SchoolOnly.value = grade7SchoolOnlyDraft.value;
+    identityAuditReady.value = false;
+    alert('✅ 全域權限與時間設定已成功儲存！');
+  }
 };
 
 const restoreLegacyLogin = async () => {
@@ -265,7 +285,7 @@ const restoreLegacyLogin = async () => {
   if (!confirm('確定立即關閉正式學號登入，回復為原本的「班級＋座號＋密碼」單軌制嗎？\n\n正式學號資料會保留，之後仍可重新啟用。')) return;
   isSaving.value = true;
   const { error } = await supabase.from('system_settings')
-    .update({ student_number_login_enabled: false })
+    .update({ student_number_login_enabled: false, locked_units: withGrade7SchoolIdOnly(settings.value.locked_units, false) })
     .eq('id', 1);
   isSaving.value = false;
   if (error) {
@@ -273,6 +293,9 @@ const restoreLegacyLogin = async () => {
     return;
   }
   settings.value.student_number_login_enabled = false;
+  grade7SchoolOnlyDraft.value = false;
+  initialGrade7SchoolOnly.value = false;
+  settings.value.locked_units = withGrade7SchoolIdOnly(settings.value.locked_units, false);
   alert('✅ 已回復原有單軌制。學生重新整理登入頁後，只會看到班級與座號登入。');
 };
 
@@ -435,6 +458,12 @@ const saveStudentAccess = async () => {
           <p style="font-size: 0.95rem; color: #555; line-height: 1.6;">
             啟用後，七年級學生可選擇正式學號或原本的班級＋座號登入；兩種方式會連到同一個既有帳號與學習進度。變更一般開關後，請按右上角「儲存全域設定」。
           </p>
+          <label class="toggle-label">
+            <input type="checkbox" v-model="grade7SchoolOnlyDraft" :disabled="!settings.student_number_login_enabled" />
+            <b>七年級只開放正式學號登入（八、九年級仍用班級＋座號）</b>
+          </label>
+          <p>此項預設關閉。請先執行下方核對，確認名冊、遊戲紀錄與進度都可對應，再由您決定是否勾選並儲存。取消勾選即可回復七年級雙重登入；不會改動既有紀錄。</p>
+          <AdminStudentIdentityAudit @verified="identityAuditReady = $event" />
           <div class="rollback-box">
             <b>回復現狀：</b>只關閉正式學號入口，不刪除學號、不改動密碼，也不移動任何進度。
             <button type="button" class="retro-btn btn-danger" :disabled="!settings.student_number_login_enabled || isSaving" @click="restoreLegacyLogin">

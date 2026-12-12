@@ -262,11 +262,11 @@ const uploadRecord = async (gameName) => {
 
     // 幫一般登入學生加總分
     if (!student.isAnon) {
-      const { data: currentData } = await supabase.from('students').select('points').eq('id', student.id).single();
+      const { data: currentData } = await supabase.from('students').select('points').eq('student_id', student.id).single();
       if (currentData) {
         await supabase.from('students').update({ 
           points: currentData.points + Math.round(score.value) 
-        }).eq('id', student.id);
+        }).eq('student_id', student.id);
       }
     }
   } catch(err) { 
