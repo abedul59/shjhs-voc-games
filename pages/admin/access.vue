@@ -256,7 +256,7 @@ const removeLockedUnit = (index) => { settings.value.locked_units.splice(index, 
 
 const saveSettings = async () => {
   if (settings.value.student_number_login_enabled && grade7SchoolOnlyDraft.value && !initialGrade7SchoolOnly.value && !identityAuditReady.value) {
-    alert('請先完成七年級正式學號與遊戲紀錄核對，並處理所有待確認項目。');
+    alert('請先完成 701～709 班正式學號與遊戲紀錄核對，並處理所有待確認項目。');
     return;
   }
   isSaving.value = true;
@@ -453,16 +453,16 @@ const saveStudentAccess = async () => {
           <h3 style="color: #0d47a1;">🪪 學生雙重登入與回復機制</h3>
           <label class="toggle-label">
             <input type="checkbox" v-model="settings.student_number_login_enabled" />
-            <b>啟用七年級「正式學號＋原有密碼」登入</b>
+            <b>啟用 701～709 班「正式學號＋原有密碼」登入</b>
           </label>
           <p style="font-size: 0.95rem; color: #555; line-height: 1.6;">
-            啟用後，七年級學生可選擇正式學號或原本的班級＋座號登入；兩種方式會連到同一個既有帳號與學習進度。變更一般開關後，請按右上角「儲存全域設定」。
+            啟用後，701～709 班學生可選擇正式學號或原本的班級＋座號登入；兩種方式會連到同一個既有帳號與學習進度。710 班不在本次開放範圍。變更一般開關後，請按右上角「儲存全域設定」。
           </p>
           <label class="toggle-label">
             <input type="checkbox" v-model="grade7SchoolOnlyDraft" :disabled="!settings.student_number_login_enabled" />
-            <b>七年級只開放正式學號登入（八、九年級仍用班級＋座號）</b>
+            <b>701～709 班只開放正式學號登入（710、八、九年級仍可用班級＋座號）</b>
           </label>
-          <p>此項預設關閉。請先執行下方核對，確認名冊、遊戲紀錄與進度都可對應，再由您決定是否勾選並儲存。取消勾選即可回復七年級雙重登入；不會改動既有紀錄。</p>
+          <p>此項預設關閉。請先執行下方核對，確認 701～709 班名冊、遊戲紀錄與進度都可對應，再由您決定是否勾選並儲存。取消勾選即可回復雙重登入；不會改動既有紀錄。</p>
           <AdminStudentIdentityAudit @verified="identityAuditReady = $event" />
           <div class="rollback-box">
             <b>回復現狀：</b>只關閉正式學號入口，不刪除學號、不改動密碼，也不移動任何進度。

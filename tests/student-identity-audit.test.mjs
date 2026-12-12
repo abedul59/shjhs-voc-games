@@ -26,6 +26,7 @@ test('後台政策只關閉七年級班級座號登入，八九年級仍可使�
   const settings = { student_number_login_enabled: true, locked_units: withGrade7SchoolIdOnly([], true) };
   assert.equal(grade7SchoolIdOnly(settings), true);
   assert.equal(classSeatLoginAllowed('701', settings), false);
+  assert.equal(classSeatLoginAllowed('710', settings), true);
   assert.equal(classSeatLoginAllowed('801', settings), true);
   assert.equal(classSeatLoginAllowed('901', settings), true);
   assert.equal(classSeatLoginAllowed('701', { ...settings, student_number_login_enabled: false }), true);
@@ -39,4 +40,29 @@ test('校方名冊逐人比對學號、姓名、班級與座號', () => {
   const changed = compareOfficialRoster(db, [{ class_name: '701', seat_number: '02', real_name: '王同學', school_student_id: '1150001' }]);
   assert.equal(changed.ready, false);
   assert.equal(changed.mismatches.length, 1);
+});
+
+test('710 班不列入正式學號切換門檻，既有資料仍保留', () => {
+  const students = [
+    { class_name: '701', seat_number: 1, real_name: '甲同學', student_id: 'old-701', school_student_id: '1150001' },
+    { class_name: '710', seat_number: 1, real_name: '乙同學', student_id: 'old-710', school_student_id: '' }
+  ];
+  const roster = auditStudentRoster(students);
+  assert.equal(roster.seventh, 1);
+  assert.equal(roster.missingSchoolIds.length, 0);
+  assert.equal(roster.ready, true);
+  const comparison = compareOfficialRoster(students, [
+    { class_name: '701', seat_number: 1, real_name: '甲同學', school_student_id: '1150001' }
+  ]);
+  assert.equal(comparison.ready, true);
+  const unrelatedDuplicate = auditStudentRoster([
+    students[0], students[1],
+    { ...students[1], real_name: '丙同學', student_id: 'old-710' }
+  ]);
+  assert.equal(unrelatedDuplicate.ready, true);
+  const sharedGameId = auditStudentRoster([
+    students[0], { ...students[1], student_id: students[0].student_id }
+  ]);
+  assert.equal(sharedGameId.duplicateGameIds.length, 1);
+  assert.equal(sharedGameId.ready, false);
 });

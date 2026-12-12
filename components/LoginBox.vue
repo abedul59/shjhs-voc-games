@@ -121,7 +121,7 @@ const handleLogin = async () => {
         errorMsg.value = '⚠️ 請填寫完整登入資料！'; isLoading.value = false; return;
       }
       if (!classSeatLoginAllowed(selectedClass.value, accessSettings.value)) {
-        errorMsg.value = '七年級目前只開放正式學號登入。'; isLoading.value = false; return;
+        errorMsg.value = '701～709 班目前只開放正式學號登入。'; isLoading.value = false; return;
       }
     }
 
@@ -188,10 +188,10 @@ const handleLogin = async () => {
     <div v-if="loginMode === 'student'" class="login-section">
       <div v-if="accessSettings.student_number_login_enabled" class="identifier-tabs" aria-label="選擇學生登入方式">
         <button type="button" :class="{ active: loginIdentifierMode === 'school_student_id' }" @click="loginIdentifierMode = 'school_student_id'; errorMsg = ''">正式學號</button>
-        <button v-if="legacyClassOptions.length" type="button" :class="{ active: loginIdentifierMode === 'legacy' }" @click="loginIdentifierMode = 'legacy'; errorMsg = ''">{{ grade7SchoolIdOnly(accessSettings) ? '班級＋座號（八、九年級）' : '班級＋座號' }}</button>
+        <button v-if="legacyClassOptions.length" type="button" :class="{ active: loginIdentifierMode === 'legacy' }" @click="loginIdentifierMode = 'legacy'; errorMsg = ''">{{ grade7SchoolIdOnly(accessSettings) ? '班級＋座號（710、八、九年級）' : '班級＋座號' }}</button>
       </div>
       <div v-if="accessSettings.student_number_login_enabled && loginIdentifierMode === 'school_student_id'" class="input-group">
-        <label>正式學號（目前開放七年級）</label>
+        <label>正式學號（目前開放 701～709 班）</label>
         <input v-model="schoolStudentId" type="text" inputmode="numeric" autocomplete="username" maxlength="12" class="retro-input" placeholder="例如：1150001" @keyup.enter="handleLogin" />
       </div>
       <div v-else class="form-grid">
