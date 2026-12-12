@@ -1,5 +1,6 @@
 <script setup>
 import { ref, onMounted } from 'vue';
+import { findStudentForLogin } from '~/lib/student-identity';
 
 const props = defineProps({ schoolPhone: { type: String, default: '0000' } });
 const supabase = useSupabaseClient();
@@ -49,13 +50,16 @@ const setMode = (mode) => {
 };
 
 onMounted(async () => {
-  // 1. 抓取班級選單
-  const { data: studentsData } = await supabase.from('students').select('class_name');
-  if (studentsData) {
-    const classes = new Set(studentsData.map(s => s.class_name).filter(Boolean));
-    classOptions.value = Array.from(classes).sort();
-    if (classOptions.value.length > 0) selectedClass.value = classOptions.value[0];
+  // Supabase 單次查詢預設最多回傳 1000 筆；逐頁取得班級，避免八、九年級被截掉。
+  const classes = new Set();
+  for (let offset = 0; ; offset += 1000) {
+    const { data, error } = await supabase.from('students').select('id,class_name').order('id').range(offset, offset + 999);
+    if (error || !data?.length) break;
+    data.forEach(student => { if (student.class_name) classes.add(student.class_name); });
+    if (data.length < 1000) break;
   }
+  classOptions.value = Array.from(classes).sort();
+  if (classOptions.value.length > 0) selectedClass.value = classOptions.value[0];
 
   // 2. 抓取系統開放時間設定
   const { data: sysData } = await supabase.from('system_settings')
@@ -63,8 +67,13 @@ onMounted(async () => {
     .eq('id', 1).single();
   if (sysData) {
     accessSettings.value = sysData;
-    studentNumberSchemaAvailable.value = Object.prototype.hasOwnProperty.call(sysData, 'student_number_login_enabled');
-    if (sysData.student_number_login_enabled === true) loginIdentifierMode.value = 'school_student_id';
+    const hasSetting = Object.prototype.hasOwnProperty.call(sysData, 'student_number_login_enabled');
+    const { error: schoolIdError } = hasSetting
+      ? await supabase.from('students').select('school_student_id').limit(1)
+      : { error: true };
+    studentNumberSchemaAvailable.value = hasSetting && !schoolIdError;
+    if (!studentNumberSchemaAvailable.value) accessSettings.value.student_number_login_enabled = false;
+    if (accessSettings.value.student_number_login_enabled) loginIdentifierMode.value = 'school_student_id';
   }
 });
 
@@ -97,24 +106,26 @@ const handleLogin = async () => {
       errorMsg.value = '⚠️ 請填寫完整登入資料！'; isLoading.value = false; return; 
     }
 
-    let query = supabase.from('students').select('*').eq('pin_code', pinCode.value.trim());
     let loginMethod = 'class_seat';
     if (accessSettings.value.student_number_login_enabled && loginIdentifierMode.value === 'school_student_id') {
       const normalizedStudentId = schoolStudentId.value.trim();
       if (!/^\d{7,12}$/.test(normalizedStudentId)) {
         errorMsg.value = '⚠️ 請輸入正確的正式學號！'; isLoading.value = false; return;
       }
-      query = query.eq('school_student_id', normalizedStudentId).like('class_name', '7%');
       loginMethod = 'school_student_id';
     } else {
       if (!selectedClass.value || !selectedSeat.value) {
         errorMsg.value = '⚠️ 請填寫完整登入資料！'; isLoading.value = false; return;
       }
-      const studentIdStr = `${selectedClass.value}${String(selectedSeat.value).padStart(2, '0')}`;
-      query = query.eq('student_id', studentIdStr);
     }
 
-    const { data, error } = await query.maybeSingle();
+    const { data, error } = await findStudentForLogin(supabase, {
+      mode: loginMethod,
+      pin: pinCode.value.trim(),
+      className: selectedClass.value,
+      seatNumber: selectedSeat.value,
+      schoolStudentId: schoolStudentId.value.trim()
+    });
     if (error || !data) { errorMsg.value = '❌ 找不到該學生或密碼錯誤！'; isLoading.value = false; return; }
     
     let browserId = localStorage.getItem('device_browser_id');

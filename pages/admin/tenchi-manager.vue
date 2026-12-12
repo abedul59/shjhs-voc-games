@@ -27,7 +27,7 @@ const isSaving = ref(false);
 onMounted(async () => {
     // 1. 抓取學生資料
     const { data: sData } = await supabase.from('students')
-        .select('student_id, real_name, hidden_name, class_name, tenchi_formations, tenchi_strategies')
+        .select('student_id, real_name, hidden_name, class_name, seat_number, tenchi_formations, tenchi_strategies')
         .order('student_id');
         
     if (sData) {
@@ -103,7 +103,7 @@ const saveUnlocks = async () => {
             <button v-for="stu in displayStudents" :key="stu.student_id" 
                     class="student-btn" :class="{ active: selectedStudent?.student_id === stu.student_id }"
                     @click="selectStudent(stu)">
-                <span class="id-badge">{{ String(stu.student_id).slice(-2) }}</span>
+                <span class="id-badge">{{ stu.seat_number || '—' }}</span>
                 {{ stu.real_name || stu.hidden_name || stu.student_id }}
                 <span v-if="(stu.tenchi_formations?.length > 0) || (stu.tenchi_strategies?.length > 0)" class="has-gift-icon">🎁</span>
             </button>
