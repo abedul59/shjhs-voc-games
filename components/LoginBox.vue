@@ -1,12 +1,14 @@
 <script setup>
-import { ref, onMounted } from 'vue';
+import { ref, computed, onMounted } from 'vue';
 import { findStudentForLogin } from '~/lib/student-identity';
+import { classSeatLoginAllowed, grade7SchoolIdOnly } from '~/lib/student-login-policy';
 
 const props = defineProps({ schoolPhone: { type: String, default: '0000' } });
 const supabase = useSupabaseClient();
 const studentCookie = useCookie('currentStudent', { maxAge: 60 * 60 * 24 * 7 });
 
 const classOptions = ref([]);
+const legacyClassOptions = computed(() => classOptions.value.filter(cls => classSeatLoginAllowed(cls, accessSettings.value)));
 const seatOptions = Array.from({ length: 40 }, (_, i) => i + 1);
 const selectedClass = ref('');
 const selectedSeat = ref('');
@@ -74,6 +76,7 @@ onMounted(async () => {
     studentNumberSchemaAvailable.value = hasSetting && !schoolIdError;
     if (!studentNumberSchemaAvailable.value) accessSettings.value.student_number_login_enabled = false;
     if (accessSettings.value.student_number_login_enabled) loginIdentifierMode.value = 'school_student_id';
+    if (!legacyClassOptions.value.includes(selectedClass.value)) selectedClass.value = legacyClassOptions.value[0] || '';
   }
 });
 
@@ -116,6 +119,9 @@ const handleLogin = async () => {
     } else {
       if (!selectedClass.value || !selectedSeat.value) {
         errorMsg.value = '⚠️ 請填寫完整登入資料！'; isLoading.value = false; return;
+      }
+      if (!classSeatLoginAllowed(selectedClass.value, accessSettings.value)) {
+        errorMsg.value = '七年級目前只開放正式學號登入。'; isLoading.value = false; return;
       }
     }
 
@@ -182,14 +188,14 @@ const handleLogin = async () => {
     <div v-if="loginMode === 'student'" class="login-section">
       <div v-if="accessSettings.student_number_login_enabled" class="identifier-tabs" aria-label="選擇學生登入方式">
         <button type="button" :class="{ active: loginIdentifierMode === 'school_student_id' }" @click="loginIdentifierMode = 'school_student_id'; errorMsg = ''">正式學號</button>
-        <button type="button" :class="{ active: loginIdentifierMode === 'legacy' }" @click="loginIdentifierMode = 'legacy'; errorMsg = ''">班級＋座號</button>
+        <button v-if="legacyClassOptions.length" type="button" :class="{ active: loginIdentifierMode === 'legacy' }" @click="loginIdentifierMode = 'legacy'; errorMsg = ''">{{ grade7SchoolIdOnly(accessSettings) ? '班級＋座號（八、九年級）' : '班級＋座號' }}</button>
       </div>
       <div v-if="accessSettings.student_number_login_enabled && loginIdentifierMode === 'school_student_id'" class="input-group">
         <label>正式學號（目前開放七年級）</label>
         <input v-model="schoolStudentId" type="text" inputmode="numeric" autocomplete="username" maxlength="12" class="retro-input" placeholder="例如：1150001" @keyup.enter="handleLogin" />
       </div>
       <div v-else class="form-grid">
-        <div class="input-group"><label>班級</label><select v-model="selectedClass" class="retro-input"><option v-for="c in classOptions" :key="c" :value="c">{{ c }}</option></select></div>
+        <div class="input-group"><label>班級</label><select v-model="selectedClass" class="retro-input"><option v-for="c in legacyClassOptions" :key="c" :value="c">{{ c }}</option></select></div>
         <div class="input-group"><label>座號</label><select v-model="selectedSeat" class="retro-input"><option v-for="s in seatOptions" :key="s" :value="s">{{ s }}</option></select></div>
       </div>
       <div class="input-group" style="margin-top:15px;">

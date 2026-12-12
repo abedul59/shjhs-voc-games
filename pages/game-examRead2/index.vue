@@ -174,8 +174,8 @@ const endGame = async () => {
       correct_words: `答對 ${totalCorrect.value} / 共 ${totalQuestionsCompleted.value} 題`
     }]);
     
-    const { data } = await supabase.from('students').select('points').eq('id', studentCookie.value.id).single();
-    if (data) await supabase.from('students').update({ points: data.points + finalPercentageScore }).eq('id', studentCookie.value.id);
+    const { data } = await supabase.from('students').select('points').eq('student_id', studentCookie.value.id).single();
+    if (data) await supabase.from('students').update({ points: data.points + finalPercentageScore }).eq('student_id', studentCookie.value.id);
 
     // 🌟 2. 寫入大數據：題組測驗總歷史 (exam2_history)
     await supabase.from('exam2_history').insert([{

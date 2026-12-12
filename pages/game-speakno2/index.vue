@@ -192,8 +192,8 @@ const endGame = async () => {
       device_info: navigator.userAgent, ip_address: userIp, is_anon: studentCookie.value.isAnon || false, browser_id: studentCookie.value.browserId
     }]);
     if (!studentCookie.value.isAnon) {
-      const { data } = await supabase.from('students').select('points').eq('id', studentCookie.value.id).single();
-      if (data) await supabase.from('students').update({ points: data.points + score.value }).eq('id', studentCookie.value.id);
+      const { data } = await supabase.from('students').select('points').eq('student_id', studentCookie.value.id).single();
+      if (data) await supabase.from('students').update({ points: data.points + score.value }).eq('student_id', studentCookie.value.id);
     }
   } catch(err) { console.error('成績上傳失敗', err); }
 };
