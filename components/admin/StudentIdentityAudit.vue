@@ -2,6 +2,7 @@
 import { ref } from 'vue';
 import Papa from 'papaparse';
 import { auditStudentRoster, compareOfficialRoster, createReferenceAudit } from '~/lib/student-identity-audit';
+import { comparePublishedRoster, parsePublishedRosterLines } from '~/lib/published-roster';
 
 const emit = defineEmits(['verified']);
 const supabase = useSupabaseClient();
@@ -14,6 +15,8 @@ const checkedAt = ref('');
 const loginProof = ref([]);
 const officialRows = ref([]);
 const officialComparison = ref(null);
+const publishedRows = ref([]);
+const publishedComparison = ref(null);
 let studentsSnapshot = [];
 
 const AUDIT_SOURCES = [
@@ -47,8 +50,30 @@ async function readPages(table, columns, order, onPage) {
 
 function updateVerification() {
   if (studentsSnapshot.length && officialRows.value.length) officialComparison.value = compareOfficialRoster(studentsSnapshot, officialRows.value);
+  if (studentsSnapshot.length && publishedRows.value.length) publishedComparison.value = comparePublishedRoster(studentsSnapshot, publishedRows.value);
   const referencesReady = sources.value.length === AUDIT_SOURCES.length && sources.value.every(source => source.status === '已核對' && source.summary.usedSchoolIdAsGameId === 0);
   emit('verified', Boolean(roster.value?.ready && officialComparison.value?.ready && referencesReady && loginProof.value.every(item => item.pairedWithRecord > 0)));
+}
+
+async function extractPublishedPdf(file) {
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const worker = await import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url');
+  pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
+  const document = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), useSystemFonts: true }).promise;
+  const lines = [];
+  for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber++) {
+    const page = await document.getPage(pageNumber);
+    const groups = new Map();
+    for (const item of (await page.getTextContent()).items) {
+      const value = item.str?.trim();
+      if (!value) continue;
+      const y = Math.round(item.transform[5]);
+      if (!groups.has(y)) groups.set(y, []);
+      groups.get(y).push({ x: item.transform[4], value });
+    }
+    for (const items of groups.values()) lines.push(items.sort((a, b) => a.x - b.x).map(item => item.value).join(' '));
+  }
+  return parsePublishedRosterLines(lines);
 }
 
 async function importOfficialRoster(event) {
@@ -56,8 +81,17 @@ async function importOfficialRoster(event) {
   if (!file) return;
   errorMessage.value = '';
   officialComparison.value = null;
+  publishedComparison.value = null;
   emit('verified', false);
   try {
+    if (file.name.toLowerCase().endsWith('.pdf')) {
+      const parsed = await extractPublishedPdf(file);
+      if (!parsed.rows.length || parsed.rows.length !== parsed.candidates) throw new Error(`公告版 PDF 找到 ${parsed.candidates} 筆七年級資料，但只辨識 ${parsed.rows.length} 筆；請核對原始檔。`);
+      publishedRows.value = parsed.rows;
+      officialRows.value = [];
+      updateVerification();
+      return;
+    }
     const parsed = Papa.parse(await file.text(), { header: true, skipEmptyLines: true });
     if (parsed.errors.length) throw new Error(`校方名冊 CSV 格式錯誤：${parsed.errors[0].message}`);
     const pick = (row, ...keys) => keys.map(key => row[key]).find(value => value != null && String(value).trim()) || '';
@@ -68,9 +102,11 @@ async function importOfficialRoster(event) {
       school_student_id: String(pick(row, 'school_student_id', 'official_student_id', '學號')).trim()
     }));
     if (!officialRows.value.length) throw new Error('校方名冊 CSV 沒有資料。');
+    publishedRows.value = [];
     updateVerification();
   } catch (error) {
     officialRows.value = [];
+    publishedRows.value = [];
     errorMessage.value = error.message;
   }
 }
@@ -83,6 +119,7 @@ async function runAudit() {
   sources.value = [];
   loginProof.value = [];
   officialComparison.value = null;
+  publishedComparison.value = null;
   studentsSnapshot = [];
   checkedAt.value = '';
   try {
@@ -151,8 +188,9 @@ async function runAudit() {
     <h3>🔎 七年級學號與遊戲紀錄核對</h3>
     <p>正式學號用於登入；遊戲紀錄沿用該學生固定的遊戲識別碼。按下後讀取正式資料庫的全部學生、成績及進度，逐頁核對兩者是否對應同一人。核對只讀取資料，不修改紀錄。</p>
     <button type="button" class="retro-btn" :disabled="busy" @click="runAudit">{{ busy ? '核對中…' : '重新核對正式資料' }}</button>
-    <p>請再上傳校方原始七年級名冊 CSV（欄位：班級、座號、姓名、學號），逐人比對資料庫。檔案只在此頁瀏覽器中核對，不會上傳或寫入資料庫。</p>
-    <input type="file" accept=".csv,text/csv" :disabled="busy" @change="importOfficialRoster" />
+    <p>可上傳校方公告版 PDF，比對班級、正式學號與遮蔽姓名；公告版沒有座號和完整姓名，因此只能部分核對。切換七年級登入方式前，仍需校方完整 CSV（班級、座號、姓名、學號）逐人核對。檔案只在此頁瀏覽器中處理，不寫入資料庫。</p>
+    <input type="file" accept=".csv,.pdf,text/csv,application/pdf" :disabled="busy" @change="importOfficialRoster" />
+    <p v-if="publishedRows.length">已辨識公告版七年級 {{ publishedRows.length }} 筆；請按「重新核對正式資料」比對資料庫。</p>
     <p v-if="progress" aria-live="polite">{{ progress }}</p>
     <p v-if="errorMessage" class="audit-error">核對未完成：{{ errorMessage }}</p>
     <template v-if="roster">
@@ -177,6 +215,16 @@ async function runAudit() {
         <p v-for="item in roster.duplicateSeats" :key="`seat-${item.value}`">班級座號重複：{{ item.value.replace('|', ' 班 ') }} 號（{{ item.count }} 人）</p>
         <p v-for="item in roster.duplicateGameIds" :key="`id-${item.value}`">遊戲識別碼重複：{{ item.value }}（{{ item.count }} 人）</p>
       </details>
+      <template v-if="publishedComparison">
+        <h4>公告版 PDF 部分核對</h4>
+        <p>公告 {{ publishedComparison.publishedCount }} 人；資料庫七年級 {{ publishedComparison.databaseCount }} 人；資料庫缺人 {{ publishedComparison.missingFromDb.length }}；班級／遮蔽姓名不符 {{ publishedComparison.mismatches.length }}；資料庫多出 {{ publishedComparison.extraInDb.length }}；公告學號重複 {{ publishedComparison.duplicateIds.length }} 筆。</p>
+        <p class="audit-note">{{ publishedComparison.partialMatch ? '公告版可核對欄位均吻合。' : '公告版有待處理差異。' }}此 PDF 沒有座號與完整姓名，不能作為完整名冊核對通過的證據。</p>
+        <details v-if="!publishedComparison.partialMatch"><summary>查看公告版待處理項目（各類最多 50 筆）</summary>
+          <p v-for="(row, index) in publishedComparison.missingFromDb.slice(0, 50)" :key="`pdf-missing-${index}`">資料庫沒有：{{ row.class_name }} 班 {{ row.school_student_id }} {{ row.masked_name }}</p>
+          <p v-for="(item, index) in publishedComparison.mismatches.slice(0, 50)" :key="`pdf-mismatch-${index}`">資料不同：{{ item.published.school_student_id }}；公告 {{ item.published.class_name }} 班 {{ item.published.masked_name }}；資料庫 {{ item.database.class_name }} 班 {{ item.database.real_name }}</p>
+          <p v-for="(row, index) in publishedComparison.extraInDb.slice(0, 50)" :key="`pdf-extra-${index}`">資料庫多出：{{ row.class_name }} 班 {{ row.school_student_id }} {{ row.real_name }}</p>
+        </details>
+      </template>
       <template v-if="officialComparison">
         <h4>校方名冊逐人比對</h4>
         <p>校方七年級 {{ officialComparison.officialCount }} 人；資料庫七年級 {{ officialComparison.databaseCount }} 人；資料庫缺人 {{ officialComparison.missingFromDb.length }}；班級／座號／姓名不符 {{ officialComparison.mismatches.length }}；資料庫多出 {{ officialComparison.extraInDb.length }}；校方名冊格式錯誤 {{ officialComparison.invalidRows.length }}；校方名冊學號重複 {{ officialComparison.duplicateIds.length }} 組。</p>
