@@ -1,4 +1,6 @@
 <script setup>
+import { useGameOptionOrder } from '~/composables/useGameOptionOrder';
+const arrangeOptions = useGameOptionOrder();
 import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { vocabularyPublisher } from '~/lib/vocabulary-version-family';
 import { prepareEnglishUtterance } from '~/utils/englishSpeech';
@@ -154,7 +156,7 @@ const loadQuestion = () => {
         status: 'normal' // normal, correct, wrong
     }));
     
-    options.value = allOpts.sort(() => 0.5 - Math.random());
+    options.value = arrangeOptions(allOpts);
 
     // 自動發音
     setTimeout(() => speakWord(currentQuestion.value.en_us), 300);

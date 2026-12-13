@@ -1,6 +1,7 @@
 import { computed, onMounted, ref } from 'vue';
 
 export function useBoardVocabulary(gameType) {
+  const arrangeOptions = useGameOptionOrder();
   const db=useSupabaseClient(),route=useRoute(),student=useCookie('currentStudent');
   const lesson={version:String(route.query.version||''),volume:String(route.query.volume||''),unit:String(route.query.unit||'')};
   const words=ref([]),loading=ref(true),notice=ref('正在載入單字…'),quiz=ref(null),saveNotice=ref('');
@@ -29,8 +30,7 @@ export function useBoardVocabulary(gameType) {
     const word=words.value[Math.floor(Math.random()*words.value.length)];
     const others=words.value.filter(item=>item.en_us.toLowerCase()!==word.en_us.toLowerCase());
     for (let i=others.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[others[i],others[j]]=[others[j],others[i]];}
-    const choices=[word,...others.slice(0,3)];
-    for (let i=choices.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[choices[i],choices[j]]=[choices[j],choices[i]];}
+    const choices = arrangeOptions([word, ...others.slice(0, 3)]);
     action=callback;quiz.value={word,choices};
   }
   function answer(choice) {

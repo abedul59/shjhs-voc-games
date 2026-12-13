@@ -1,4 +1,5 @@
 <script setup>
+const arrangeOptions = useGameOptionOrder();
 import { computed, onMounted, ref } from 'vue';
 import { activatePrivateLanguageSpeech, primePrivateLanguageSpeech, speakPrivateLanguage } from '~/utils/privateLanguageSpeech';
 
@@ -26,7 +27,7 @@ const pool = computed(() => props.course.vocabulary.filter(word => { const allow
 const current = computed(() => questions.value[questionIndex.value]); const accuracy = computed(() => progress.value.games.played ? Math.round(progress.value.games.correct / progress.value.games.played * 100) : 0);
 const shuffle = values => [...values].sort(() => Math.random() - .5); const normalize = value => value.trim().toLocaleLowerCase(props.course.speech.lang);
 async function speak(text) { speechError.value=''; const result=await speakPrivateLanguage(text,props.course.speech,.82); if(!result.ok&&!['empty','superseded'].includes(result.reason)) speechError.value=result.reason==='missing-language-voice'?`這台裝置尚未安裝${props.course.name}語音，請在系統語音設定新增後再試。`:`${props.course.name}語音引擎載入失敗。`; }
-function prepareQuestion(){selected.value='';spelling.value='';revealed.value=false;locked.value=false;if(!current.value)return;options.value=shuffle([current.value,...shuffle(pool.value.filter(word=>word.id!==current.value.id)).slice(0,3)]);if(engine.value==='listen'||engine.value==='dictation')window.setTimeout(()=>speak(current.value.term),150);}
+function prepareQuestion(){selected.value='';spelling.value='';revealed.value=false;locked.value=false;if(!current.value)return;options.value=arrangeOptions([current.value,...shuffle(pool.value.filter(word=>word.id!==current.value.id)).slice(0,3)]);if(engine.value==='listen'||engine.value==='dictation')window.setTimeout(()=>speak(current.value.term),150);}
 function prepareMatch(){const words=shuffle(pool.value).slice(0,activeMode.value.pairs);cards.value=shuffle(words.flatMap(word=>[{key:`${word.id}-target`,pair:word.id,text:word.term,lang:'target'},{key:`${word.id}-zh`,pair:word.id,text:word.zh,lang:'zh'}])).map((card,index)=>({...card,number:index+1}));firstCard.value=null;secondCard.value=null;matched.value=[];locked.value=false;}
 function start(){activatePrivateLanguageSpeech(props.course.speech);score.value=0;questionIndex.value=0;finished.value=false;started.value=true;if(engine.value==='match')prepareMatch();else{questions.value=shuffle(pool.value).slice(0,activeMode.value.rounds);prepareQuestion();}}
 async function finish(total){finished.value=true;started.value=false;const games=progress.value.games||props.course.createDefault().games;games.played+=total;games.correct+=score.value;games.best=Math.max(games.best,score.value);games.history=[{mode:mode.value,level:level.value,score:score.value,total,at:new Date().toISOString()},...(games.history||[])].slice(0,20);progress.value.games=games;try{await props.progressApi.saveProgress(progress.value);}catch{/* composable 顯示錯誤 */}}

@@ -1,4 +1,6 @@
 <script setup>
+import { useGameOptionOrder } from '~/composables/useGameOptionOrder';
+const arrangeOptions = useGameOptionOrder();
 import { resolveTarotGradeRule } from '~/lib/grade-access-settings';
 import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { prepareEnglishUtterance } from '~/utils/englishSpeech';
@@ -112,7 +114,7 @@ const startTimer = () => {
 
 const generateOptions = () => {
   let pool = vocabularies.value.filter(w => w.id !== currentWord.value.id).sort(() => Math.random() - 0.5).slice(0, 3);
-  options.value = [...pool, currentWord.value].sort(() => Math.random() - 0.5);
+  options.value = arrangeOptions([...pool, currentWord.value]);
 };
 
 const useHint = () => {

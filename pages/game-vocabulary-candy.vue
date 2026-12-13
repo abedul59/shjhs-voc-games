@@ -1,4 +1,6 @@
 <script setup>
+import { useGameOptionOrder } from '~/composables/useGameOptionOrder';
+const arrangeOptions = useGameOptionOrder();
 import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 
@@ -343,7 +345,7 @@ function openQuiz() {
   const word = target.value;
   const others = words.value.filter(item => item.en_us.toLowerCase() !== word.en_us.toLowerCase())
     .sort(() => Math.random() - .5).slice(0, 3);
-  quiz.value = { word, choices: [word, ...others].sort(() => Math.random() - .5) };
+  quiz.value = { word, choices: arrangeOptions([word, ...others]) };
   phase.value = 'quiz';
   sound([[660, 0, .12], [880, .1, .2]]);
   notice.value = '糖果能量集滿了！答對單字即可完成這張卡片。';

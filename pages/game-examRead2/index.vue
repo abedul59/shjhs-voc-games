@@ -1,4 +1,6 @@
 <script setup>
+import { useGameOptionOrder } from '~/composables/useGameOptionOrder';
+const arrangeOptions = useGameOptionOrder();
 import { ref, onMounted, computed, onUnmounted } from 'vue';
 import { useRouter } from 'vue-router';
 
@@ -77,7 +79,7 @@ const startTest = () => {
     if (!groupsMap[q.group_id]) {
       groupsMap[q.group_id] = { id: q.group_id, year: q.year, image_url: q.image_url, questions: [] };
     }
-    groupsMap[q.group_id].questions.push(q);
+    groupsMap[q.group_id].questions.push({ ...q, optionOrder: arrangeOptions(['A', 'B', 'C', 'D']) });
   });
   
   // 2. 依照會考順序排序
@@ -247,7 +249,7 @@ onUnmounted(() => { clearInterval(timerInterval); });
         <div v-for="q in currentGroup.questions" :key="q.id" class="question-card">
           <div class="q-title"><strong>{{ q.question_num }}.</strong> {{ q.question_text }}</div>
           <div class="options-grid">
-            <button v-for="opt in ['A', 'B', 'C', 'D']" :key="opt" 
+            <button v-for="(opt, index) in q.optionOrder" :key="opt"
                     class="option-btn" 
                     :class="{ 
                       'selected': userAnswers[q.id] === opt,
@@ -255,7 +257,7 @@ onUnmounted(() => { clearInterval(timerInterval); });
                       'wrong-ans': isGroupSubmitted && userAnswers[q.id] === opt && q.answer !== opt
                     }"
                     @click="selectAnswer(q.id, opt)" :disabled="isGroupSubmitted">
-              <span class="opt-label">{{ opt }}</span> {{ q[`option_${opt.toLowerCase()}`] }}
+              <span class="opt-label">({{ 'ABCD'[index] }})</span> {{ q[`option_${opt.toLowerCase()}`] }}
             </button>
           </div>
         </div>

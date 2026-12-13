@@ -1,4 +1,6 @@
 <script setup>
+import { useGameOptionOrder } from '~/composables/useGameOptionOrder';
+const arrangeOptions = useGameOptionOrder();
 import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import {
@@ -16,7 +18,7 @@ import { CIVIC_FOUNDATIONS } from '~/lib/happy-farm-civic-foundations';
 import { RESEARCH_CENTER_COST, RESEARCH_MAX_LEVEL, applyResearchAction, researchActionError, researchLevel, researchUpgradeCost } from '~/lib/happy-farm-research';
 import { accountUnrecorded, plotAccountSource } from '~/lib/happy-farm-accounting';
 import { POWER_UNIT_COST, UTILITY_CYCLE_MS, WATER_UNIT_COST, payUtilityDebt, settleUtilityBill, utilityPaymentError, utilityPreview, utilitySlot } from '~/lib/happy-farm-utilities';
-import { FARM_BUSINESSES, agricultureLesson, applyBusinessAction, businessActionError, businessById, businessIncome, marketUnitPrice, populationSource, villagePopulation } from '~/lib/happy-farm-businesses';
+import { FARM_BUSINESSES, agricultureLessonForSlot, applyBusinessAction, businessActionError, businessById, businessIncome, marketUnitPrice, populationSource, villagePopulation } from '~/lib/happy-farm-businesses';
 import { GOVERNMENT_LOAN_AMOUNT, SEED_RESERVE, applyGovernmentLoan, collectOverdueGovernmentLoan, governmentLoanBalance, governmentLoanError } from '~/lib/happy-farm-finance';
 import { FARM_PROTAGONISTS, REINCARNATION_COST, chooseProtagonist, protagonistById } from '~/lib/happy-farm-protagonists';
 import { DISASTER_PREP_COST, prepareDisaster, settleSeasonalEvent } from '~/lib/happy-farm-events';
@@ -217,7 +219,10 @@ function chooseEconomySection(section) {
 }
 const productionPanel = computed(() => ['tools', 'shop', 'animals', 'workers'].includes(activePanel.value));
 const businessSites = computed(() => farm.value.plots.map((plot, index) => ({ plot, index })).filter(item => item.plot?.facility === selectedBusiness.value));
-const schoolLesson = computed(() => agricultureLesson(now.value));
+const schoolLesson = computed(() => {
+  const lesson = agricultureLessonForSlot(revenueSlot.value);
+  return { ...lesson, choices: arrangeOptions(lesson.choices) };
+});
 const marketStock = computed(() => Number((marketProductKind.value === 'fresh' ? farm.value.produce : farm.value.processedProduce)?.[selectedCrop.value] || 0));
 const marketPrice = computed(() => marketUnitPrice(selectedCrop.value, marketProductKind.value, farm.value.plotVillages?.[selectedPlot.value]));
 function selectBusinessSite(index) {
@@ -551,7 +556,7 @@ function buildQuiz() {
   const others = [...new Set(shuffle(words.value).map(item => String(item.en_us).trim()).filter(value => value && value !== target))].slice(0, 3);
   if (others.length >= 2) return {
     word, mode: 'choice', prompt: '「' + chinese + '」的英文是？',
-    choices: shuffle([target, ...others]), target
+    choices: arrangeOptions([target, ...others]), target
   };
   const letters = [...english].map((letter, index) => /[a-z]/i.test(letter) ? index : -1).filter(index => index >= 0);
   if (letters.length < 2) return { word, mode: 'spell', prompt: '請輸入「' + chinese + '」的英文', target: english };

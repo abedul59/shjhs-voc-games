@@ -1,4 +1,5 @@
 <script setup>
+const arrangeOptions = useGameOptionOrder();
 import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import taiwanRail from '~/data/railway-taiwan.json';
@@ -639,7 +640,7 @@ function beginAction(type, targetId = '') {
   const word = nextWord();
   if (!word) return;
   const letters = [...word.en_us].map((letter, index) => /[a-z]/i.test(letter) ? index : -1).filter(index => index >= 0);
-  const options = shuffle([word, ...shuffle(words.value.filter(item => item.en_us.trim().toLowerCase() !== word.en_us.trim().toLowerCase()))
+  const options = arrangeOptions([word, ...shuffle(words.value.filter(item => item.en_us.trim().toLowerCase() !== word.en_us.trim().toLowerCase()))
     .filter((item, index, array) => array.findIndex(other => other.en_us.trim().toLowerCase() === item.en_us.trim().toLowerCase()) === index).slice(0, 3)]);
   const kind = letters.length >= 2 && Math.random() < .5 ? 'letters' : 'choice';
   const masked = [...word.en_us];

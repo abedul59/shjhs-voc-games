@@ -1,4 +1,6 @@
 <script setup>
+import { useGameOptionOrder } from '~/composables/useGameOptionOrder';
+const arrangeOptions = useGameOptionOrder();
 import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { vocabularyPublisher } from '~/lib/vocabulary-version-family';
 import { prepareEnglishUtterance } from '~/utils/englishSpeech';
@@ -39,7 +41,7 @@ const config = ref({
 });
 
 const currentQuestion = ref(null);
-const options = ref([]); // 3張牌
+const options = ref([]); // 聽力選項
 const isProcessing = ref(false);
 const showHint = ref(false);
 
@@ -116,12 +118,13 @@ onMounted(async () => {
       const { data } = await supabase.from('vocabularies').select('*').eq('version', version).in('volume', resolveVocabularyVolumes(volume)).in('unit', resolveVocabularyUnits(unit));
       
       if (data) {
-          const validWords = data.filter(v => v.en_us && v.example_en && v.example_en.trim().length > 0);
+          const validWords = [...new Map(data.filter(v => v.en_us?.trim() && v.example_en?.trim())
+            .map(word => [word.en_us.trim().toLowerCase(), word])).values()];
           
-          if (validWords.length >= 3) {
+          if (validWords.length >= 4) {
               allWords.value = validWords;
           } else {
-              errorMsg.value = '⚠️ 該單元擁有「英文例句」的單字數量不足 (至少需 3 個才能產生選項)！請至題庫補充例句。';
+              errorMsg.value = '⚠️ 該單元擁有「英文例句」的單字數量不足 (至少需 4 個不同單字才能產生選項)！請至題庫補充例句。';
           }
       }
     } else { errorMsg.value = '⚠️ 缺少單元參數！'; }
@@ -166,9 +169,9 @@ const loadQuestion = () => {
     showHint.value = false;
     currentQuestion.value = gameWords.value[currentQuestionIndex.value];
     
-    // 產生選項 (1個正確 + 2個錯誤)
+    // 產生選項 (1個正確 + 3個錯誤)
     let wrongOptions = allWords.value.filter(w => w.id !== currentQuestion.value.id);
-    wrongOptions = wrongOptions.sort(() => 0.5 - Math.random()).slice(0, 2);
+    wrongOptions = wrongOptions.sort(() => 0.5 - Math.random()).slice(0, 3);
     
     let allOpts = [currentQuestion.value, ...wrongOptions].map(w => ({
         ...w,
@@ -177,7 +180,7 @@ const loadQuestion = () => {
         imgError: false // 🌟 加入圖片錯誤標記，確保換題時能正確刷新
     }));
     
-    options.value = allOpts.sort(() => 0.5 - Math.random());
+    options.value = arrangeOptions(allOpts);
 
     // 播放音檔 (間隔重播)
     setTimeout(playExamAudio, 500);
@@ -287,7 +290,7 @@ onUnmounted(() => {
         
         <div class="rules-box" style="border-color: #3f51b5; margin-bottom: 20px;">
             <p>1️⃣ <b>會考模式</b>：進入題目後，系統會自動唸出題庫中的英文例句，並在 4 秒後<b>自動重播第二次</b>。</p>
-            <p>2️⃣ <b>選出正解</b>：請根據聽到的句意，從下方 3 張塔羅牌中選出正確的圖片。</p>
+            <p>2️⃣ <b>選出正解</b>：請根據聽到的句意，從下方 4 張塔羅牌中選出正確的圖片。</p>
             <p>3️⃣ <b>求救機制</b>：若聽不懂，可點擊「顯示中文句意」，但會扣除 <b>{{ config.hint_penalty }}</b> 分。</p>
             <p>💡 每題答對得 <b>{{ config.score_per_q }}</b> 分，選錯扣 <b>{{ config.penalty }}</b> 分。共 10 題！</p>
         </div>

@@ -1,4 +1,5 @@
 <script setup>
+import { KEEP_GAME_CHOICE_ORDER } from '~/lib/game-choice-order';
 definePageMeta({ middleware: 'auth' });
 import { ref, onMounted, computed, watch } from 'vue';
 import { farmLessonKey } from '~/lib/happy-farm-access';
@@ -34,7 +35,14 @@ const settings = ref({
 
 const vocabMenu = ref([]);
 const vocabularyCatalog = ref({ versions: [], ranges: [], names: {} });
-const visibleLockedUnits = computed(() => settings.value.locked_units.filter(item => !String(item).startsWith('@vocabulary-catalog:') && !String(item).startsWith('@grammar-version-menu:') && item !== GRADE7_SCHOOL_ID_ONLY));
+const shuffleGameOptions = computed({
+  get: () => !settings.value.locked_units.includes(KEEP_GAME_CHOICE_ORDER),
+  set: enabled => {
+    const units = settings.value.locked_units.filter(item => item !== KEEP_GAME_CHOICE_ORDER);
+    settings.value.locked_units = enabled ? units : [...units, KEEP_GAME_CHOICE_ORDER];
+  }
+});
+const visibleLockedUnits = computed(() => settings.value.locked_units.filter(item => !String(item).startsWith('@vocabulary-catalog:') && !String(item).startsWith('@grammar-version-menu:') && item !== GRADE7_SCHOOL_ID_ONLY && item !== KEEP_GAME_CHOICE_ORDER));
 const selVer = ref(''); const selVol = ref(''); const selUnit = ref('');
 
 const gamesList = GAME_ACCESS_CATALOG;
@@ -437,6 +445,11 @@ const saveStudentAccess = async () => {
       
       <template v-if="isSuperAdmin">
 
+        <div class="admin-card">
+          <h3>選擇題選項順序</h3>
+          <label class="toggle-label"><input v-model="shuffleGameOptions" type="checkbox"> 隨機排列遊戲選項</label>
+          <p>預設開啟。取消勾選會依題庫或遊戲原先提供的順序顯示。變更後請儲存全域設定，新進入的遊戲會套用。</p>
+        </div>
         <div class="admin-card">
           <h3>📚 學生可選版本與考試範圍</h3>
           <p>勾選後，學生首頁才會顯示該版本或範圍。U1＋U2 等組合會套用到每一冊；全冊與跨冊範圍直接讀取原課單字。</p>

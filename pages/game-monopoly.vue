@@ -1,4 +1,6 @@
 <script setup>
+import { useGameOptionOrder } from '~/composables/useGameOptionOrder';
+const arrangeOptions = useGameOptionOrder();
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import maps from '~/data/monopoly-maps.json';
 import { monopolyEvents } from '~/data/monopoly-events';
@@ -92,7 +94,7 @@ function ask(word) {
   if (type === 'letters') {
     for (const index of shuffle(letters).slice(0, 2).sort((a, b) => a - b)) { missing.push(masked[index].toLowerCase()); masked[index] = '＿'; }
   }
-  question.value = { word, type, choices: shuffle([word, ...others]), masked: masked.join(''), missing };
+  question.value = { word, type, choices: arrangeOptions([word, ...others]), masked: masked.join(''), missing };
   answer.value = '';
   if (turn.value === 0 && type === 'letters') nextTick(() => letterInput.value?.focus());
 }

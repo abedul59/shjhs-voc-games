@@ -1,4 +1,6 @@
 <script setup>
+import { useGameOptionOrder } from '~/composables/useGameOptionOrder';
+const arrangeOptions = useGameOptionOrder();
 import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { CITY_HEIGHT, CITY_TOOLS, CITY_WIDTH, advanceCityMonth, cityMetrics, cityPlacementQuote, citySelectionIds, createCity, placeCityArea, upgradeCityMap } from '~/lib/vocabulary-city';
@@ -184,7 +186,7 @@ function openQuiz(action) {
   const word = words.value[Math.floor(Math.random() * words.value.length)];
   const distractors = [...words.value.filter(item => item.en_us.toLowerCase() !== word.en_us.toLowerCase())]
     .sort(() => Math.random() - .5).slice(0, 3);
-  quiz.value = { word, choices: [word, ...distractors].sort(() => Math.random() - .5) };
+  quiz.value = { word, choices: arrangeOptions([word, ...distractors]) };
   pending.value = action;
   lastQuestionAt.value = activeSeconds.value;
 }

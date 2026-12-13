@@ -1,4 +1,6 @@
 <script setup>
+import { useGameOptionOrder } from '~/composables/useGameOptionOrder';
+const arrangeOptions = useGameOptionOrder();
 import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { computed, onMounted, ref } from 'vue';
 import { ALCHEMISTS, ALCHEMY_GAME_TYPE, MATERIALS, PARTY, PREVIOUS_ALCHEMIST_IDS, PREVIOUS_COMPANION_IDS, RECIPES, REGIONS, appendJournal, canSynthesize, freshAtelier, gather, materialById, normalizeAtelier, recipeById, regionById, synthesize, visibleCharacterIds, weatherFor } from '~/lib/alchemy-atelier';
@@ -251,7 +253,7 @@ function chooseQuestion(operation) {
     quiz.value = { word, operation, mode: 'letters', target: `${target[first]}${target[second]}`.toLowerCase(), prompt };
   } else {
     const alternatives = distinct.sort(() => Math.random() - .5).slice(0, 3);
-    const options = [target, ...alternatives].sort(() => Math.random() - .5);
+    const options = arrangeOptions([target, ...alternatives]);
     quiz.value = { word, operation, mode: 'choice', target: target.toLowerCase(), options };
   }
   answer.value = '';

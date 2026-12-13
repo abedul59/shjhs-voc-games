@@ -1,4 +1,6 @@
 <script setup>
+import { useGameOptionOrder } from '~/composables/useGameOptionOrder';
+const arrangeOptions = useGameOptionOrder();
 import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 
@@ -221,7 +223,7 @@ function askQuestion() {
   lastWordKey = word.en_us.toLowerCase();
   const others = words.value.filter(item => item.en_us.toLowerCase() !== word.en_us.toLowerCase())
     .sort(() => Math.random() - .5).slice(0, 3);
-  quiz.value = { word, choices: [word, ...others].sort(() => Math.random() - .5) };
+  quiz.value = { word, choices: arrangeOptions([word, ...others]) };
   tickets.value = 0;
   phase.value = 'quiz';
   notice.value = '收齊三張單字票券！選出中文意思對應的英文單字。';

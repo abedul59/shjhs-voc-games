@@ -1,4 +1,6 @@
 <script setup>
+import { useGameOptionOrder } from '~/composables/useGameOptionOrder';
+const arrangeOptions = useGameOptionOrder();
 import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { FARM_GAME_TYPE, withVillageLand, villageById } from '~/lib/happy-farm';
@@ -90,7 +92,7 @@ function beginAction(action, payload = {}) {
   const word = words.value[Math.floor(Math.random() * words.value.length)];
   const target = String(word.en_us).trim();
   const others = [...new Set(words.value.map(item => String(item.en_us).trim()).filter(value => value && value !== target))].sort(() => Math.random() - .5).slice(0, 3);
-  quiz.value = { word, target, choices: [target, ...others].sort(() => Math.random() - .5), action, payload };
+  quiz.value = { word, target, choices: arrangeOptions([target, ...others]), action, payload };
 }
 async function answer(choice) {
   if (!quiz.value || busy.value) return;

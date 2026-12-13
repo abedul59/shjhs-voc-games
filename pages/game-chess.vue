@@ -1,4 +1,6 @@
 <script setup>
+import { useGameOptionOrder } from '~/composables/useGameOptionOrder';
+const arrangeOptions = useGameOptionOrder();
 import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { computed, markRaw, onBeforeUnmount, onMounted, ref } from 'vue';
 import { Chess } from 'chess.js';
@@ -101,7 +103,7 @@ function prepareQuiz(move) {
   const word = words.value[Math.floor(Math.random() * words.value.length)];
   const distractors = shuffle(words.value.filter(item => item.en_us.toLowerCase() !== word.en_us.toLowerCase())).slice(0, 3);
   pendingMove.value = move;
-  quiz.value = { word, choices: shuffle([word, ...distractors]) };
+  quiz.value = { word, choices: arrangeOptions([word, ...distractors]) };
   answer.value = '';
   notice.value = `要走 ${move.from} → ${move.to}，先回答單字題。`;
 }

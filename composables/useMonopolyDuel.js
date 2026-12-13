@@ -2,6 +2,7 @@ import { computed, onMounted, onBeforeUnmount, ref } from 'vue';
 import { createLobby, joinLobby, transition, duelRecord, matchKey, DUEL_NAME, DUEL_KEY, OFFLINE_LIMIT } from '~/lib/monopoly-duel';
 
 export function useMonopolyDuel() {
+  const arrangeOptions = useGameOptionOrder();
   const db = useSupabaseClient(), route = useRoute(), student = useCookie('currentStudent');
   const room = ref(null), words = ref([]), loading = ref(true), busy = ref(false), error = ref('');
   const saveError = ref(''), saving = ref(false), saved = ref(false), lastSync = ref(0), now = ref(Date.now());
@@ -89,7 +90,7 @@ export function useMonopolyDuel() {
   async function act(action) {
     if (!state.value || myIndex.value < 0 || busy.value) return false;
     const revision = state.value.revision;
-    const next = transition(state.value, action, myIndex.value);
+    const next = transition(state.value, action, myIndex.value, Date.now(), arrangeOptions);
     return next ? commit(next, revision) : false;
   }
   async function claim(candidate) {

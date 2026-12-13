@@ -1,4 +1,6 @@
 <script setup>
+import { useGameOptionOrder } from '~/composables/useGameOptionOrder';
+const arrangeOptions = useGameOptionOrder();
 import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { ref, onMounted, computed, onUnmounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -58,7 +60,7 @@ const prepareQuestion = () => {
   let distractors = allQuestions.value.filter(w => w.id !== correct.id);
   distractors = distractors.sort(() => 0.5 - Math.random()).slice(0, 3);
   
-  currentOptions.value = [correct, ...distractors].sort(() => 0.5 - Math.random());
+  currentOptions.value = arrangeOptions([correct, ...distractors]);
 };
 
 const checkAnswer = (selectedWord, event) => {
