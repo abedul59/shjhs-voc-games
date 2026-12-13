@@ -1,4 +1,6 @@
 <script setup>
+import { useGameOptionOrder } from '~/composables/useGameOptionOrder';
+const arrangeOptions = useGameOptionOrder();
 import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ZOO_ANIMALS, ZOO_FEEDS, ZOO_STAFF_TASKS, ZOO_TOOLS, ZOO_HEIGHT, ZOO_WIDTH, advanceZooDay, createZoo, upgradeZooMap, zooAdopt, zooAnimal, zooAssignStaff, zooBiome, zooBuild, zooBuyFeed, zooCare, zooDismissStaff, zooFeed, zooHabitatCapacity, zooHabitatHome, zooHabitatTiles, zooHireStaff, zooMetrics, zooReleaseAnimal, zooSetStaffTask, zooStaffCandidate, zooStaffMarket, zooStaffShiftTick, zooStaffWage, zooTool, zooTourRoute } from '~/lib/vocabulary-zoo';
@@ -154,7 +156,7 @@ function openQuiz(action) {
   if (quiz.value || words.value.length < 4) return;
   const word = words.value[Math.floor(Math.random() * words.value.length)];
   const distractors = words.value.filter(item => item.en_us.toLowerCase() !== word.en_us.toLowerCase()).sort(() => Math.random() - .5).slice(0, 3);
-  quiz.value = { word, choices: [word, ...distractors].sort(() => Math.random() - .5) };
+  quiz.value = { word, choices: arrangeOptions([word, ...distractors]) };
   pending.value = action;
 }
 function answer(choice) {

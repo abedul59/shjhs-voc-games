@@ -49,6 +49,8 @@
 </template>
 
 <script setup>
+import { useGameOptionOrder } from '~/composables/useGameOptionOrder';
+const arrangeOptions = useGameOptionOrder();
 import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 // ✨ 引入 nextTick，確保畫面長出來後才生成標靶
 import { ref, computed, onUnmounted, nextTick } from 'vue';
@@ -113,7 +115,7 @@ const spawnTargets = () => {
   const correctItem = currentVocab.value;
   let wrongItems = [];
   let attempts = 0;
-  while (wrongItems.length < 4 && attempts < 100) {
+  while (wrongItems.length < 3 && attempts < 100) {
     const randomItem = vocabList.value[Math.floor(Math.random() * vocabList.value.length)];
     if (randomItem.id !== correctItem.id && !wrongItems.find(w => w.id === randomItem.id)) {
       wrongItems.push(randomItem);
@@ -121,10 +123,10 @@ const spawnTargets = () => {
     attempts++;
   }
 
-  const allOptions = [
+  const allOptions = arrangeOptions([
     { text: correctItem.zh_tw, isCorrect: true },
     ...wrongItems.map(w => ({ text: w.zh_tw, isCorrect: false }))
-  ].sort(() => Math.random() - 0.5);
+  ]);
 
   activeTargets.value = allOptions.map((opt, index) => {
     return {

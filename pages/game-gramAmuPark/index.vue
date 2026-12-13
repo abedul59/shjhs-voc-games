@@ -1,4 +1,6 @@
 <script setup>
+import { useGameOptionOrder } from '~/composables/useGameOptionOrder';
+const arrangeOptions = useGameOptionOrder();
 import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { isJuniorGrammarVersion, vocabularyPublisher } from '~/lib/vocabulary-version-family';
 import { ref, onMounted, computed } from 'vue';
@@ -45,7 +47,7 @@ onMounted(async () => {
     return;
   }
 
-  allQuestions.value = usableQuestions.sort(() => Math.random() - 0.5).slice(0, 10);
+  allQuestions.value = usableQuestions.sort(() => Math.random() - 0.5).slice(0, 10).map(q => ({ ...q, answer: Number(q.answer), optionOrder: arrangeOptions([1, 2, 3, 4]) }));
   gameState.value = 'playing';
   
   // ✨ 第一題開始計時
@@ -146,7 +148,7 @@ const endGame = async () => {
       <div class="question-text">{{ formatQuestionText(currentQ.question_text) }}</div>
       
       <div class="options-list">
-        <button v-for="i in 4" :key="i" 
+        <button v-for="(i, position) in currentQ.optionOrder" :key="i"
           class="opt-btn"
           :class="{
             'correct': isAnswered && currentQ.answer === i,
@@ -156,7 +158,7 @@ const endGame = async () => {
           @click="checkAnswer(i)"
           :disabled="isAnswered"
         >
-          {{ currentQ['option_' + i] }}
+          <span>({{ 'ABCD'[position] }})</span> {{ currentQ['option_' + i] }}
         </button>
       </div>
       <button v-if="isAnswered" class="next-btn" @click="nextQuestion">

@@ -1,4 +1,6 @@
 <script setup>
+import { useGameOptionOrder } from '~/composables/useGameOptionOrder';
+const arrangeOptions = useGameOptionOrder();
 import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { prepareEnglishUtterance } from '~/utils/englishSpeech';
 import { ref, onMounted, computed, onUnmounted } from 'vue';
@@ -94,7 +96,7 @@ const startTimer = () => {
 const generateOptions = () => {
   // 從「所有單字池」裡面抽 3 個不一樣的來當干擾選項，避免題目重複時選項不夠
   let pool = allUnitWords.value.filter(w => w.en_us !== currentWord.value.en_us).sort(() => Math.random() - 0.5).slice(0, 3);
-  options.value = [...pool, currentWord.value].map(w => ({ text: w.en_us, state: 'normal' })).sort(() => Math.random() - 0.5);
+  options.value = arrangeOptions([...pool, currentWord.value].map(w => ({ text: w.en_us, state: 'normal' })));
 };
 
 const selectOption = (opt) => {

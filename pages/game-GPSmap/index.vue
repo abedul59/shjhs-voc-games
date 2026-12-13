@@ -1,4 +1,6 @@
 <script setup>
+import { useGameOptionOrder } from '~/composables/useGameOptionOrder';
+const arrangeOptions = useGameOptionOrder();
 import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { ref, onMounted, onUnmounted, computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -169,7 +171,7 @@ const triggerEncounter = () => {
   ];
 
   // 打亂選項順序
-  options.value = allOptions.sort(() => Math.random() - 0.5);
+  options.value = arrangeOptions(allOptions);
 };
 
 // 4. 玩家選擇答案 (丟精靈球)

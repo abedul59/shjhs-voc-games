@@ -1,4 +1,6 @@
 <script setup>
+import { useGameOptionOrder } from '~/composables/useGameOptionOrder';
+const arrangeOptions = useGameOptionOrder();
 import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 
@@ -112,8 +114,7 @@ function loseHealth(message) {
 function askQuestion() {
   const word = words.value[Math.floor(Math.random() * words.value.length)];
   const others = words.value.filter(item => item.en_us.toLowerCase() !== word.en_us.toLowerCase());
-  const choices = [word, ...others.sort(() => Math.random() - .5).slice(0, 3)]
-    .sort(() => Math.random() - .5);
+  const choices = arrangeOptions([word, ...others.sort(() => Math.random() - .5).slice(0, 3)]);
   quiz.value = { word, choices };
   phase.value = 'quiz';
   notice.value = '遊戲暫停，請選出中文提示對應的英文單字。';

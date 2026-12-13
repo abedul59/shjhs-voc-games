@@ -1,4 +1,6 @@
 <script setup>
+import { useGameOptionOrder } from '~/composables/useGameOptionOrder';
+const arrangeOptions = useGameOptionOrder();
 import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { ref, onMounted, onUnmounted, computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -161,7 +163,7 @@ const setupNextQuestion = () => {
   
   while(wrongWords.length < 3) wrongWords.push(vocabList.value[0]);
 
-  const options = [correctItem.en_us, wrongWords[0].en_us, wrongWords[1].en_us, wrongWords[2].en_us].sort(() => Math.random() - 0.5);
+  const options = arrangeOptions([correctItem.en_us, wrongWords[0].en_us, wrongWords[1].en_us, wrongWords[2].en_us]);
 
   holes.value.forEach((hole, index) => {
     hole.word = options[index];

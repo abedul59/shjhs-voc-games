@@ -1,4 +1,6 @@
 <script setup>
+import { useGameOptionOrder } from '~/composables/useGameOptionOrder';
+const arrangeOptions = useGameOptionOrder();
 import { prepareEnglishUtterance } from '~/utils/englishSpeech';
 import { ref, onMounted, computed, onUnmounted } from 'vue';
 import { useRouter } from 'vue-router';
@@ -195,7 +197,7 @@ const generateDistractors = (verbObj) => {
       { text: arr[1] || answer(`${base}ing`, `${base}ing`), isCorrect: false, disabled: false },
       { text: arr[2] || answer(`${base}ed`, `${base}en`), isCorrect: false, disabled: false }
   ];
-  return options.sort(() => Math.random() - 0.5);
+  return arrangeOptions(options);
 };
 
 // 生成打地鼠單字池

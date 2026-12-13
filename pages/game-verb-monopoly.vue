@@ -1,4 +1,6 @@
 <script setup>
+import { useGameOptionOrder } from '~/composables/useGameOptionOrder';
+const arrangeOptions = useGameOptionOrder();
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import maps from '~/data/monopoly-maps.json';
 import { monopolyEvents } from '~/data/monopoly-events';
@@ -102,7 +104,7 @@ function makeField(word, key, label) {
     return { key, label, type: 'letters', target, masked: masked.join(''), missing: missing.join('') };
   }
   const alternatives = [...new Set(shuffle(words.value).map(item => canonical(item[key])).filter(value => value && value !== target))].slice(0, 3);
-  if (alternatives.length >= 2) return { key, label, type: 'choice', target, choices: shuffle([target, ...alternatives]) };
+  if (alternatives.length >= 2) return { key, label, type: 'choice', target, choices: arrangeOptions([target, ...alternatives]) };
   return { key, label, type: 'spelling', target };
 }
 function ask(word) {

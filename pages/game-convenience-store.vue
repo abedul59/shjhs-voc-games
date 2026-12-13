@@ -1,4 +1,6 @@
 <script setup>
+import { useGameOptionOrder } from '~/composables/useGameOptionOrder';
+const arrangeOptions = useGameOptionOrder();
 import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 
@@ -210,7 +212,7 @@ function askBefore(action) {
     const word = words.value[Math.floor(Math.random() * words.value.length)];
     const others = words.value.filter(item => item.en_us.toLowerCase() !== word.en_us.toLowerCase())
       .sort(() => Math.random() - .5).slice(0, 3);
-    quiz.value = { word, options: [word, ...others].sort(() => Math.random() - .5), action };
+    quiz.value = { word, options: arrangeOptions([word, ...others]), action };
     quizAnswer.value = '';
     return;
   }

@@ -1,4 +1,6 @@
 <script setup>
+import { useGameOptionOrder } from '~/composables/useGameOptionOrder';
+const arrangeOptions = useGameOptionOrder();
 import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { ISEKAI_ANIMALS, ISEKAI_AREAS, ISEKAI_BUILDINGS, ISEKAI_CROPS, ISEKAI_GAME_TYPE, ISEKAI_GENDERS, ISEKAI_PROFESSIONS, ISEKAI_RACES, ISEKAI_REGIONS, ISEKAI_REINCARNATION_COST, adjustedAnimalCost, adjustedAreaCost, adjustedBuildingCost, adjustedFeedCost, adjustedRegionCost, adjustedSalePrice, adjustedSeedPrice, animalById, applyIsekaiAction, areaById, buildingById, chooseIsekaiIdentity, cropById, freshIsekaiFarm, isekaiActionError, isekaiClimate, isekaiFrontierFieldCount, normalizeIsekaiFarm, professionById, raceById } from '~/lib/isekai-farm';
@@ -292,7 +294,7 @@ function askAction(action) {
   const type = eligibleFill && Math.random() < .5 ? 'fill' : 'choice';
   const indices = type === 'fill' ? [...english].map((_, index) => index).sort(() => Math.random() - .5).slice(0, 2).sort((a, b) => a - b) : [];
   const options = type === 'choice'
-    ? [english, ...words.filter(item => item.id !== word.id).sort(() => Math.random() - .5).slice(0, 3).map(item => item.en_us)].sort(() => Math.random() - .5)
+    ? arrangeOptions([english, ...words.filter(item => item.id !== word.id).sort(() => Math.random() - .5).slice(0, 3).map(item => item.en_us)])
     : [];
   quiz.value = { action, word, type, indices, options, title: actionMessage(action),
     masked: [...english].map((letter, index) => indices.includes(index) ? '＿' : letter).join(''),
