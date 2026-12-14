@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { parseRegularExamQuestion } from '~/lib/regular-exam-question-parser';
 import Papa from 'papaparse';
 import { applyChoiceAnswerKey, csvRowsToSection, exportSectionData, extractChoiceAnswerKey, joinReadingScreenshotText, normalizeImportedItems, parseDocumentQuestions, parsePastedGroupQuestions, parseReadingScreenshotText, pdfTextToPlain, sectionCsvRows } from '~/lib/regular-exam-import';
-import { detectOutOfScopeVocabulary, formatVocabularyGlossary, listInScopeVocabulary, lookupVocabularyMeaning } from '~/lib/regular-exam-vocabulary';
+import { detectOutOfScopeVocabulary, reviewExamVocabulary, formatVocabularyGlossary, listInScopeVocabulary, lookupVocabularyMeaning } from '~/lib/regular-exam-vocabulary';
 import { findRegularExamAnswerLeaks } from '~/lib/regular-exam-answer-leaks';
 import { sentenceTokens, buildTranslationFill, chooseTranslationBlanks, splitTranslationText } from '~/lib/regular-exam-translation';
 import { groupTitle, orderExamGroups, writtenTitle, scoreSlots } from '~/lib/regular-exam-sections';
@@ -366,8 +366,34 @@ const handleQuestionPaste = (event, question) => {
   message.value = `第 ${question.number} 題已自動拆分題幹與 ${parsed.choices.length} 個選項；請再確認正確答案。`;
 };
 
+const examVocabularyAudit = ref(null);
+const auditExamVocabulary = () => {
+  if (!referenceVocabLessons.value.length) {
+    examVocabularyAudit.value = null;
+    message.value = '請先選擇單字審題範圍。';
+    return;
+  }
+  const textOf = value => typeof value === 'string' ? value : value?.text || '';
+  const sources = [
+    ...groups.value.map(group => ({ label: group.title, text: group.passage })),
+    ...sections.value.flatMap(section => section.items.map((item, index) => ({
+      label: `${section.title} 第 ${index + 1} 小題`,
+      text: [item.stem, item.prompt, item.sentence, item.english, item.en, ...(item.choices || []).map(textOf)].filter(Boolean).join('\n')
+    })))
+  ];
+  examVocabularyAudit.value = reviewExamVocabulary(sources, allVocabulary.value, referenceVocabLessons.value, lessonKey);
+};
+watch([examData, referenceVocabLessons], () => { examVocabularyAudit.value = null; }, { deep: true });
+
 const glossaryTimers = new Map();
 const detectGroupVocabulary = group => {
+  if (!referenceVocabLessons.value.length) {
+    group.glossary = (group.manualGlossaryEntries || []).map(item => `${item.word} ${item.meaning}`).join('　');
+    group.detectedVocabulary = [];
+    group.outOfScopeCount = 0;
+    group.unknownWordCount = 0;
+    return;
+  }
   const results = detectOutOfScopeVocabulary(group.passage, allVocabulary.value, referenceVocabLessons.value, lessonKey);
   const manual = group.manualGlossaryEntries || [];
   const manualKeys = new Set(manual.map(item => item.word.trim().toLocaleLowerCase()));
@@ -480,9 +506,42 @@ const makeTranslationItems = (pool, count, blanksPerSentence, forbiddenWords) =>
   return buildTranslationFill(items, questionCounts.value.translationBlankWidth);
 };
 
+const drawGrammar = () => {
+  const counts = questionCounts.value;
+  if (!Number.isInteger(Number(counts.grammar)) || counts.grammar < 0) {
+    message.value = '文法題數必須是非負整數。';
+    return null;
+  }
+  const grammarPool = shuffle(allGrammar.value.filter(item => selectedGrammarLessons.value.includes(lessonKey(item)) && item.question_text));
+  if (grammarPool.length < counts.grammar) {
+    message.value = `所選文法範圍只有 ${grammarPool.length} 題，需要 ${counts.grammar} 題。`;
+    return null;
+  }
+  return grammarPool.slice(0, counts.grammar).map((item, index) => ({
+    id: `grammar-${item.id}`, number: index + 16, stem: item.question_text,
+    choices: [item.option_1, item.option_2, item.option_3, item.option_4].map(value => value || ''),
+    answer: Math.max(0, Math.min(3, Number(item.answer || 1) - 1))
+  }));
+};
+
+const redrawGrammar = () => {
+  const grammar = drawGrammar();
+  if (!grammar) return;
+  grammarQuestions.value = grammar;
+  renumberGroups();
+  generated.value = true;
+  previewMode.value = 'question';
+  message.value = `已更新文法選擇 ${grammar.length} 題及後續題號。`;
+};
+
 const generateExam = async () => {
   message.value = '';
   const counts = questionCounts.value;
+  if (!effectiveVocabLessons.value.length && translationMode.value === 'bank') {
+    if (counts.grammar > 0 || generated.value) return redrawGrammar();
+    message.value = '請先選擇文法或單字出題範圍。';
+    return;
+  }
   if ([counts.grammar, counts.directVocab, counts.contextVocab, counts.translation, counts.blanksPerSentence, counts.translationBlankWidth].some(value => !Number.isInteger(Number(value)) || Number(value) < 0) || counts.blanksPerSentence < 1 || counts.translationBlankWidth < 1 || counts.translationBlankWidth > 8) {
     message.value = '題數必須是非負整數；每句空格數至少為 1，翻譯填空每側底線數需為 1～8。'; return;
   }
@@ -499,11 +558,8 @@ const generateExam = async () => {
     message.value = `所選單字範圍不足，至少還需要 ${counts.directVocab} 個不重複單字。`;
     return;
   }
-  const grammarPool = shuffle(allGrammar.value.filter(item => selectedGrammarLessons.value.includes(lessonKey(item)) && item.question_text));
-  if (grammarPool.length < counts.grammar) {
-    message.value = `所選文法範圍只有 ${grammarPool.length} 題，需要 ${counts.grammar} 題。`;
-    return;
-  }
+  const grammar = drawGrammar();
+  if (!grammar) return;
   const directItems = directPool.slice(0, counts.directVocab);
   const usedWords = new Set([...directItems, ...contextItems].map(item => item.en_us.toLowerCase().replace(/[^a-z]/g, '')));
   const usedSentences = new Set(contextItems.map(item => item.example_en?.trim().toLowerCase()));
@@ -525,17 +581,12 @@ const generateExam = async () => {
   }
 
   isGenerating.value = true;
-  grammarQuestions.value = grammarPool.slice(0, counts.grammar).map((item, index) => ({
-    id: `grammar-${item.id}`, number: index + 16, stem: item.question_text,
-    choices: [item.option_1, item.option_2, item.option_3, item.option_4].map(value => value || ''),
-    answer: Math.max(0, Math.min(3, Number(item.answer || 1) - 1))
-  }));
+  grammarQuestions.value = grammar;
   nonChoice.value.vocabulary = [
     ...directItems.map(item => ({ id: `direct-${item.id}`, prompt: item.zh_tw, answer: item.en_us })),
     ...contextItems.map(item => ({ id: `context-${item.id}`, prompt: maskedExample(item), answer: item.en_us }))
   ];
-  let nextNumber = 16 + counts.grammar;
-  groups.value.forEach(group => group.questions.forEach(question => { question.number = nextNumber++; }));
+  renumberGroups();
   if (!translationSection.value && (counts.translation > 0 || translationMode.value !== 'bank')) nonChoice.value.sections.push({ id: crypto.randomUUID(), type: 'translation', title: '翻譯填充', instructions: '', items: [] });
   if (translationSection.value) {
     const pasted = translationMode.value === 'bank' ? null : makePastedTranslationItems(usedWords);
@@ -582,6 +633,59 @@ const clearGroupGlossary = group => {
   group.unknownWordCount = 0;
   group.autoGlossary = false;
   message.value = `已清除「${group.title}」的單字提示；需要時可按「重新檢測」。`;
+};
+
+const sectionKind = id => groups.value.find(group => group.id === id)?.type
+  || nonChoice.value.sections.find(section => section.id === id)?.type
+  || id;
+const exportMajorSection = section => {
+  const group = groups.value.find(item => item.id === section.id);
+  const written = nonChoice.value.sections.find(item => item.id === section.id);
+  const data = { schema: 'regular-exam-section/v1', kind: sectionKind(section.id), items: section.items, group, written };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = section.title.replace(/[<>:"/\\|?*]/g, '_') + '.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+const importMajorSection = async (section, event) => {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (data.schema !== 'regular-exam-section/v1' || data.kind !== sectionKind(section.id)
+      || !Array.isArray(data.items) || data.items.some(item => !item || typeof item !== 'object' || Array.isArray(item))) {
+      throw new Error('請選擇相同題型的大題 JSON 檔。');
+    }
+    const items = data.items.map(item => ({ ...item, id: crypto.randomUUID() }));
+    const group = groups.value.find(item => item.id === section.id);
+    const written = nonChoice.value.sections.find(item => item.id === section.id);
+    const listeningType = Object.hasOwn(listening.value, section.id);
+    const choice = group || listeningType || section.id === 'grammar';
+    if (choice && items.some(item => typeof item.stem !== 'string' || !Array.isArray(item.choices))) throw new Error('選擇題欄位不完整。');
+    if (!choice && items.some(item => typeof item.prompt !== 'string' && typeof item.sentence !== 'string' && typeof item.en !== 'string')) {
+      // Written and translation formats have changed across worksheet revisions.
+      if (!data.written) throw new Error('非選擇題欄位不完整。');
+    }
+    if (section.items.length && !window.confirm(`以「${file.name}」取代「${section.title}」？`)) return;
+    if (group) {
+      Object.assign(group, data.group, { id: group.id, type: group.type, questions: items });
+      if (group.autoGlossary) detectGroupVocabulary(group);
+    }
+    else if (written) Object.assign(written, data.written, { id: written.id, type: written.type, items });
+    else if (listeningType) listening.value[section.id] = items;
+    else if (section.id === 'grammar') {
+      grammarQuestions.value = items;
+      questionCounts.value.grammar = items.length;
+    } else if (section.id === 'vocabulary') nonChoice.value.vocabulary = items;
+    renumberGroups();
+    generated.value = true;
+    message.value = `已匯入「${section.title}」共 ${items.length} 題。`;
+  } catch (error) {
+    message.value = `大題匯入失敗：${error.message}`;
+  }
 };
 
 const downloadSection = format => {
@@ -818,7 +922,11 @@ const applyImportedQuestions = () => {
   message.value = `已${importMode.value === 'replace' ? '覆蓋' : '追加'} ${questionCount} 題；請核對 ${unanswered} 題未設定答案的題目及配分。`;
 };
 const renumberGroups = () => {
-  let number = 16 + grammarQuestions.value.length;
+  let number = 1;
+  for (const key of ['image', 'basic', 'comprehension']) {
+    listening.value[key].forEach(question => { question.number = number++; });
+  }
+  grammarQuestions.value.forEach(question => { question.number = number++; });
   groups.value.forEach(group => group.questions.forEach(question => { question.number = number++; }));
 };
 const applyPastedGroupQuestions = group => {
@@ -1024,13 +1132,14 @@ onMounted(async () => {
       </div>
       <div class="count-controls"><label>文法選擇題 <input v-model.number="questionCounts.grammar" type="number" min="0"></label><label>中翻英單字題 <input v-model.number="questionCounts.directVocab" type="number" min="0"></label><label>文意字彙題 <input v-model.number="questionCounts.contextVocab" type="number" min="0"></label><label>翻譯填充句數 <input v-model.number="questionCounts.translation" type="number" min="0"></label><label>每句預設空格數 <input v-model.number="questionCounts.blanksPerSentence" type="number" min="1"></label><label>全卷填空每側底線數（克漏字／翻譯）<input v-model.number="questionCounts.translationBlankWidth" type="number" min="1" max="8"></label></div>
       <div class="translation-source"><b>翻譯填充來源</b><label><input v-model="translationMode" type="radio" value="bank">單字例句題庫</label><label><input v-model="translationMode" type="radio" value="auto">貼上文字並自動挖空</label><label><input v-model="translationMode" type="radio" value="manual">貼上文字後親自點字挖空</label><textarea v-if="translationMode !== 'bank'" v-model="translationSourceText" rows="5" placeholder="貼上英文課文或對話；可用 中文｜English 逐行對照"></textarea></div>
-      <button class="generate-btn" :disabled="isGenerating || ((questionCounts.directVocab || questionCounts.contextVocab || (translationMode === 'bank' && questionCounts.translation)) && !effectiveVocabLessons.length) || (questionCounts.grammar && !selectedGrammarLessons.length)" @click="generateExam">{{ isGenerating ? '產生中…' : generated ? '🎲 重新抽題' : '🎲 產生段考草稿' }}</button>
+      <button class="generate-btn" :disabled="isGenerating" @click="generateExam">{{ isGenerating ? '產生中…' : generated ? '🎲 重新抽題' : '🎲 產生段考草稿' }}</button>
+      <button type="button" @click="redrawGrammar">只重新抽文法題</button>
     </section>
 
     <section class="panel score-panel">
         <h2>大題配分</h2><p>只需輸入各大題總分，每小題平均分數自動計算。七年級內建配分依附圖：5、5、10、10、10、10、12、12、26。</p>
         <div class="preset-controls"><input v-model="scorePresetName" placeholder="配分範本名稱"><select v-model="selectedScorePreset" @change="scorePresetName = scorePresetList.find(row => row.id === selectedScorePreset)?.name || ''"><option value="">新範本</option><option v-for="row in scorePresetList" :key="row.id" :value="row.id">{{ row.is_default ? '★ 預設｜' : '' }}{{ row.name }}</option></select><button :disabled="!selectedScorePreset" @click="applyScorePreset(scorePresetList.find(row => row.id === selectedScorePreset))">載入範本</button><label><input v-model="scorePresetDefault" type="checkbox">設為本年級預設</label><button @click="saveScorePreset">儲存／更新範本</button><button :disabled="!selectedScorePreset" class="danger-button" @click="deleteScorePreset">刪除範本</button></div>
-        <div v-for="section in sections" :key="section.id" class="score-section"><label><strong>{{ section.title }}</strong> <input v-model.number="sectionPoints[section.id]" type="number" min="0" step="0.01"> 分</label><span>{{ sectionSize(section) }} {{ section.id === translationSection?.id ? '格' : '題' }}；每{{ section.id === translationSection?.id ? '格' : '題' }}約 {{ perQuestion(section) }} 分</span><label v-if="groups.some(item => item.id === section.id) || nonChoice.sections.some(item => item.id === section.id)">題數 <input :value="section.items.length" type="number" min="0" max="100" @change="resizeScoreSection(section, $event)"></label><button v-if="groups.some(item => item.id === section.id) || nonChoice.sections.some(item => item.id === section.id)" class="danger-button" @click="removeScoreSection(section)">移除大題</button></div>
+        <div v-for="section in sections" :key="section.id" class="score-section"><button type="button" @click="exportMajorSection(section)">匯出大題</button><label>匯入大題 <input type="file" accept=".json,application/json" @change="importMajorSection(section, $event)"></label><label><strong>{{ section.title }}</strong> <input v-model.number="sectionPoints[section.id]" type="number" min="0" step="0.01"> 分</label><span>{{ sectionSize(section) }} {{ section.id === translationSection?.id ? '格' : '題' }}；每{{ section.id === translationSection?.id ? '格' : '題' }}約 {{ perQuestion(section) }} 分</span><label v-if="groups.some(item => item.id === section.id) || nonChoice.sections.some(item => item.id === section.id)">題數 <input :value="section.items.length" type="number" min="0" max="100" @change="resizeScoreSection(section, $event)"></label><button v-if="groups.some(item => item.id === section.id) || nonChoice.sections.some(item => item.id === section.id)" class="danger-button" @click="removeScoreSection(section)">移除大題</button></div>
         <button @click="addClozeGroup">＋ 新增克漏字題組</button><button @click="addReadingGroup">＋ 新增閱讀題組</button><button @click="addWrittenSection">＋ 新增非選擇大題</button>
         <p class="score-summary" :class="{ invalid: scoreDifference !== 0 || scoreWarnings.length }">大題總分 {{ scoreTotal }}／100 分；{{ scoreDifference > 0 ? `尚缺 ${scoreDifference} 分` : scoreDifference < 0 ? `超出 ${-scoreDifference} 分` : '總分 100 分' }}</p><p v-if="choiceScore !== Number(scoring.choicePercent) || writtenScore !== Number(scoring.nonChoicePercent)" class="score-warning">⚠ 目前選擇題 {{ choiceScore }} 分／非選擇題 {{ writtenScore }} 分，與上方設定的 {{ scoring.choicePercent }}／{{ scoring.nonChoicePercent }} 不一致。</p><p v-for="warning in scoreWarnings" :key="warning" class="score-warning">⚠ {{ warning }}</p><button @click="allocateScores">依選擇題／非選擇題比例重新分配</button>
     </section>
@@ -1048,6 +1157,15 @@ onMounted(async () => {
       </div>
     </section>
     <template v-if="generated">
+      <section class="panel">
+        <h2>全卷單字範圍檢查</h2>
+        <button type="button" @click="auditExamVocabulary">檢查題幹、選項和主文</button>
+        <p v-if="missingFirstBook.length" class="scope-warning">{{ missingFirstBook.join('、') }} 缺 B1 題庫，結果可能高估超出範圍的單字。</p>
+        <template v-if="examVocabularyAudit">
+          <p v-if="!examVocabularyAudit.length">未找到範圍外單字。</p>
+          <ul v-else><li v-for="word in examVocabularyAudit" :key="word.normalized">{{ word.word }}：{{ word.meaning || (word.foundInDictionary ? '題庫未填釋義' : '題庫未收錄') }}（{{ word.locations.join('、') }}）</li></ul>
+        </template>
+      </section>
       <section class="panel action-panel"><div><h2>三、預覽與輸出</h2><div class="preview-tabs"><button v-for="mode in [{id:'question',name:'B4 題目卷'},{id:'answer',name:'A4 正確答案'},{id:'blank',name:'A4 空白答案卷'}]" :key="mode.id" :class="{ active: previewMode === mode.id }" @click="previewMode = mode.id">{{ mode.name }}</button></div></div><div class="action-buttons"><button @click="exchangeEveryChoice">🔀 全部選擇題交換選項</button><button class="makeup" @click="shuffleAllChoices">產生補考版</button><button v-for="mode in [{id:'question',name:'題目卷'},{id:'answer',name:'正確答案'},{id:'blank',name:'空白答案卷'}]" :key="mode.id" :disabled="Boolean(exporting)" @click="exportWord(mode.id)">{{ mode.name }} Word</button><button v-for="mode in [{id:'question',name:'題目卷'},{id:'answer',name:'正確答案'},{id:'blank',name:'空白答案卷'}]" :key="mode.id+'pdf'" :disabled="Boolean(exporting)" @click="exportPdf(mode.id)">{{ mode.name }} PDF</button></div></section>
 
       <section class="preview-panel"><div class="preview-scroll"><AdminRegularExamSheet v-show="previewMode === 'question'" ref="questionPreview" :data="examData" /><AdminRegularExamSheet v-show="previewMode === 'answer'" ref="answerPreview" :data="examData" answer-mode /><AdminRegularExamSheet v-show="previewMode === 'blank'" ref="blankPreview" :data="examData" blank-mode /></div></section>

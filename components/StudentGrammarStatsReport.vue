@@ -1,12 +1,25 @@
 <script setup>
-import { ref, onMounted, computed } from 'vue';
+import { ref, onMounted, computed, watch } from 'vue';
 import { isJuniorGrammarVersion, vocabularyPublisher } from '~/lib/vocabulary-version-family';
 
 const supabase = useSupabaseClient();
 const props = defineProps({ studentId: { type: [String, Number], required: true }, studentClass: { type: String, default: '' }, backPath: { type: String, default: '/' } });
 
 const availableUnits = ref([]);
+const selectedVersion = ref('');
+const selectedVolume = ref('');
 const selectedUnit = ref('');
+const scope = ref('unit');
+const catalog = computed(() => availableUnits.value.map(key => key.split('|')));
+const sort = values => [...new Set(values)].sort((a, b) => a.localeCompare(b, 'zh-Hant', { numeric: true }));
+const versions = computed(() => sort(catalog.value.map(([version]) => version)));
+const volumes = computed(() => sort(catalog.value.filter(([version]) => version === selectedVersion.value).map(([, volume]) => volume)));
+const units = computed(() => sort(catalog.value.filter(([version, volume]) => version === selectedVersion.value && volume === selectedVolume.value).map(([, , unit]) => unit)));
+watch(volumes, values => { if (!values.includes(selectedVolume.value)) selectedVolume.value = values[0] || ''; }, { flush: 'sync' });
+watch(units, values => { if (!values.includes(selectedUnit.value)) selectedUnit.value = values[0] || ''; }, { flush: 'sync' });
+const statsError = ref('');
+let requestId = 0;
+
 const allQuestions = ref([]);
 const allUnitAnswers = ref([]); // 🌟 存放全校在該單元的所有作答
 const isLoading = ref(false);
@@ -21,41 +34,56 @@ onMounted(async () => {
   const unique = new Set();
   for (let from = 0; ; from += 1000) {
     const { data, error } = await supabase.from('grammar_questions').select('version,volume,unit').order('id').range(from, from + 999);
-    if (error || !data?.length) break;
+    if (error) { statsError.value = '文法範圍讀取失敗'; return; }
+    if (!data?.length) break;
     data.filter(q => isJuniorGrammarVersion(q.version, q.volume)).forEach(q => unique.add(`${q.version}|${q.volume}|${q.unit}`));
     if (data.length < 1000) break;
   }
   availableUnits.value = [...unique];
-  if (availableUnits.value.length) {
-    selectedUnit.value = availableUnits.value[0];
-    fetchStats();
-  }
+  selectedVersion.value = versions.value[0] || '';
 });
 
+async function readStats(table, fields, filter) {
+  const rows = [];
+  for (let offset = 0; ; offset += 1000) {
+    const { data, error } = await filter(supabase.from(table).select(fields)).order('id').range(offset, offset + 999);
+    if (error) throw error;
+    rows.push(...data);
+    if (data.length < 1000) return rows;
+  }
+}
+
 const fetchStats = async () => {
-  if (!selectedUnit.value) return;
-  isLoading.value = true;
-  const [version, volume, unit] = selectedUnit.value.split('|');
-
-  // 1. 抓取該單元所有題目
+  const id = ++requestId;
+  const version = selectedVersion.value;
+  const volume = selectedVolume.value;
+  const unit = selectedUnit.value;
+  const mode = scope.value;
+  if (!version || (mode !== 'version' && !volume) || (mode === 'unit' && !unit)) return;
   const publisher = vocabularyPublisher(version);
-  let questionQuery = supabase.from('grammar_questions')
-    .select('id, question_text, version, volume')
-    .eq('volume', volume).eq('unit', unit);
-  questionQuery = publisher ? questionQuery.ilike('version', `%${publisher}%`) : questionQuery.eq('version', version);
-  const { data: qData } = await questionQuery;
-  allQuestions.value = (qData || []).filter(row => isJuniorGrammarVersion(row.version, row.volume));
-
-  // 🌟 2. 抓取「全校學生」在該單元的所有作答紀錄 (用於排行榜與個人分析)
-  let answerQuery = supabase.from('grammar_student_answers')
-    .select('student_id, real_name, class_name, question_id, is_correct, time_spent, version, volume')
-    .eq('volume', volume).eq('unit', unit);
-  answerQuery = publisher ? answerQuery.ilike('version', `%${publisher}%`) : answerQuery.eq('version', version);
-  const { data: aData } = await answerQuery.limit(20000); // 放寬限制，確保能抓到全校資料
-  allUnitAnswers.value = (aData || []).filter(row => isJuniorGrammarVersion(row.version, row.volume));
-
-  isLoading.value = false;
+  const filter = query => {
+    query = publisher ? query.ilike('version', `%${publisher}%`) : query.eq('version', version);
+    if (mode !== 'version') query = query.eq('volume', volume);
+    if (mode === 'unit') query = query.eq('unit', unit);
+    return query;
+  };
+  isLoading.value = true;
+  statsError.value = '';
+  try {
+    const [questions, answers] = await Promise.all([
+      readStats('grammar_questions', 'id,question_text,version,volume', filter),
+      readStats('grammar_student_answers', 'student_id,real_name,class_name,question_id,is_correct,time_spent,version,volume', filter)
+    ]);
+    if (id !== requestId) return;
+    allQuestions.value = questions.filter(row => isJuniorGrammarVersion(row.version, row.volume));
+    allUnitAnswers.value = answers.filter(row => isJuniorGrammarVersion(row.version, row.volume));
+  } catch (error) {
+    if (id === requestId) statsError.value = error.message || '診斷資料讀取失敗';
+  } finally {
+    if (id === requestId) isLoading.value = false;
+  }
 };
+watch([selectedVersion, selectedVolume, selectedUnit, scope], fetchStats);
 
 // ==========================================
 // 👤「我的診斷」專用數據計算
@@ -170,15 +198,14 @@ const formatQ = (text) => text.replace(/　+/g, ' _____ ').replace(/\s{3,}/g, ' 
     </div>
 
     <div class="filter-box retro-element">
-      <label>選擇單元：</label>
-      <select v-model="selectedUnit" @change="fetchStats" class="retro-input">
-        <option v-for="u in availableUnits" :key="u" :value="u">
-          {{ u.split('|').join(' - ') }}
-        </option>
-      </select>
+      <label>範圍 <select v-model="scope"><option value="version">全部冊次</option><option value="volume">整冊</option><option value="unit">單一單元</option></select></label>
+      <label>版本 <select v-model="selectedVersion"><option v-for="value in versions" :key="value">{{ value }}</option></select></label>
+      <label>冊次 <select v-model="selectedVolume" :disabled="scope === 'version'"><option v-for="value in volumes" :key="value">{{ value }}</option></select></label>
+      <label>單元 <select v-model="selectedUnit" :disabled="scope !== 'unit'"><option v-for="value in units" :key="value">{{ value }}</option></select></label>
     </div>
 
-    <div v-if="isLoading" class="loading">正在讀取大數據與排行... ⏳</div>
+    <div v-if="isLoading" class="loading">正在讀取診斷及排行…</div>
+    <p v-else-if="statsError" role="alert">{{ statsError }}</p>
     <div v-else>
 
       <div class="tabs">
@@ -321,7 +348,7 @@ const formatQ = (text) => text.replace(/　+/g, ' _____ ').replace(/\s{3,}/g, ' 
 .stats-container { max-width: 1000px; margin: 0 auto; padding: 20px; font-family: 'PingFang TC', sans-serif;}
 .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #ccc; padding-bottom: 15px; margin-bottom: 20px;}
 .back-btn { text-decoration: none; font-weight: bold; color: #1976d2; border: 2px solid #1976d2; padding: 5px 15px; border-radius: 8px;}
-.filter-box { background: white; padding: 15px; border-radius: 12px; border: 2px solid #ccc; margin-bottom: 20px; display: flex; gap: 15px; align-items: center;}
+.filter-box { background: white; padding: 15px; border-radius: 12px; border: 2px solid #ccc; margin-bottom: 20px; display: flex; flex-wrap: wrap; gap: 15px; align-items: center;}
 .retro-input { padding: 8px 15px; border-radius: 8px; border: 2px solid #9fa8da; font-size: 1.1rem; font-weight: bold;}
 
 /* 🌟 頁籤樣式 */
