@@ -54,7 +54,8 @@ const screenshotPasteRole = ref('questions');
 const questionPreview = ref(null);
 const answerPreview = ref(null);
 const blankPreview = ref(null);
-const variantNumber = ref(0);
+const variantNumber = computed(() => Number(metadata.value.fileName?.match(/_補考版(\d+)$/)?.[1]) || 0);
+const previewNotice = ref('');
 const draftName = ref('');
 const draftList = ref([]);
 const selectedDraft = ref('');
@@ -217,6 +218,7 @@ const loadDraft = async () => {
   message.value = `已載入「${row.name}」（${new Date(row.updated_at).toLocaleString('zh-TW')}）。`;
 };
 const applyDraftPayload = draft => {
+  previewNotice.value = '';
   loadingDraft.value = true;
   metadata.value = structuredClone(draft.metadata);
   scoring.value = structuredClone(draft.scoring);
@@ -335,7 +337,7 @@ const resetBlueprint = (spec = null) => {
   };
   applyBuiltInScores();
   generated.value = false;
-  variantNumber.value = 0;
+  previewNotice.value = '';
 };
 
 watch(() => metadata.value.grade, grade => {
@@ -607,23 +609,40 @@ const shuffleQuestionChoices = question => {
   const hasAnswer = Number.isInteger(question.answer) && question.answer >= 0 && question.answer < question.choices.length;
   const pairs = question.choices.map((choice, index) => ({ choice, image: question.choiceImages?.[index] || '', index, correct: index === question.answer }));
   let shuffled = shuffle(pairs);
-  if (pairs.length > 1 && shuffled.every((item, index) => item.index === index)) shuffled = [...pairs.slice(1), pairs[0]];
+  const optionKey = item => JSON.stringify([item.choice, item.image]);
+  if (new Set(pairs.map(optionKey)).size < 2) return false;
+  if (shuffled.every((item, index) => optionKey(item) === optionKey(pairs[index]))) {
+    const shift = pairs.findIndex(item => optionKey(item) !== optionKey(pairs[0]));
+    shuffled = [...pairs.slice(shift), ...pairs.slice(0, shift)];
+  }
   question.choices = shuffled.map(item => item.choice);
   if (question.choiceImages) question.choiceImages = shuffled.map(item => item.image);
   question.answer = hasAnswer ? shuffled.findIndex(item => item.correct) : -1;
+  return true;
+};
+
+const shuffleExamChoices = () => {
+  const questions = [...listening.value.image, ...listening.value.basic, ...listening.value.comprehension, ...grammarQuestions.value, ...groups.value.flatMap(group => group.questions)];
+  return questions.filter(question => question.choices?.length > 1 && shuffleQuestionChoices(question)).length;
 };
 
 const exchangeEveryChoice = () => {
-  const questions = [...listening.value.image, ...listening.value.basic, ...listening.value.comprehension, ...grammarQuestions.value, ...groups.value.flatMap(group => group.questions)];
-  questions.filter(question => question.choices?.length > 1).forEach(shuffleQuestionChoices);
-  message.value = `已統一交換 ${questions.length} 題的選項，已設定的正確答案代號同步更新；未設定答案的匯入題仍維持未設定。`;
+  const count = shuffleExamChoices();
+  if (count) previewMode.value = 'question';
+  previewNotice.value = count ? `已重排 ${count} 題的選項，答案代號已同步更新。` : '目前沒有可重排的選項。請先填入題目或抽題。';
 };
 
 const shuffleAllChoices = () => {
-  exchangeEveryChoice();
-  variantNumber.value += 1;
-  metadata.value.fileName = metadata.value.fileName.replace(/_補考版\d+$/, '') + `_補考版${variantNumber.value}`;
-  message.value = `已產生補考版 ${variantNumber.value}：所有題幹保持不變，選項順序與正確答案代號已同步更新。`;
+  const count = shuffleExamChoices();
+  if (!count) {
+    previewNotice.value = '目前沒有可重排的選項，尚未建立補考版。';
+    return;
+  }
+  const nextVersion = variantNumber.value + 1;
+  const filename = String(metadata.value.fileName || '段考題卷').replace(/_補考版\d+$/, '');
+  metadata.value.fileName = `${filename}_補考版${nextVersion}`;
+  previewMode.value = 'question';
+  previewNotice.value = `已更新為補考版 ${nextVersion}。重排 ${count} 題的選項並同步答案。請使用 Word 或 PDF 按鈕下載。`;
 };
 const clearGroupGlossary = group => {
   group.glossary = '';
@@ -1166,7 +1185,10 @@ onMounted(async () => {
           <ul v-else><li v-for="word in examVocabularyAudit" :key="word.normalized">{{ word.word }}：{{ word.meaning || (word.foundInDictionary ? '題庫未填釋義' : '題庫未收錄') }}（{{ word.locations.join('、') }}）</li></ul>
         </template>
       </section>
-      <section class="panel action-panel"><div><h2>三、預覽與輸出</h2><div class="preview-tabs"><button v-for="mode in [{id:'question',name:'B4 題目卷'},{id:'answer',name:'A4 正確答案'},{id:'blank',name:'A4 空白答案卷'}]" :key="mode.id" :class="{ active: previewMode === mode.id }" @click="previewMode = mode.id">{{ mode.name }}</button></div></div><div class="action-buttons"><button @click="exchangeEveryChoice">🔀 全部選擇題交換選項</button><button class="makeup" @click="shuffleAllChoices">產生補考版</button><button v-for="mode in [{id:'question',name:'題目卷'},{id:'answer',name:'正確答案'},{id:'blank',name:'空白答案卷'}]" :key="mode.id" :disabled="Boolean(exporting)" @click="exportWord(mode.id)">{{ mode.name }} Word</button><button v-for="mode in [{id:'question',name:'題目卷'},{id:'answer',name:'正確答案'},{id:'blank',name:'空白答案卷'}]" :key="mode.id+'pdf'" :disabled="Boolean(exporting)" @click="exportPdf(mode.id)">{{ mode.name }} PDF</button></div></section>
+      <section class="panel action-panel"><div><h2>三、預覽與輸出</h2>
+      <p v-if="variantNumber"><strong>目前預覽為補考版 {{ variantNumber }}</strong></p>
+      <p v-if="previewNotice" role="status" aria-live="polite">{{ previewNotice }}</p>
+      <div class="preview-tabs"><button v-for="mode in [{id:'question',name:'B4 題目卷'},{id:'answer',name:'A4 正確答案'},{id:'blank',name:'A4 空白答案卷'}]" :key="mode.id" :class="{ active: previewMode === mode.id }" @click="previewMode = mode.id">{{ mode.name }}</button></div></div><div class="action-buttons"><button @click="exchangeEveryChoice">🔀 全部選擇題交換選項</button><button class="makeup" @click="shuffleAllChoices">重排選項，建立補考版</button><button v-for="mode in [{id:'question',name:'題目卷'},{id:'answer',name:'正確答案'},{id:'blank',name:'空白答案卷'}]" :key="mode.id" :disabled="Boolean(exporting)" @click="exportWord(mode.id)">{{ mode.name }} Word</button><button v-for="mode in [{id:'question',name:'題目卷'},{id:'answer',name:'正確答案'},{id:'blank',name:'空白答案卷'}]" :key="mode.id+'pdf'" :disabled="Boolean(exporting)" @click="exportPdf(mode.id)">{{ mode.name }} PDF</button></div></section>
 
       <section class="preview-panel"><div class="preview-scroll"><AdminRegularExamSheet v-show="previewMode === 'question'" ref="questionPreview" :data="examData" /><AdminRegularExamSheet v-show="previewMode === 'answer'" ref="answerPreview" :data="examData" answer-mode /><AdminRegularExamSheet v-show="previewMode === 'blank'" ref="blankPreview" :data="examData" blank-mode /></div></section>
 
