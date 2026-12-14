@@ -18,13 +18,39 @@ const rawMasteryData = ref([]);
 const rawVerbData = ref([]);
 
 const selectedClass = ref('ALL');
+const { options: specialClasses, load: loadSpecialClasses, members: specialClassMembers } =
+  useSpecialClassOptions(() => authCookie.value?.classes || [], () => isAdminCookie.value === 'superadmin' || isAdminCookie.value === true || authCookie.value?.classes?.includes('ALL'));
+const groupMembership = ref({ key: '', ids: new Set() });
+const specialFilterError = ref('');
+const isInSelectedClass = (student, key = selectedClass.value) => key === 'ALL'
+  || (key.startsWith('SPECIAL:')
+    ? groupMembership.value.key === key && groupMembership.value.ids.has(student?.id)
+    : student?.class_name === key);
+async function updateSpecialFilter() {
+  const key = selectedClass.value;
+  groupMembership.value = { key, ids: new Set() };
+  specialFilterError.value = '';
+  if (key.startsWith('SPECIAL:')) {
+    try {
+      const ids = await specialClassMembers(key);
+      if (key !== selectedClass.value) return false;
+      groupMembership.value = { key, ids: new Set(ids) };
+    } catch (error) {
+      if (key === selectedClass.value) specialFilterError.value = error.message;
+      return false;
+    }
+  }
+  return true;
+}
+
 const selectedStudentId = ref('ALL');
 const searchKeyword = ref('');
 const isLoading = ref(true);
 
 onMounted(async () => {
+  await loadSpecialClasses();
   // 1. 抓取學生資料
-  const { data: sData } = await supabase.from('students').select('student_id, class_name, real_name, hidden_name').limit(10000);
+  const { data: sData } = await supabase.from('students').select('id, student_id, class_name, real_name, hidden_name').limit(10000);
   if (sData) {
     const cSet = new Set();
     sData.forEach(s => {
@@ -54,7 +80,7 @@ const onClassChange = () => {
 const filteredStudentsList = computed(() => {
   const students = Object.values(studentsMap.value);
   if (selectedClass.value === 'ALL') return students;
-  return students.filter(s => s.class_name === selectedClass.value);
+  return students.filter(student => isInSelectedClass(student));
 });
 
 // 🌟 1. 宏觀分析計算：篩選出特定班級後，重新統整各動詞的精熟度
@@ -76,7 +102,7 @@ const processedAnalytics = computed(() => {
 
   rawMasteryData.value.forEach(m => {
     const student = studentsMap.value[m.student_id];
-    if (selectedClass.value !== 'ALL' && (!student || student.class_name !== selectedClass.value)) {
+    if (!isInSelectedClass(student)) {
       return;
     }
 
@@ -132,7 +158,7 @@ const studentVerbDetails = computed(() => {
   if (selectedClass.value !== 'ALL') {
     records = records.filter(m => {
       const student = studentsMap.value[m.student_id];
-      return student && student.class_name === selectedClass.value;
+      return isInSelectedClass(student);
     });
   }
 
@@ -173,6 +199,9 @@ const studentVerbDetails = computed(() => {
     };
   }).sort((a, b) => b.total_attempts - a.total_attempts);
 });
+const changeClassFilter = async () => {
+  if (await updateSpecialFilter()) await onClassChange();
+};
 </script>
 
 <template>
@@ -186,12 +215,13 @@ const studentVerbDetails = computed(() => {
       <NuxtLink to="/admin" class="retro-btn back-btn">← 返回後台首頁</NuxtLink>
     </div>
 
+    <p v-if="specialFilterError" role="alert">{{ specialFilterError }}</p>
     <div class="filter-box retro-element">
       <div class="filter-item">
         <label><b>🔍 選擇分析班級：</b></label>
-        <select v-model="selectedClass" @change="onClassChange" class="retro-input class-select">
+        <select v-model="selectedClass" @change="changeClassFilter" class="retro-input class-select">
           <option value="ALL">🌟 全校總體數據分析</option>
-          <option v-for="c in classesList" :key="c" :value="c">班級：{{ c }}</option>
+          <option v-for="c in classesList" :key="c" :value="c">班級：{{ c }}</option><option v-for="group in specialClasses" :key="group.value" :value="group.value">{{ group.label }}</option>
         </select>
       </div>
 

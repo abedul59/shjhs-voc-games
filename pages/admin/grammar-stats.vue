@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, computed } from 'vue';
+import { ref, onMounted, computed, watch } from 'vue';
 import { isJuniorGrammarVersion, vocabularyPublisher } from '~/lib/vocabulary-version-family';
 import { vocabularyVersionLabel } from '~/lib/vocabulary-version-names';
 
@@ -17,6 +17,28 @@ const changeVersion = () => { selectedVolume.value = availableVolumes.value[0] |
 const changeVolume = () => { selectedUnit.value = unitsForSelection.value[0] || ''; if (selectedUnit.value) fetchStats(); };
 const selectedClass = ref('all'); 
 
+const auth = useCookie('teacher_auth');
+const admin = useCookie('isAdmin');
+const { options: specialClasses, load: loadSpecialClasses, members: specialClassMembers } =
+  useSpecialClassOptions(() => auth.value?.classes || [], () => admin.value === 'superadmin' || admin.value === true);
+const specialStudentIds = ref(new Set());
+const specialFilterError = ref('');
+watch(selectedClass, async (value, _, onCleanup) => {
+  let active = true;
+  onCleanup(() => { active = false; });
+  specialStudentIds.value = new Set();
+  specialFilterError.value = '';
+  if (!value.startsWith('SPECIAL:')) return;
+  try {
+    const ids = await specialClassMembers(value);
+    if (active) specialStudentIds.value = new Set(Object.entries(studentDirectory.value)
+      .filter(([, student]) => ids.includes(student.id)).map(([key]) => key));
+  } catch (error) {
+    if (active) specialFilterError.value = error.message;
+  }
+});
+const selectedClassLabel = computed(() => specialClasses.value.find(group => group.value === selectedClass.value)?.label || `${selectedClass.value} 班`);
+
 const allQuestions = ref([]);
 const allAnswers = ref([]);
 const studentDirectory = ref({});
@@ -26,6 +48,7 @@ const studentSort = ref({ key: 'gradeRank', direction: 'asc' });
 const questionSort = ref({ key: 'wrong', direction: 'desc' });
 
 onMounted(async () => {
+  await loadSpecialClasses();
   // 取得目前題庫中有哪些「版本-冊數-單元」
   const unique = new Set();
   for (let from = 0; ; from += 1000) {
@@ -69,11 +92,11 @@ const fetchStats = async () => {
   studentDirectory.value = {};
   if (studentIds.length) {
     let studentResult = await supabase.from('students')
-      .select('student_id, school_student_id, class_name, seat_number, real_name')
+      .select('id, student_id, school_student_id, class_name, seat_number, real_name')
       .in('student_id', studentIds);
     if (studentResult.error && /school_student_id/i.test(studentResult.error.message || '')) {
       studentResult = await supabase.from('students')
-        .select('student_id, class_name, seat_number, real_name')
+        .select('id, student_id, class_name, seat_number, real_name')
         .in('student_id', studentIds);
     }
     studentDirectory.value = Object.fromEntries((studentResult.data || []).map(student => [student.student_id, student]));
@@ -93,6 +116,7 @@ const availableClasses = computed(() => {
 // 核心過濾器：只留下被選中班級的作答紀錄
 const filteredAnswers = computed(() => {
   if (selectedClass.value === 'all') return allAnswers.value;
+  if (selectedClass.value.startsWith('SPECIAL:')) return allAnswers.value.filter(answer => specialStudentIds.value.has(answer.student_id));
   return allAnswers.value.filter(ans => answerClass(ans) === selectedClass.value);
 });
 
@@ -200,7 +224,8 @@ const sortedRows = (rows, sort) => [...rows].sort((a, b) => {
 const studentProgress = computed(() => {
   const rows = selectedClass.value === 'all'
     ? allStudentProgress.value
-    : allStudentProgress.value.filter(student => student.className === selectedClass.value);
+    : allStudentProgress.value.filter(student => selectedClass.value.startsWith('SPECIAL:')
+      ? specialStudentIds.value.has(student.studentId) : student.className === selectedClass.value);
   return sortedRows(rows, studentSort.value);
 });
 
@@ -253,14 +278,16 @@ const formatQ = (text) => String(text || '').replace(/　+/g, ' _____ ').replace
       <div class="filter-item"><label>冊數：</label><select v-model="selectedVolume" @change="changeVolume" class="retro-input"><option v-for="volume in availableVolumes" :key="volume" :value="volume">{{ volume }}</option></select></div>
       <div class="filter-item"><label>單元：</label><select v-model="selectedUnit" @change="fetchStats" class="retro-input"><option v-for="key in unitsForSelection" :key="key" :value="key">{{ key.split('|')[2] }}</option></select></div>
 
-      <div v-if="availableClasses.length > 0" class="filter-item">
+      <div v-if="availableClasses.length || specialClasses.length" class="filter-item">
         <label style="color: #e65100;">篩選班級：</label>
         <select v-model="selectedClass" class="retro-input class-select">
           <option value="all">顯示所有班級 (全校)</option>
           <option v-for="c in availableClasses" :key="c" :value="c">
             {{ c }} 班
           </option>
+          <option v-for="group in specialClasses" :key="group.value" :value="group.value">{{ group.label }}</option>
         </select>
+        <p v-if="specialFilterError" role="alert">{{ specialFilterError }}</p>
       </div>
     </div>
 
@@ -276,7 +303,7 @@ const formatQ = (text) => String(text || '').replace(/　+/g, ' _____ ').replace
           此單元總題數：<strong>{{ allQuestions.length }} 題</strong> 
           <span class="sort-hint">點擊欄位名稱可切換排序；全年級排名以同年級已作答學生的「已精熟題數」計算，同分同名次。</span>
           <span v-if="selectedClass !== 'all'" style="color: #3f51b5; margin-left: 15px;">
-            (目前顯示：{{ selectedClass }} 班)
+            (目前顯示：{{ selectedClassLabel }})
           </span>
         </p>
         <div class="table-wrapper">
@@ -331,7 +358,7 @@ const formatQ = (text) => String(text || '').replace(/　+/g, ' _____ ').replace
         <p class="summary">
           點擊欄位名稱可切換遞增或遞減排序
           <span v-if="selectedClass !== 'all'" style="color: #3f51b5; margin-left: 15px;">
-            (目前分析對象：{{ selectedClass }} 班)
+            (目前分析對象：{{ selectedClassLabel }})
           </span>
         </p>
         <div class="table-wrapper">

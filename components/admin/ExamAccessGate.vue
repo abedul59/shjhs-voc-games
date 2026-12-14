@@ -1,10 +1,29 @@
 <script setup>
 import { ref } from 'vue';
 import { adminDailyPassword } from '~/lib/admin-daily-password';
+const props = defineProps({ reviewer: Boolean });
+const busy = ref(false);
+const db = useSupabaseClient();
 const emit = defineEmits(['verified']);
 const password = ref('');
 const error = ref('');
-const verify = () => {
+const verify = async () => {
+  error.value = '';
+  if (props.reviewer) {
+    busy.value = true;
+    try {
+      const { data, error: requestError } = await db.rpc('verify_vocabulary_reviewer_password', { p_password: password.value });
+      if (requestError) error.value = '審題器密碼功能尚未啟用或暫時無法使用。';
+      else if (data) emit('verified', password.value);
+      else error.value = '密碼不符，或管理員尚未設定密碼。';
+    } catch {
+      error.value = '目前無法驗證審題器密碼。';
+    } finally {
+      busy.value = false;
+      password.value = '';
+    }
+    return;
+  }
   const expected = adminDailyPassword();
   if (password.value === expected) {
     // Existing regular-exam RPC functions still accept the date portion.
@@ -21,9 +40,9 @@ const verify = () => {
   <section class="exam-gate">
     <h1>再次驗證身分</h1>
     <form @submit.prevent="verify">
-      <label for="exam-password">動態密碼</label>
+      <label for="exam-password">{{ reviewer ? '審題器密碼' : '動態密碼' }}</label>
       <input id="exam-password" v-model="password" type="password" autocomplete="off" required autofocus>
-      <button type="submit">進入出題器</button>
+      <button type="submit" :disabled="busy">{{ reviewer ? '進入審題器' : '進入出題器' }}</button>
     </form>
     <p v-if="error" role="alert">{{ error }}</p>
     <NuxtLink to="/admin/automation-engineering">返回自動化工程</NuxtLink>

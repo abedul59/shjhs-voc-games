@@ -1,14 +1,34 @@
 <script setup>
 definePageMeta({ middleware: 'auth' });
-import { ref, onMounted, computed } from 'vue';
+import { ref, onMounted, computed, watch } from 'vue';
 import { gradeFromClass, schoolGrades } from '~/lib/grade-access-settings';
 
 const supabase = useSupabaseClient();
 const students = ref([]);
+const auth = useCookie('teacher_auth');
+const admin = useCookie('isAdmin');
+const { options: specialClasses, load: loadSpecialClasses, members: specialClassMembers } =
+  useSpecialClassOptions(() => auth.value?.classes || [], () => admin.value === 'superadmin' || admin.value === true);
+const specialMembers = ref(new Set());
+const specialFilterError = ref('');
+
 const selectedStudent = ref(null);
 const selectedGrade = ref('7');
 const selectionMode = ref('class');
 const selectedClass = ref('');
+watch(selectedClass, async (key, _, onCleanup) => {
+  let active = true;
+  onCleanup(() => { active = false; });
+  specialMembers.value = new Set();
+  specialFilterError.value = '';
+  if (!key.startsWith('SPECIAL:')) return;
+  try {
+    const ids = await specialClassMembers(key);
+    if (active) specialMembers.value = new Set(ids);
+  } catch (error) {
+    if (active) specialFilterError.value = error.message;
+  }
+});
 const studentNumberQuery = ref('');
 const classOptions = computed(() => [...new Set(students.value
   .filter(student => (gradeFromClass(student.class_name) || 'other') === selectedGrade.value)
@@ -22,6 +42,7 @@ const visibleStudents = computed(() => {
       .some(number => String(number || '').toLowerCase().includes(query))).slice(0, 30);
   }
   if (!selectedClass.value) return [];
+  if (selectedClass.value.startsWith('SPECIAL:')) return students.value.filter(student => specialMembers.value.has(student.id));
   return students.value.filter(student => String(student.class_name || '') === selectedClass.value
     && (gradeFromClass(student.class_name) || 'other') === selectedGrade.value);
 });
@@ -56,6 +77,7 @@ const currentRule = computed(() => gradeRules.value[selectedGrade.value]);
 const isSavingRules = ref(false);
 
 onMounted(async () => {
+  await loadSpecialClasses();
   const { data: sysData } = await supabase.from('system_settings').select('*').eq('id', 1).single();
   if (sysData) {
     gradeRules.value = Object.fromEntries(schoolGrades.map(grade => [grade, {
@@ -187,8 +209,9 @@ const saveToSupabase = async () => {
       <div class="student-list">
         <h3>選擇學生預覽圖鑑</h3>
         <div class="search-modes"><button type="button" :class="{ active: selectionMode === 'class' }" @click="chooseMode('class')">依年級、班級</button><button type="button" :class="{ active: selectionMode === 'number' }" @click="chooseMode('number')">依學號</button></div>
-        <label v-if="selectionMode === 'class'" class="student-filter">{{ selectedGrade === 'other' ? '其他班級' : `${selectedGrade} 年級` }}班級<select v-model="selectedClass" @change="selectedStudent = null"><option value="">請選擇班級</option><option v-for="className in classOptions" :key="className" :value="className">{{ className }} 班</option></select></label>
+        <label v-if="selectionMode === 'class'" class="student-filter">{{ selectedGrade === 'other' ? '其他班級' : `${selectedGrade} 年級` }}班級<select v-model="selectedClass" @change="selectedStudent = null"><option value="">請選擇班級</option><option v-for="className in classOptions" :key="className" :value="className">{{ className }} 班</option><option v-for="group in specialClasses.filter(group => group.grade === selectedGrade)" :key="group.value" :value="group.value">{{ group.label }}</option></select></label>
         <label v-else class="student-filter">正式學號或遊戲帳號<input v-model.trim="studentNumberQuery" type="search" inputmode="numeric" autocomplete="off" placeholder="輸入學號或遊戲帳號" @input="selectedStudent = null"></label>
+        <p v-if="specialFilterError" role="alert">{{ specialFilterError }}</p>
         <p v-if="selectionMode === 'number' && studentNumberQuery && visibleStudents.length === 30" class="filter-hint">目前顯示前 30 筆，請輸入更完整的學號。</p>
         <div 
           v-for="student in visibleStudents" :key="student.id" class="student-item"

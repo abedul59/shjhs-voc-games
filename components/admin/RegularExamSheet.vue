@@ -56,8 +56,27 @@ const answerPages = computed(() => {
   });
   flush();
   if (!pages.length) pages.push(current);
-  pages.at(-1).showFooter = !props.blankMode;
-  pages.at(-1).showScoreBoxes = props.blankMode;
+  if (props.blankMode) {
+    pages.at(-1).showScoreBoxes = true;
+  } else {
+    let offset = 0;
+    let page = pages.at(-1);
+    while (offset < choiceQuestions.value.length) {
+      const capacity = Math.floor((245 - page.usedHeight - 12) / 5) * 5;
+      if (capacity <= 0) {
+        page = { sections: [], usedHeight: 0 };
+        pages.push(page);
+        continue;
+      }
+      page.showFooter = true;
+      page.choiceEntries = choiceQuestions.value.slice(offset, offset + capacity);
+      offset += page.choiceEntries.length;
+      if (offset < choiceQuestions.value.length) {
+        page = { sections: [], usedHeight: 0 };
+        pages.push(page);
+      }
+    }
+  }
   return pages;
 });
 
@@ -173,7 +192,7 @@ defineExpose({ getPages: () => [...root.value.querySelectorAll('.regular-exam-pa
         <div class="written-answer-flow">
           <section v-for="section in page.sections" :key="section.id + section.entries[0]?.number" class="answer-section"><h3>{{ section.title }}{{ section.continued ? '（續）' : '' }}（{{ data.sectionPoints?.[section.id] || 0 }} 分）</h3><div class="answer-cells" :style="{ '--answer-columns': answerColumns }"><div v-for="(item,index) in section.entries" :key="index" class="answer-cell"><small>{{ item.number }}</small><span>{{ blankMode ? '' : item.answer }}</span></div></div></section>
         </div>
-        <template v-if="page.showFooter"><h2 class="answer-part-title">第一部分：選擇題 {{ data.preset.choicePercent }}%</h2><div class="choice-answer-lines"><div v-for="question in choiceQuestions" :key="question.id || question.number"><b>{{ question.number }}.</b><span>{{ labels[question.answer] || '＿＿' }}</span></div></div></template>
+        <template v-if="page.showFooter"><h2 class="answer-part-title">第一部分：選擇題 {{ data.preset.choicePercent }}%</h2><div class="choice-answer-lines"><div v-for="question in page.choiceEntries" :key="question.id || question.number"><b>{{ question.number }}.</b><span>{{ labels[question.answer] || '＿＿' }}</span></div></div></template>
         <div v-if="page.showScoreBoxes" class="score-boxes"><div>非選擇題分數</div><div>選擇題分數</div><div>總分</div></div>
       </article>
     </template>
@@ -187,7 +206,7 @@ defineExpose({ getPages: () => [...root.value.querySelectorAll('.regular-exam-pa
 .reading-images{display:flex;gap:2mm;margin:2mm 0;break-inside:avoid-column}.reading-images img{width:calc(50% - 1mm);max-height:42mm;object-fit:contain;border:1px solid #aaa}
 .mcq-choice-image{display:block;max-width:90%;max-height:30mm;margin:1mm 0 1mm 5mm;object-fit:contain;break-inside:avoid}
 .answer-page .answer-section{margin-bottom:2mm}.answer-page .answer-section h3{margin-bottom:1mm;font-size:9.5pt}.answer-page .answer-cell{min-height:var(--answer-cell-height);padding:.5mm 1mm}.answer-page .answer-part-title{margin-top:2mm!important;padding-top:1mm}.answer-page .choice-answer-lines{gap:.6mm;margin:1mm 0}.answer-page .score-boxes{bottom:8mm}.answer-page .score-boxes div{height:16mm;padding:1mm}
-.answer-page .choice-answer-lines{grid-template-columns:repeat(10,minmax(0,1fr));gap:1mm 0}.answer-page .choice-answer-lines>div{display:flex;gap:1mm;white-space:nowrap;font-size:9pt}
+.answer-page .choice-answer-lines{grid-template-columns:repeat(5,minmax(0,1fr));gap:1mm 0}.answer-page .choice-answer-lines>div{display:flex;gap:1mm;white-space:nowrap;font-size:9pt}
 .passage p{margin:0 0 2.5mm;text-indent:2em;white-space:pre-wrap}.passage p:last-child{margin-bottom:0}
 .passage .passage-title{margin:0 0 3mm;text-align:center;font-size:14pt;font-weight:700;line-height:1.3}.passage-dialogue p.dialogue-turn{margin-bottom:1.5mm;padding-left:5em;text-indent:-5em;text-align:left}.passage-dialogue p.dialogue-turn strong{font-weight:700}
 .passage-table p{text-indent:0;font-family:'Times New Roman',monospace;white-space:pre-wrap;text-align:left}
