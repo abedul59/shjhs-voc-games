@@ -6,7 +6,7 @@ import { farmLessonKey } from '~/lib/happy-farm-access';
 import { isSpecialClassPermission, regularClassPermissions, schoolClassNames } from '~/lib/admin-class-permissions';
 import { GAME_ACCESS_CATALOG, gamesGroupedByCategory, normalizeGameCategories } from '~/lib/game-access-catalog';
 import { formatVocabScope, normalizeVocabScope, sameVocabScope, vocabScopeKey } from '~/lib/vocab-scope-access';
-import { SCHOOL_HOURS_LABEL } from '~/lib/school-hours-access';
+import { SCHOOL_HOURS_LABEL, REMEDIAL_SCHOOL_HOURS_LABEL } from '~/lib/school-hours-access';
 import { RANGE_OPTIONS, readVocabularyCatalog, writeVocabularyCatalog } from '~/lib/vocabulary-catalog';
 import { isNamedVocabularyVersion, vocabularyVersionLabel } from '~/lib/vocabulary-version-names';
 import { GRADE7_SCHOOL_ID_ONLY, grade7SchoolIdOnly, withGrade7SchoolIdOnly } from '~/lib/student-login-policy';
@@ -633,7 +633,7 @@ const saveStudentAccess = async () => {
 
           <div class="school-hours-section">
             <h4>🏫 上學時段遊戲白名單</h4>
-            <p><strong>{{ SCHOOL_HOURS_LABEL }}</strong>（台灣時間）自動套用；離開時段後自動恢復上方的一般設定。</p>
+            <p><strong>{{ SCHOOL_HOURS_LABEL, REMEDIAL_SCHOOL_HOURS_LABEL }}</strong>；學習扶助班成員為 <strong>{{ REMEDIAL_SCHOOL_HOURS_LABEL }}</strong>（台灣時間）。放學後恢復一般設定。</p>
             <div v-if="!schoolHoursSchemaAvailable" class="schema-warning">
               尚未啟用上學時段欄位。請先在 Supabase 執行
               <code>supabase/sql-editor/school_hours_game_access_existing_project_setup.sql</code>。
@@ -767,7 +767,7 @@ const saveStudentAccess = async () => {
 
         <div class="school-hours-section modal-school-hours-section">
           <h3>🏫 個別上學時段遊戲白名單</h3>
-          <p><strong>{{ SCHOOL_HOURS_LABEL }}</strong>（台灣時間）套用；其他時間自動回到上方的一般設定。</p>
+          <p><strong>{{ SCHOOL_HOURS_LABEL, REMEDIAL_SCHOOL_HOURS_LABEL }}</strong>；學習扶助班成員為 <strong>{{ REMEDIAL_SCHOOL_HOURS_LABEL }}</strong>（台灣時間）。放學後恢復一般設定。</p>
           <div class="radio-group compact-radio-group">
             <label><input v-model="tempSchoolAllowedMode" type="radio" value="ALL" :disabled="!schoolHoursSchemaAvailable"> 🟢 上學時段全部開放</label>
             <label><input v-model="tempSchoolAllowedMode" type="radio" value="CUSTOM" :disabled="!schoolHoursSchemaAvailable"> 🟠 上學時段自訂白名單</label>

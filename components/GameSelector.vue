@@ -4,7 +4,7 @@ import { ref, onMounted, computed, onUnmounted, watch } from 'vue';
 import { farmLessonAllowed, farmPolicyTableMissing } from '~/lib/happy-farm-access';
 import { ALL_VOCAB_SCOPE, isVocabScopeAllowed, normalizeVocabScope } from '~/lib/vocab-scope-access';
 import { formatVocabScope } from '~/lib/vocab-scope-access';
-import { SCHOOL_HOURS_LABEL, isTaipeiSchoolHours } from '~/lib/school-hours-access';
+import { schoolHoursLabel, isRemedialClassName, isTaipeiSchoolHours } from '~/lib/school-hours-access';
 import { evaluateGameUnlockRule, unlockProgressText, unlockRequirementText } from '~/lib/game-unlock-access';
 import { UNIT_RANGES, VOLUME_RANGES, readVocabularyCatalog, resolveVocabularyUnits, resolveVocabularyVolumes, visibleVocabularyVersion, visibleVocabularyUnit, catalogVocabularyVersionLabel } from '~/lib/vocabulary-catalog';
 import { isJuniorGrammarVersion } from '~/lib/vocabulary-version-family';
@@ -122,7 +122,9 @@ const accessSettings = ref({
 
 const studentAllowedGames = ref(['ALL']);
 const studentSchoolHoursAllowedGames = ref(['ALL']);
-const schoolHoursActive = ref(isTaipeiSchoolHours());
+const schoolClock = ref(new Date());
+const remedialMember = ref(false);
+const schoolHoursActive = computed(() => isTaipeiSchoolHours(schoolClock.value, remedialMember.value));
 const effectiveAllowedGames = computed(() => schoolHoursActive.value ? studentSchoolHoursAllowedGames.value : studentAllowedGames.value);
 const studentVocabScope = ref({ ...ALL_VOCAB_SCOPE, scopes: [] });
 const gameUnlockTasks = ref([]);
@@ -153,11 +155,13 @@ const taskResultText = task => task.forcedLock ? '老師目前為你設定了個
 
 const loadGameUnlockTasks = async () => {
   gameUnlockTasks.value = [];
+  remedialMember.value = false;
   if (!studentCookie.value || studentCookie.value.isAnon || !studentCookie.value.class || !studentCookie.value.id) return;
   const classKeys = [studentCookie.value.class];
   const { data: student } = await supabase.from('students').select('id').eq('student_id', studentCookie.value.id).maybeSingle();
   if (student?.id) {
-    const { data: memberships } = await supabase.from('special_class_members').select('special_class_id').eq('student_id', student.id);
+    const { data: memberships } = await supabase.from('special_class_members').select('special_class_id,special_classes(name)').eq('student_id', student.id);
+    remedialMember.value = (memberships || []).some(group => isRemedialClassName(group.special_classes?.name));
     for (const group of memberships || []) classKeys.push(specialClassPermission(group.special_class_id));
   }
   const { data: rules, error: ruleError } = await supabase.from('class_game_unlock_rules')
@@ -328,7 +332,8 @@ onMounted(async () => {
     clearDisallowedSelection();
   }
 
-  schoolHoursTimer = setInterval(() => { schoolHoursActive.value = isTaipeiSchoolHours(); }, 30000);
+  schoolClock.value = new Date();
+  schoolHoursTimer = setInterval(() => { schoolClock.value = new Date(); }, 1000);
 
   setTimeout(() => {
     if (checkGameDisabled(selectedGameType.value)) {
@@ -503,7 +508,7 @@ onUnmounted(() => { removeIdleTracking(); clearInterval(schoolHoursTimer); });
       <h3>🎮 選擇遊戲模式</h3>
 
       <div v-if="schoolHoursActive && !studentCookie.isAnon" class="school-hours-banner">
-        🏫 上學時段白名單生效中（{{ SCHOOL_HOURS_LABEL }}，台灣時間）；放學後會自動恢復一般設定。
+        🏫 上學時段白名單生效中（{{ schoolHoursLabel(remedialMember) }}，台灣時間）；放學後會自動恢復一般設定。
       </div>
 
       <div v-if="gameUnlockTasks.length && !studentCookie.isAnon" class="unlock-tasks-panel">
