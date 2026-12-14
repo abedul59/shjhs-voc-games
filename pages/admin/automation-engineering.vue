@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { adminFeatureGroups, adminFeatureLinks, defaultTeacherFeatureIds, normalizeTeacherFeatureIds } from '~/lib/admin-feature-permissions';
 
 definePageMeta({ middleware: 'auth' });
@@ -13,6 +13,14 @@ const tools = computed(() => examGroup.features
   .filter(feature => canUse(feature.id))
   .flatMap(adminFeatureLinks));
 const adminKey = ref('');
+const needsAdminKey = ref(true);
+onMounted(async () => {
+  if (!isSuperAdmin.value) return;
+  try {
+    const result = await $fetch('/api/reviewer-password');
+    needsAdminKey.value = !result.verified;
+  } catch { needsAdminKey.value = true; }
+});
 const reviewerPassword = ref('');
 const savingPassword = ref(false);
 const status = ref('');
@@ -21,10 +29,14 @@ const saveReviewerPassword = async () => {
   status.value = '';
   try {
     await $fetch('/api/reviewer-password', { method: 'POST', body: { adminKey: adminKey.value, password: reviewerPassword.value } });
+    needsAdminKey.value = false;
     status.value = '審題器密碼已更新。';
     reviewerPassword.value = '';
-  } catch {
-    status.value = '儲存失敗。請確認管理金鑰、密碼長度，以及伺服器和資料庫設定。';
+  } catch (error) {
+    if (error.statusCode === 403) {
+      needsAdminKey.value = true;
+      status.value = '請驗證管理員身分後再儲存。';
+    } else status.value = '儲存失敗。請確認密碼長度與資料庫設定。';
   } finally {
     adminKey.value = '';
     savingPassword.value = false;
@@ -40,8 +52,8 @@ const saveReviewerPassword = async () => {
     </nav>
     <form v-if="isSuperAdmin" class="password-settings" @submit.prevent="saveReviewerPassword">
       <h2>單字範圍審題器密碼</h2>
-      <label>管理金鑰 <input v-model="adminKey" type="password" required autocomplete="off"></label>
-      <label>新密碼（至少 10 字元） <input v-model="reviewerPassword" type="password" required minlength="10" autocomplete="new-password"></label>
+      <label v-if="needsAdminKey">管理金鑰（此工作階段驗證一次） <input v-model="adminKey" type="password" required autocomplete="off"></label>
+      <label>新密碼（至少 8 字元） <input v-model="reviewerPassword" type="password" required minlength="8" autocomplete="new-password"></label>
       <button :disabled="savingPassword">儲存審題器密碼</button>
       <p role="status">{{ status }}</p>
     </form>
