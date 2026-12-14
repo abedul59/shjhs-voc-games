@@ -20,6 +20,31 @@ const classesList = ref([]);
 
 const selectedGameType = ref('單字方塊消消樂'); 
 const selectedClass = ref('ALL');
+const { options: specialClasses, load: loadSpecialClasses, members: specialClassMembers } =
+  useSpecialClassOptions(() => authCookie.value?.classes || [], () => isAdminCookie.value === 'superadmin' || isAdminCookie.value === true || authCookie.value?.classes?.includes('ALL'));
+const groupMembership = ref({ key: '', ids: new Set() });
+const specialFilterError = ref('');
+const isInSelectedClass = (student, key = selectedClass.value) => key === 'ALL'
+  || (key.startsWith('SPECIAL:')
+    ? groupMembership.value.key === key && groupMembership.value.ids.has(student?.id)
+    : student?.class_name === key);
+async function updateSpecialFilter() {
+  const key = selectedClass.value;
+  groupMembership.value = { key, ids: new Set() };
+  specialFilterError.value = '';
+  if (key.startsWith('SPECIAL:')) {
+    try {
+      const ids = await specialClassMembers(key);
+      if (key !== selectedClass.value) return false;
+      groupMembership.value = { key, ids: new Set(ids) };
+    } catch (error) {
+      if (key === selectedClass.value) specialFilterError.value = error.message;
+      return false;
+    }
+  }
+  return true;
+}
+
 const selectedVersion = ref('');
 const selectedVolume = ref('');
 const selectedUnit = ref('');
@@ -30,11 +55,12 @@ const isSpecialGame = ref(false);
 const verbMonopolyTypes = ['動詞變化大富翁（八年級）', '動詞變化大富翁（九年級）'];
 
 onMounted(async () => {
-  const { data: sData } = await supabase.from('students').select('student_id, class_name').limit(10000);
+  await loadSpecialClasses();
+  const { data: sData } = await supabase.from('students').select('id, student_id, class_name').limit(10000);
   if (sData) {
     const cSet = new Set();
     sData.forEach(s => { 
-      studentsMap.value[s.student_id] = s.class_name;
+      studentsMap.value[s.student_id] = s;
       if(s.class_name) cSet.add(s.class_name);
     });
     classesList.value = Array.from(cSet).sort();
@@ -80,7 +106,7 @@ const fetchStats = async () => {
   if (data) {
     const filteredData = data.filter(r => {
       if (r.student_id.startsWith('anon_')) return false; 
-      if (selectedClass.value !== 'ALL' && studentsMap.value[r.student_id] !== selectedClass.value) return false;
+      if (!isInSelectedClass(studentsMap.value[r.student_id])) return false;
       return true;
     });
 
@@ -138,6 +164,9 @@ const fetchStats = async () => {
   
   isLoading.value = false;
 };
+const changeClassFilter = async () => {
+  if (await updateSpecialFilter()) await fetchStats();
+};
 </script>
 
 <template>
@@ -147,6 +176,7 @@ const fetchStats = async () => {
       <NuxtLink to="/admin" class="retro-btn back-btn">← 返回後台首頁</NuxtLink>
     </div>
 
+    <p v-if="specialFilterError" role="alert">{{ specialFilterError }}</p>
     <div class="filter-box retro-element">
       <div class="game-type-tabs">
         <button class="type-btn" :class="{ active: selectedGameType === '單字大富翁' }" @click="selectedGameType = '單字大富翁'; fetchStats()">🏘️ 大富翁</button>
@@ -214,9 +244,9 @@ const fetchStats = async () => {
       </div>
 
       <div class="form-group" style="margin-top: 15px;">
-        <select v-model="selectedClass" @change="fetchStats" class="retro-input class-select">
+        <select v-model="selectedClass" @change="changeClassFilter" class="retro-input class-select">
             <option value="ALL">🌟 全校資料 (實名)</option>
-            <option v-for="c in classesList" :key="c" :value="c">班級：{{ c }}</option>
+            <option v-for="c in classesList" :key="c" :value="c">班級：{{ c }}</option><option v-for="group in specialClasses" :key="group.value" :value="group.value">{{ group.label }}</option>
         </select>
         <template v-if="!verbMonopolyTypes.includes(selectedGameType)">
           <select v-model="selectedVersion" @change="onVersionChange" class="retro-input"><option value="" disabled>版本...</option><option v-for="v in availableVersions" :key="v" :value="v">{{ vocabularyVersionLabel(v) }}</option></select>

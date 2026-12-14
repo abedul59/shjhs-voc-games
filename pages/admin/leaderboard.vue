@@ -21,6 +21,31 @@ const classesList = ref([]);
 const selectedGameType = ref('單字方塊消消樂'); 
 const identityMode = ref('student'); 
 const selectedClass = ref('ALL');
+const { options: specialClasses, load: loadSpecialClasses, members: specialClassMembers } =
+  useSpecialClassOptions(() => authCookie.value?.classes || [], () => isAdminCookie.value === 'superadmin' || isAdminCookie.value === true || authCookie.value?.classes?.includes('ALL'));
+const groupMembership = ref({ key: '', ids: new Set() });
+const specialFilterError = ref('');
+const isInSelectedClass = (student, key = selectedClass.value) => key === 'ALL'
+  || (key.startsWith('SPECIAL:')
+    ? groupMembership.value.key === key && groupMembership.value.ids.has(student?.id)
+    : student?.class_name === key);
+async function updateSpecialFilter() {
+  const key = selectedClass.value;
+  groupMembership.value = { key, ids: new Set() };
+  specialFilterError.value = '';
+  if (key.startsWith('SPECIAL:')) {
+    try {
+      const ids = await specialClassMembers(key);
+      if (key !== selectedClass.value) return false;
+      groupMembership.value = { key, ids: new Set(ids) };
+    } catch (error) {
+      if (key === selectedClass.value) specialFilterError.value = error.message;
+      return false;
+    }
+  }
+  return true;
+}
+
 const selectedVersion = ref('');
 const selectedVolume = ref('');
 const selectedUnit = ref('');
@@ -35,7 +60,8 @@ const scoredWordDuels = ['單字皮卡丘排球（雙人）', '單字憤怒鳥�
 const verbMonopolyTypes = ['動詞變化大富翁（八年級）', '動詞變化大富翁（九年級）'];
 
 onMounted(async () => {
-  const { data: sData } = await supabase.from('students').select('student_id, class_name, hidden_name, real_name').limit(10000);
+  await loadSpecialClasses();
+  const { data: sData } = await supabase.from('students').select('id, student_id, class_name, hidden_name, real_name').limit(10000);
   if (sData) {
     const cSet = new Set();
     sData.forEach(s => { 
@@ -82,7 +108,7 @@ const fetchLeaderboard = async () => {
   if (data) {
     const filteredData = data.filter(r => {
       const isAnonRecord = r.student_id.startsWith('anon_');
-      if (['單字大富翁', '單字開心農場', '單字異世界悠閒農莊', '單字鍊金工房', '單字城市建造家', '單字模擬動物園', '單字小朋友下樓梯', '單字馬戲團', '單字Candy Crush', '單字地鐵跑酷', '單字便利商店', '單字西洋棋', '單字圍棋', '單字象棋', '單字鐵路旅遊高手', '單字大富翁（雙人）', ...verbMonopolyTypes, ...scoredWordDuels].includes(selectedGameType.value) && identityMode.value === 'student' && selectedClass.value !== 'ALL' && studentsMap.value[r.student_id]?.class_name !== selectedClass.value) return false;
+      if (identityMode.value === 'student' && !isInSelectedClass(studentsMap.value[r.student_id])) return false;
       return identityMode.value === 'student' ? !isAnonRecord : isAnonRecord;
     });
 
@@ -189,6 +215,9 @@ const getPlayerName = (id) => {
   if (!s) return '未知玩家';
   return `${s.class_name} - ${s.real_name || s.hidden_name}`;
 };
+const changeClassFilter = async () => {
+  if (await updateSpecialFilter()) await fetchLeaderboard();
+};
 </script>
 
 <template>
@@ -198,6 +227,7 @@ const getPlayerName = (id) => {
       <NuxtLink to="/admin" class="retro-btn back-btn">← 返回後台首頁</NuxtLink>
     </div>
 
+    <p v-if="specialFilterError" role="alert">{{ specialFilterError }}</p>
     <div class="filter-box retro-element">
       <div class="game-type-tabs">
         <button class="type-btn" :class="{ active: selectedGameType === '單字大富翁' }" @click="selectedGameType = '單字大富翁'; fetchLeaderboard()">🏘️ 大富翁</button>
@@ -280,9 +310,9 @@ const getPlayerName = (id) => {
       </div>
 
       <div class="form-group" style="margin-top: 15px;">
-        <select v-model="selectedClass" @change="fetchLeaderboard" class="retro-input class-select" v-if="identityMode === 'student'">
+        <select v-model="selectedClass" @change="changeClassFilter" class="retro-input class-select" v-if="identityMode === 'student'">
             <option value="ALL">🌟 全校排名</option>
-            <option v-for="c in classesList" :key="c" :value="c">班級：{{ c }}</option>
+            <option v-for="c in classesList" :key="c" :value="c">班級：{{ c }}</option><option v-for="group in specialClasses" :key="group.value" :value="group.value">{{ group.label }}</option>
         </select>
         <template v-if="!['動詞變化大師', '動詞對戰大師', ...verbMonopolyTypes].includes(selectedGameType)">
           <select v-model="selectedVersion" @change="onVersionChange" class="retro-input"><option value="" disabled>版本...</option><option v-for="v in availableVersions" :key="v" :value="v">{{ vocabularyVersionLabel(v) }}</option></select>

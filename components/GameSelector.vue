@@ -1,4 +1,5 @@
 <script setup>
+import { specialClassPermission } from '~/lib/admin-class-permissions';
 import { ref, onMounted, computed, onUnmounted, watch } from 'vue';
 import { farmLessonAllowed, farmPolicyTableMissing } from '~/lib/happy-farm-access';
 import { ALL_VOCAB_SCOPE, isVocabScopeAllowed, normalizeVocabScope } from '~/lib/vocab-scope-access';
@@ -153,8 +154,14 @@ const taskResultText = task => task.forcedLock ? '老師目前為你設定了個
 const loadGameUnlockTasks = async () => {
   gameUnlockTasks.value = [];
   if (!studentCookie.value || studentCookie.value.isAnon || !studentCookie.value.class || !studentCookie.value.id) return;
+  const classKeys = [studentCookie.value.class];
+  const { data: student } = await supabase.from('students').select('id').eq('student_id', studentCookie.value.id).maybeSingle();
+  if (student?.id) {
+    const { data: memberships } = await supabase.from('special_class_members').select('special_class_id').eq('student_id', student.id);
+    for (const group of memberships || []) classKeys.push(specialClassPermission(group.special_class_id));
+  }
   const { data: rules, error: ruleError } = await supabase.from('class_game_unlock_rules')
-    .select('*').eq('class_name', studentCookie.value.class).eq('enabled', true).order('id');
+    .select('*').in('class_name', classKeys).eq('enabled', true).order('id');
   if (ruleError || !rules?.length) return;
   const ruleIds = rules.map(rule => rule.id);
   const [overrideResult, recordResult] = await Promise.all([

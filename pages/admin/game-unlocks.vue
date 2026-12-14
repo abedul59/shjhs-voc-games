@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue';
-import { regularClassPermissions, schoolClassNames } from '~/lib/admin-class-permissions';
+import { isSpecialClassPermission, regularClassPermissions, schoolClassNames } from '~/lib/admin-class-permissions';
 import { GAME_ACCESS_CATALOG, gamesGroupedByCategory, normalizeGameCategories } from '~/lib/game-access-catalog';
 import { formatVocabScope, normalizeVocabScope, vocabScopeKey } from '~/lib/vocab-scope-access';
 
@@ -11,9 +11,16 @@ const authCookie = useCookie('teacher_auth');
 const isAdminCookie = useCookie('isAdmin');
 const allowedClasses = Array.isArray(authCookie.value?.classes) ? authCookie.value.classes : [];
 const isSuperAdmin = computed(() => isAdminCookie.value === true || isAdminCookie.value === 'superadmin' || allowedClasses.includes('ALL'));
-const displayClasses = computed(() => isSuperAdmin.value ? schoolClassNames() : [...regularClassPermissions(allowedClasses)].sort());
+const { options: specialClasses, load: loadSpecialClasses, members: specialClassMembers } =
+  useSpecialClassOptions(() => allowedClasses, () => isSuperAdmin.value);
+const displayClasses = computed(() => [
+  ...(isSuperAdmin.value ? schoolClassNames() : [...regularClassPermissions(allowedClasses)].sort()).map(value => ({ value, label: `${value} 班` })),
+  ...specialClasses.value
+]);
 
 const selectedClass = ref('');
+const selectedClassLabel = computed(() => displayClasses.value.find(option => option.value === selectedClass.value)?.label || '請選班級');
+let classLoadId = 0;
 const rules = ref([]);
 const students = ref([]);
 const vocabMenu = ref([]);
@@ -59,10 +66,25 @@ const loadClassData = async () => {
   if (!selectedClass.value) return;
   isLoading.value = true;
   message.value = '';
+  const key = selectedClass.value;
+  const requestId = ++classLoadId;
+  const studentQuery = supabase.from('students').select('id,student_id,real_name,seat_number,class_name');
+  let ids;
+  try {
+    if (isSpecialClassPermission(key)) ids = await specialClassMembers(key);
+  } catch (error) {
+    if (requestId !== classLoadId) return;
+    rules.value = [];
+    students.value = [];
+    message.value = error.message;
+    isLoading.value = false;
+    return;
+  }
   const [ruleResult, studentResult] = await Promise.all([
-    supabase.from('class_game_unlock_rules').select('*').eq('class_name', selectedClass.value).order('id'),
-    supabase.from('students').select('id,student_id,real_name,seat_number').eq('class_name', selectedClass.value).order('seat_number')
+    supabase.from('class_game_unlock_rules').select('*').eq('class_name', key).order('id'),
+    ids?.length === 0 ? { data: [] } : (ids ? studentQuery.in('id', ids) : studentQuery.eq('class_name', key)).order('class_name').order('seat_number')
   ]);
+  if (requestId !== classLoadId) return;
   schemaAvailable.value = !ruleResult.error;
   if (ruleResult.error) {
     rules.value = [];
@@ -77,9 +99,9 @@ const loadClassData = async () => {
 
 onMounted(async () => {
   await loadBaseData();
-  selectedClass.value = displayClasses.value[0] || '';
-  if (selectedClass.value) await loadClassData();
-  else isLoading.value = false;
+  await loadSpecialClasses();
+  selectedClass.value = displayClasses.value[0]?.value || '';
+  if (!selectedClass.value) isLoading.value = false;
 });
 watch(selectedClass, async (value, oldValue) => {
   if (!value || value === oldValue) return;
@@ -114,7 +136,7 @@ const addScope = level => {
 const removeScope = key => { form.value.requirement_scope.scopes = form.value.requirement_scope.scopes.filter(item => item !== key); };
 
 const saveRule = async () => {
-  if (!selectedClass.value || !schemaAvailable.value) return;
+  if (!selectedClass.value || !schemaAvailable.value || isLoading.value) return;
   if (!form.value.name.trim()) return alert('請輸入規則名稱。');
   if (!form.value.source_game_ids.length) return alert('請至少選擇一個累積條件的來源遊戲。');
   if (!form.value.target_game_ids.length) return alert('請至少選擇一個達標後解鎖的遊戲。');
@@ -137,7 +159,7 @@ const saveRule = async () => {
   isSaving.value = false;
   if (result.error) return message.value = `儲存失敗：${result.error.message}`;
   newRule();
-  message.value = `已儲存 ${selectedClass.value} 班解鎖規則。`;
+  message.value = `已儲存 ${selectedClassLabel.value}解鎖規則。`;
   await loadClassData();
 };
 const deleteRule = async rule => {
@@ -233,7 +255,7 @@ const saveOverride = async student => {
   <main class="unlock-admin">
     <header><div><h1>🔓 班級遊戲達標解鎖</h1><p>先建立全班共同條件，再為個別學生覆寫。</p></div><NuxtLink to="/admin/access">← 返回遊戲權限管理</NuxtLink></header>
     <p v-if="message" class="message">{{ message }}</p>
-    <section class="class-bar"><label>班級 <select v-model="selectedClass"><option v-for="cls in displayClasses" :key="cls" :value="cls">{{ cls }} 班</option></select></label><span>{{ students.length }} 位學生</span></section>
+    <section class="class-bar"><label>班級 <select v-model="selectedClass"><option v-for="cls in displayClasses" :key="cls.value" :value="cls.value">{{ cls.label }}</option></select></label><span>{{ students.length }} 位學生</span></section>
 
     <section class="editor">
       <div class="section-title"><h2>{{ editingId ? '編輯規則' : '新增規則' }}</h2><button type="button" @click="newRule">清空／新增</button></div>
@@ -254,7 +276,7 @@ const saveOverride = async student => {
       <button class="primary" :disabled="isSaving || !schemaAvailable" @click="saveRule">{{ isSaving ? '儲存中…' : '💾 儲存班級解鎖規則' }}</button>
     </section>
 
-    <section class="rules"><h2>{{ selectedClass }} 班現有規則</h2><p v-if="isLoading">讀取中…</p><article v-for="rule in rules" :key="rule.id"><div><h3>{{ rule.enabled ? '🟢' : '⚪' }} {{ rule.name }}</h3><p>{{ conditionLabel(rule.condition_mode) }}：{{ rule.required_plays }} 次／{{ rule.required_score }} 分；解鎖 {{ rule.target_game_ids?.map(gameName).join('、') }}</p></div><div><button @click="editRule(rule)">編輯</button><button @click="openOverrides(rule)">個別調整</button><button class="danger" @click="deleteRule(rule)">刪除</button></div></article><p v-if="!isLoading && !rules.length">尚未建立規則。</p></section>
+    <section class="rules"><h2>{{ selectedClassLabel }}現有規則</h2><p v-if="isLoading">讀取中…</p><article v-for="rule in rules" :key="rule.id"><div><h3>{{ rule.enabled ? '🟢' : '⚪' }} {{ rule.name }}</h3><p>{{ conditionLabel(rule.condition_mode) }}：{{ rule.required_plays }} 次／{{ rule.required_score }} 分；解鎖 {{ rule.target_game_ids?.map(gameName).join('、') }}</p></div><div><button @click="editRule(rule)">編輯</button><button @click="openOverrides(rule)">個別調整</button><button class="danger" @click="deleteRule(rule)">刪除</button></div></article><p v-if="!isLoading && !rules.length">尚未建立規則。</p></section>
 
     <section v-if="selectedRule" class="overrides">
       <h2>👤 個別調整：{{ selectedRule.name }}</h2>

@@ -3,7 +3,7 @@ import { KEEP_GAME_CHOICE_ORDER } from '~/lib/game-choice-order';
 definePageMeta({ middleware: 'auth' });
 import { ref, onMounted, computed, watch } from 'vue';
 import { farmLessonKey } from '~/lib/happy-farm-access';
-import { regularClassPermissions, schoolClassNames } from '~/lib/admin-class-permissions';
+import { isSpecialClassPermission, regularClassPermissions, schoolClassNames } from '~/lib/admin-class-permissions';
 import { GAME_ACCESS_CATALOG, gamesGroupedByCategory, normalizeGameCategories } from '~/lib/game-access-catalog';
 import { formatVocabScope, normalizeVocabScope, sameVocabScope, vocabScopeKey } from '~/lib/vocab-scope-access';
 import { SCHOOL_HOURS_LABEL } from '~/lib/school-hours-access';
@@ -52,13 +52,14 @@ const groupedGames = computed(() => gamesGroupedByCategory(gameCategories.value)
 const daysList = [{ val: 1, label: '一' }, { val: 2, label: '二' }, { val: 3, label: '三' }, { val: 4, label: '四' }, { val: 5, label: '五' }, { val: 6, label: '六' }, { val: 0, label: '日' }];
 
 // 學生個別權限管理狀態
-const displayClasses = computed(() => {
-  if (isSuperAdmin.value) {
-    return schoolClassNames();
-  }
-  return [...allowedRegularClasses.value].sort();
-});
+const { options: specialClasses, error: specialClassError, load: loadSpecialClasses, members: specialClassMembers } =
+  useSpecialClassOptions(() => allowedClasses, () => isSuperAdmin.value);
+const regularClasses = computed(() => isSuperAdmin.value ? schoolClassNames() : [...allowedRegularClasses.value].sort());
+const displayClasses = computed(() => [...regularClasses.value.map(value => ({ value, label: `${value} 班` })), ...specialClasses.value]);
 const selStudentClass = ref('');
+const isSpecialSelection = computed(() => isSpecialClassPermission(selStudentClass.value));
+const selectedClassLabel = computed(() => displayClasses.value.find(option => option.value === selStudentClass.value)?.label || '目前班級');
+let studentLoadId = 0;
 const classStudents = ref([]);
 const isFetchingStudents = ref(false);
 const classAllowedMode = ref('ALL');
@@ -85,7 +86,7 @@ const farmUnitOptions = computed(() => [...new Map(vocabMenu.value.map(item => [
 async function fetchFarmPolicy() {
   farmPolicyMessage.value = '';
   farmPolicy.value = { mode: 'all', units: [] };
-  if (!selStudentClass.value) return;
+  if (!selStudentClass.value || isSpecialSelection.value) return;
   const { data, error } = await supabase.from(farmPolicyTable.value).select('mode,units').eq('class_name', selStudentClass.value).maybeSingle();
   if (error) farmPolicyMessage.value = '農場單元權限尚未啟用，請先執行新增的 SQL：' + error.message;
   else if (data) farmPolicy.value = { mode: data.mode, units: Array.isArray(data.units) ? data.units : [] };
@@ -103,7 +104,7 @@ function addFarmVolume() {
   }
 }
 async function saveFarmPolicy() {
-  if (!selStudentClass.value || (!isSuperAdmin.value && !allowedRegularClasses.value.includes(selStudentClass.value))) return;
+  if (!selStudentClass.value || isSpecialSelection.value || (!isSuperAdmin.value && !allowedRegularClasses.value.includes(selStudentClass.value))) return;
   farmPolicySaving.value = true;
   const { error } = await supabase.from(farmPolicyTable.value).upsert({
     class_name: selStudentClass.value, mode: farmPolicy.value.mode, units: farmPolicy.value.units,
@@ -245,7 +246,8 @@ onMounted(async () => {
     initialGrade7SchoolOnly.value = grade7SchoolOnlyDraft.value;
   }
   
-  if (displayClasses.value.length > 0) selStudentClass.value = displayClasses.value[0];
+  await loadSpecialClasses();
+  if (displayClasses.value.length > 0) selStudentClass.value = displayClasses.value[0].value;
   isLoading.value = false;
 });
 
@@ -317,7 +319,20 @@ const fetchStudents = async () => {
   classSchoolAllowedMode.value = 'ALL';
   classSchoolAllowedGames.value = [];
   classAccessMessage.value = '';
-  const baseResult = await supabase.from('students').select('id, real_name, seat_number, allowed_games').eq('class_name', selStudentClass.value).order('seat_number', { ascending: true });
+  const requestId = ++studentLoadId;
+  const key = selStudentClass.value;
+  let ids;
+  try {
+    if (isSpecialClassPermission(key)) ids = await specialClassMembers(key);
+  } catch (error) {
+    if (requestId !== studentLoadId) return;
+    classAccessMessage.value = error.message;
+    isFetchingStudents.value = false;
+    return;
+  }
+  const filter = query => ids ? query.in('id', ids) : query.eq('class_name', key);
+  const baseResult = ids?.length === 0 ? { data: [] } : await filter(supabase.from('students')
+    .select('id, real_name, seat_number, class_name, allowed_games')).order('class_name').order('seat_number');
   let data = (baseResult.data || []).map(student => ({
     ...student,
     allowed_vocab_scope: { mode: 'ALL', scopes: [] },
@@ -326,9 +341,10 @@ const fetchStudents = async () => {
   let error = baseResult.error;
   if (!error && data.length) {
     const [scopeResult, schoolResult] = await Promise.all([
-      supabase.from('students').select('id, allowed_vocab_scope').eq('class_name', selStudentClass.value),
-      supabase.from('students').select('id, school_hours_allowed_games').eq('class_name', selStudentClass.value)
+      filter(supabase.from('students').select('id, allowed_vocab_scope')),
+      filter(supabase.from('students').select('id, school_hours_allowed_games'))
     ]);
+    if (requestId !== studentLoadId) return;
     vocabScopeSchemaAvailable.value = !scopeResult.error;
     schoolHoursSchemaAvailable.value = !schoolResult.error;
     const scopes = new Map((scopeResult.data || []).map(student => [student.id, student.allowed_vocab_scope]));
@@ -339,6 +355,7 @@ const fetchStudents = async () => {
       school_hours_allowed_games: schoolGames.get(student.id) || student.school_hours_allowed_games
     }));
   }
+  if (requestId !== studentLoadId) return;
   if (error) {
     classStudents.value = [];
     classAccessMessage.value = `讀取學生失敗：${error.message}`;
@@ -368,7 +385,7 @@ const openStudentModal = (student) => {
 };
 
 const saveClassAccess = async () => {
-  if (!selStudentClass.value || !displayClasses.value.includes(selStudentClass.value)) return;
+  if (!selStudentClass.value || !displayClasses.value.some(option => option.value === selStudentClass.value) || isFetchingStudents.value) return;
   if (!classStudents.value.length) {
     classAccessMessage.value = '此班目前沒有學生，沒有可套用的帳號。';
     return;
@@ -383,15 +400,20 @@ const saveClassAccess = async () => {
   if (classAllowedMode.value === 'CUSTOM' && finalAllowed.length === 0 && !confirm('目前沒有勾選任何遊戲，套用後全班都無法進行遊戲。確定繼續嗎？')) return;
   if (classSchoolAllowedMode.value === 'CUSTOM' && finalSchoolAllowed.length === 0 && !confirm('上學時段沒有勾選任何遊戲，該時段全班將無法進行遊戲。確定繼續嗎？')) return;
   if (classScopeMode.value === 'CUSTOM' && finalScope.scopes.length === 0 && !confirm('目前沒有加入任何教材範圍，套用後全班都無法選擇單元。確定繼續嗎？')) return;
-  if (!confirm(`確定將遊戲與教材範圍套用到 ${selStudentClass.value} 班全部 ${classStudents.value.length} 位學生嗎？\n\n這會覆蓋目前的個別學生設定；之後仍可再為單一學生設定例外。`)) return;
+  if (!confirm(`確定將遊戲與教材範圍套用到 ${selectedClassLabel.value} 全部 ${classStudents.value.length} 位學生嗎？\n\n這會覆蓋目前的個別學生設定；之後仍可再為單一學生設定例外。`)) return;
 
   classAccessSaving.value = true;
   classAccessMessage.value = '';
   const payload = { allowed_games: finalAllowed };
   if (schoolHoursSchemaAvailable.value) payload.school_hours_allowed_games = finalSchoolAllowed;
   if (vocabScopeSchemaAvailable.value) payload.allowed_vocab_scope = finalScope;
-  const { error } = await supabase.from('students').update(payload).eq('class_name', selStudentClass.value);
+  const target = selStudentClass.value;
+  const update = supabase.from('students').update(payload);
+  const { error } = await (isSpecialSelection.value
+    ? update.in('id', classStudents.value.map(student => student.id))
+    : update.eq('class_name', target));
   classAccessSaving.value = false;
+  if (target !== selStudentClass.value) return;
   if (error) {
     classAccessMessage.value = `全班套用失敗：${error.message}`;
     return;
@@ -399,7 +421,7 @@ const saveClassAccess = async () => {
   classStudents.value = classStudents.value.map((student) => ({ ...student, allowed_games: [...finalAllowed], school_hours_allowed_games: [...finalSchoolAllowed], allowed_vocab_scope: finalScope }));
   syncClassAccessDraft(classStudents.value);
   classAccessMessage.value = vocabScopeSchemaAvailable.value && schoolHoursSchemaAvailable.value
-    ? `已將一般時段、上學時段與教材範圍套用到 ${selStudentClass.value} 班 ${classStudents.value.length} 位學生；學生重新整理前台後生效。`
+    ? `已將一般時段、上學時段與教材範圍套用到 ${selectedClassLabel.value} ${classStudents.value.length} 位學生；學生重新整理前台後生效。`
     : '可用欄位已儲存；尚未啟用的功能需先執行對應 Supabase SQL。';
 };
 
@@ -543,15 +565,16 @@ const saveStudentAccess = async () => {
         <h3>🌻 農場遊戲可玩範圍</h3>
         <p>以學生原班為單位，分別設定兩款農場遊戲。白名單只允許列出的單元；黑名單禁止列出的單元。</p>
         <div class="unit-selector"><label><input v-model="farmPolicyGame" type="radio" value="happy"> 單字開心農場</label><label><input v-model="farmPolicyGame" type="radio" value="isekai"> 單字異世界悠閒農莊</label></div>
-        <p><strong>目前班級：{{ selStudentClass || '請先選班級' }}</strong></p>
+        <p><strong>目前班級：{{ selectedClassLabel }}</strong></p>
         <div class="unit-selector"><label><input v-model="farmPolicy.mode" type="radio" value="all"> 全部開放</label><label><input v-model="farmPolicy.mode" type="radio" value="allow"> 只准清單</label><label><input v-model="farmPolicy.mode" type="radio" value="deny"> 禁止清單</label></div>
         <template v-if="farmPolicy.mode !== 'all'">
           <div class="unit-selector"><select v-model="farmVer" class="retro-input" @change="farmVol = ''; farmUnit = ''"><option value="">版本</option><option v-for="version in availableVersions" :key="version" :value="version">{{ vocabularyVersionLabel(version) }}</option></select><select v-model="farmVol" class="retro-input" @change="farmUnit = ''"><option value="">冊數</option><option v-for="volume in farmVolumes" :key="volume">{{ volume }}</option></select><select v-model="farmUnit" class="retro-input"><option value="">單元</option><option v-for="unit in farmUnits" :key="unit">{{ unit }}</option></select><button class="retro-btn btn-primary" type="button" :disabled="!farmUnit" @click="addFarmUnit">加入單元</button><button class="retro-btn btn-secondary" type="button" :disabled="!farmVol" @click="addFarmVolume">加入整冊</button></div>
           <div class="locked-list"><span v-for="key in farmPolicy.units" :key="key" class="locked-tag">{{ key.replace(/\|/g, ' · ') }} <button type="button" class="del-btn" @click="farmPolicy.units = farmPolicy.units.filter(item => item !== key)">✖</button></span><span v-if="!farmPolicy.units.length">目前尚未選單元</span></div>
           <small>共 {{ farmUnitOptions.length }} 個單元可選；白名單若為空，這個班暫時不能玩{{ farmPolicyGameName }}。</small>
         </template>
+        <p v-if="isSpecialSelection">農場單元規則依原班套用。特殊班級可用下方白名單設定教材範圍。</p>
         <p v-if="farmPolicyMessage" role="status">{{ farmPolicyMessage }}</p>
-        <button class="retro-btn btn-primary" type="button" :disabled="!selStudentClass || farmPolicySaving" @click="saveFarmPolicy">{{ farmPolicySaving ? '儲存中…' : `儲存${farmPolicyGameName}範圍` }}</button>
+        <button class="retro-btn btn-primary" type="button" :disabled="!selStudentClass || isSpecialSelection || farmPolicySaving" @click="saveFarmPolicy">{{ farmPolicySaving ? '儲存中…' : `儲存${farmPolicyGameName}範圍` }}</button>
       </div>
 
       <div class="admin-card full-width" style="border-color: #4caf50;">
@@ -560,16 +583,18 @@ const saveStudentAccess = async () => {
         
         <div style="margin-bottom: 15px;">
           <label style="font-weight: bold; margin-right: 10px;">選擇班級：</label>
-          <select v-model="selStudentClass" class="retro-input" style="width: 200px;">
+          <select v-model="selStudentClass" :disabled="classAccessSaving" class="retro-input" style="width: 200px;">
             <option v-if="displayClasses.length === 0" value="">(無授權班級)</option>
-            <option v-for="cls in displayClasses" :key="cls" :value="cls">{{ cls }} 班</option>
+            <option v-for="cls in displayClasses" :key="cls.value" :value="cls.value">{{ cls.label }}</option>
           </select>
         </div>
 
+        <p v-if="specialClassError" role="status">{{ specialClassError }}</p>
+        <p v-if="isSpecialSelection">白名單會套用到特殊班級成員的個人帳號，並在各遊戲入口生效。</p>
         <section class="class-access-panel" aria-labelledby="class-access-title">
           <div class="class-access-heading">
             <div>
-              <h4 id="class-access-title">👥 {{ selStudentClass || '目前' }} 班統一白名單</h4>
+              <h4 id="class-access-title">👥 {{ selectedClassLabel }}統一白名單</h4>
               <p>分類及順序與「前台排版管理」完全相同。儲存後會一次套用全班，之後仍可在下方設定個別例外。</p>
             </div>
             <span class="student-count">{{ classStudents.length }} 位學生</span>
@@ -676,7 +701,7 @@ const saveStudentAccess = async () => {
 
           <p v-if="classAccessMessage" class="access-message" role="status">{{ classAccessMessage }}</p>
           <button type="button" class="retro-btn btn-primary" :disabled="!selStudentClass || !classStudents.length || classAccessSaving" @click="saveClassAccess">
-            {{ classAccessSaving ? '套用中…' : `💾 套用到 ${selStudentClass || '目前'} 班全班` }}
+            {{ classAccessSaving ? '套用中…' : `💾 套用到 ${selectedClassLabel}全班` }}
           </button>
         </section>
 

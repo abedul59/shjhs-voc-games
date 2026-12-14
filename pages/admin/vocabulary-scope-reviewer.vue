@@ -217,7 +217,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <AdminExamAccessGate v-if="!accessVerified" @verified="unlockExam" />
+  <AdminExamAccessGate reviewer v-if="!accessVerified" @verified="unlockExam" />
   <main v-else class="reviewer-page">
     <header class="page-header"><div><h1>🔎 英文單字超出範圍審題器</h1><p>貼入文章、題目、選項或截圖，依考試範圍檢查單字。</p></div><nav><NuxtLink to="/admin/regular-exam-generator">段考出題器</NuxtLink><NuxtLink to="/admin/automation-engineering">返回自動化工程</NuxtLink></nav></header>
     <p v-if="status" class="status" role="status">{{ status }}</p>
