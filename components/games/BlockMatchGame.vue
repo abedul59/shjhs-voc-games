@@ -95,6 +95,9 @@ const sfx = {
   click: () => playTone(800, 'square', 0.05, 0.05),
   error: () => playTone(200, 'sawtooth', 0.1, 0.1),
   match: () => { playTone(600, 'sine', 0.1, 0.1); setTimeout(() => playTone(800, 'sine', 0.15, 0.1), 100); },
+  shatter: () => { playTone(130, 'triangle', .18, .16); playTone(365, 'sawtooth', .08, .06); },
+  launch: () => playTone(720, 'triangle', .38, .08),
+  merge: () => { playTone(660, 'sine', .22, .12); playTone(990, 'triangle', .32, .07); },
   win: () => { [523, 659, 783, 1046].forEach((f, i) => setTimeout(() => playTone(f, 'sine', 0.3), i * 150)); }
 };
 
@@ -289,7 +292,7 @@ const brickMistake = question => {
 };
 
 const brickSolved = (question, seconds) => {
-  sfx.match();
+  sfx.merge();
   correctWords.value.add(question.en_us);
   wordStats.value[question.en_us] = { totalTime: seconds, count: 1 };
   if (modeSettings.value.bricks.speak) speakWord(question.sentence);
@@ -356,7 +359,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="game-container" :class="{ 'sentence-mode': sentenceMode, 'sentence-playing': sentenceMode && layout && !isGameFinished, 'adaptive-mode': adaptive }">
+  <div class="game-container" :class="{ 'sentence-mode': sentenceMode, 'sentence-playing': sentenceMode && layout && !isGameFinished, 'adaptive-mode': adaptive, 'brick-mode': brickMode && !isGameFinished }">
     <template v-if="sentenceMode && !layout">
       <h1>方塊消消樂 改</h1>
       <p>選一個英文例句方塊，再選能填入空格的單字。配對成功就會消除。</p>
@@ -399,10 +402,14 @@ onUnmounted(() => {
 
     <p v-if="errorMsg" class="error-msg">{{ errorMsg }}</p>
 
-    <ol v-if="brickMode && !isGameFinished" :key="roundKey" class="brick-questions" aria-label="消去三磚">
-      <SentenceBrickQuestion v-for="(question, index) in brickQuestions" :key="question.id"
-        :question="question" :number="index + 1" @mistake="brickMistake(question)" @solved="brickSolved(question, $event)" />
-    </ol>
+    <section v-if="brickMode && !isGameFinished" class="brick-board" aria-label="消去三磚">
+      <p class="brick-instructions"><strong>消去三磚</strong>　點掉右邊三個錯誤選項，留下正確選項，它就會自動飛入左邊的空格。</p>
+      <ol :key="roundKey" class="brick-questions" aria-label="題目">
+        <SentenceBrickQuestion v-for="(question, index) in brickQuestions" :key="question.id"
+          :question="question" :number="index + 1" @mistake="brickMistake(question)"
+          @shatter="sfx.shatter()" @launch="sfx.launch()" @solved="brickSolved(question, $event)" />
+      </ol>
+    </section>
 
     <div v-if="!brickMode && !isGameFinished && (!sentenceMode || layout)" class="card-grid-wrapper" :class="{ 'adaptive-board': adaptive }">
       <section v-for="group in cardGroups" :key="group.id" :class="['card-group', group.id]">
@@ -652,5 +659,14 @@ onUnmounted(() => {
   .adaptive-board .words .card { min-height: 44px; padding: .35rem; }
   .selected-sentence { display: block; margin: 0 0 .4rem; overflow-wrap: anywhere; font-size: .9rem; }
 }
-.brick-questions { list-style: none; min-width: 0; margin: 0; padding: 0; display: grid; gap: .8rem; }
+.brick-board { min-width: 0; }
+.brick-instructions { margin: 0 0 4px; font-size: .88rem; line-height: 1.25; }
+.brick-questions { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+@media (max-width: 680px) {
+  .brick-mode.sentence-playing { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .brick-mode .play-rail { position: static; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; }
+  .brick-mode .play-rail h1, .brick-mode .rail-stats { margin: 0; }
+  .brick-mode .rail-stats { display: flex; gap: 6px; }
+  .brick-mode .rail-stats > div { display: flex; align-items: baseline; gap: 3px; font-size: .75rem; }
+}
 </style>
