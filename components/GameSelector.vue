@@ -16,7 +16,7 @@ const studentCookie = useCookie('currentStudent');
 
 const vocabMenu = ref([]);
 const vocabularyCatalog = ref(null);
-const selectedGameType = ref('match'); 
+const selectedGameType = ref(useRoute().query.game === 'sentenceBlocks' ? 'sentenceBlocks' : 'match');
 const selectedVersion = ref('');
 const selectedVolume = ref('');
 const selectedUnit = ref('');

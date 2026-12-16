@@ -1,4 +1,5 @@
 <script setup>
+import { readSentenceBlockSettings, writeSentenceBlockSettings, SENTENCE_BLOCK_SETTINGS_PREFIX } from '~/lib/sentence-block-settings';
 import { KEEP_GAME_CHOICE_ORDER } from '~/lib/game-choice-order';
 definePageMeta({ middleware: 'auth' });
 import { ref, onMounted, computed, watch } from 'vue';
@@ -42,7 +43,9 @@ const shuffleGameOptions = computed({
     settings.value.locked_units = enabled ? units : [...units, KEEP_GAME_CHOICE_ORDER];
   }
 });
-const visibleLockedUnits = computed(() => settings.value.locked_units.filter(item => !String(item).startsWith('@vocabulary-catalog:') && !String(item).startsWith('@grammar-version-menu:') && item !== GRADE7_SCHOOL_ID_ONLY && item !== KEEP_GAME_CHOICE_ORDER));
+const sentenceBlockModes = [{ id: 'classic', label: '經典 4×4' }, { id: 'adaptive', label: '自適應書本' }];
+const sentenceBlockSettings = ref(readSentenceBlockSettings([]));
+const visibleLockedUnits = computed(() => settings.value.locked_units.filter(item => !String(item).startsWith('@vocabulary-catalog:') && !String(item).startsWith('@grammar-version-menu:') && item !== GRADE7_SCHOOL_ID_ONLY && item !== KEEP_GAME_CHOICE_ORDER && !String(item).startsWith(SENTENCE_BLOCK_SETTINGS_PREFIX)));
 const selVer = ref(''); const selVol = ref(''); const selUnit = ref('');
 
 const gamesList = GAME_ACCESS_CATALOG;
@@ -237,6 +240,7 @@ onMounted(async () => {
       : { error: true };
     studentNumberSchemaAvailable.value = hasSetting && !schoolIdError;
     settings.value.disabled_games = s.disabled_games || []; settings.value.locked_units = s.locked_units || [];
+    sentenceBlockSettings.value = readSentenceBlockSettings(s.locked_units, s.match_penalty_points ?? 5);
     settings.value.restrict_play_time = s.restrict_play_time || false; settings.value.allow_play_days = s.allow_play_days || [1,2,3,4,5];
     settings.value.allow_play_start = s.allow_play_start ? s.allow_play_start.substring(0,5) : '08:00'; settings.value.allow_play_end = s.allow_play_end ? s.allow_play_end.substring(0,5) : '17:00';
     settings.value.login_blocked_message = s.login_blocked_message || '⚠️ 目前為系統管制時間，暫不開放登入喔！'; 
@@ -270,6 +274,12 @@ const saveSettings = async () => {
     return;
   }
   isSaving.value = true;
+  if (Object.values(sentenceBlockSettings.value).some(mode => !Number.isInteger(mode.penalty) || mode.penalty < 0 || mode.penalty > 100)) {
+    alert('方塊消消樂 改的扣分須為 0～100 的整數。');
+    isSaving.value = false;
+    return;
+  }
+  settings.value.locked_units = writeSentenceBlockSettings(settings.value.locked_units, sentenceBlockSettings.value);
   settings.value.locked_units = writeVocabularyCatalog(settings.value.locked_units, vocabularyCatalog.value);
   if (!settings.value.student_number_login_enabled) grade7SchoolOnlyDraft.value = false;
   settings.value.locked_units = withGrade7SchoolIdOnly(settings.value.locked_units, grade7SchoolOnlyDraft.value);
@@ -467,6 +477,15 @@ const saveStudentAccess = async () => {
       
       <template v-if="isSuperAdmin">
 
+        <div class="admin-card">
+          <h3>方塊消消樂 改</h3>
+          <fieldset v-for="mode in sentenceBlockModes" :key="mode.id">
+            <legend>{{ mode.label }}</legend>
+            <label>配對錯誤扣分 <input v-model.number="sentenceBlockSettings[mode.id].penalty" type="number" min="0" max="100" step="1"></label>
+            <label><input v-model="sentenceBlockSettings[mode.id].speak" type="checkbox"> 配對成功朗讀例句</label>
+          </fieldset>
+          <p>修改後請儲存全域設定。</p>
+        </div>
         <div class="admin-card">
           <h3>選擇題選項順序</h3>
           <label class="toggle-label"><input v-model="shuffleGameOptions" type="checkbox"> 隨機排列遊戲選項</label>

@@ -2,6 +2,7 @@
 import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { prepareEnglishUtterance } from '~/utils/englishSpeech';
 import { ref, onMounted, onUnmounted, computed } from 'vue';
+import { readSentenceBlockSettings } from '~/lib/sentence-block-settings';
 import { SENTENCE_BLOCK_PAIRS, sentenceBlockPairs } from '~/lib/sentence-block-pairs';
 
 const props = defineProps({ sentenceMode: Boolean });
@@ -49,6 +50,7 @@ const correctWords = ref(new Set());
 const wrongWords = ref(new Set());
 
 const wordStats = ref({});
+const modeSettings = ref(readSentenceBlockSettings([]));
 const gameConfig = ref({ match_card_count: SENTENCE_BLOCK_PAIRS, match_penalty_points: 5 });
 
 // 🌟 動態網格樣式：根據總牌數決定欄數，確保排版盡可能接近正方形
@@ -128,10 +130,11 @@ onMounted(async () => {
   }
 
   try {
-    const { data: settingsData } = await supabase.from('system_settings').select('match_card_count, match_penalty_points').eq('id', 1).single();
+    const { data: settingsData } = await supabase.from('system_settings').select('match_card_count, match_penalty_points, locked_units').eq('id', 1).single();
     if (settingsData) {
       if (!props.sentenceMode && settingsData.match_card_count) gameConfig.value.match_card_count = settingsData.match_card_count;
-      if (settingsData.match_penalty_points !== null) gameConfig.value.match_penalty_points = settingsData.match_penalty_points;
+      if (settingsData.match_penalty_points != null) gameConfig.value.match_penalty_points = settingsData.match_penalty_points;
+      modeSettings.value = readSentenceBlockSettings(settingsData.locked_units, gameConfig.value.match_penalty_points);
     }
   } catch(e) { console.error("讀取設定失敗", e); }
 
@@ -178,6 +181,11 @@ const chooseLayout = mode => {
 };
 
 const startRound = () => {
+  clearTimeout(mismatchTimer);
+  checkingPair.value = false;
+  correctWords.value.clear();
+  wrongWords.value.clear();
+  wordStats.value = Object.create(null);
   allVocabs.value = shuffleArray([...allVocabs.value]);
 
   const numPairs = pairCount.value;
@@ -233,7 +241,7 @@ const flipCard = (index) => {
       matchedPairs.value++;
 
       correctWords.value.add(enWord);
-      if (props.sentenceMode) speakWord(card.vocab.sentence);
+      if (props.sentenceMode && modeSettings.value[layout.value].speak) speakWord(card.vocab.sentence);
 
       if (props.sentenceMode) wordStats.value[enWord].startTime = firstSelection.value.selectedAt;
       if (wordStats.value[enWord] && wordStats.value[enWord].startTime) {
@@ -249,7 +257,7 @@ const flipCard = (index) => {
       }
     } else {
       sfx.error(); // 播放點錯音效
-      score.value -= gameConfig.value.match_penalty_points;
+      score.value = Math.max(0, score.value - (props.sentenceMode ? modeSettings.value[layout.value].penalty : gameConfig.value.match_penalty_points));
       // 兩張中文卡也要記錄各自對應的英文單字，供個人熟練度分析。
       wrongWords.value.add(firstSelection.value.card.vocab.en_us);
       wrongWords.value.add(card.vocab.en_us);
@@ -290,7 +298,7 @@ const finishGame = async () => {
           unit_played: route.query.unit,
           score: score.value,
           time_taken_seconds: timeSpent.value,
-          attempt_number: attemptNumber.value,
+          attempt_number: attemptNumber.value++,
           correct_words: Array.from(correctWords.value).join(','),
           wrong_words: Array.from(wrongWords.value).join(','),
           word_intervals: JSON.stringify(intervalsObj),
@@ -304,7 +312,8 @@ const finishGame = async () => {
 };
 
 const restartGame = () => {
-  window.location.reload();
+  if (props.sentenceMode) startRound();
+  else window.location.reload();
 };
 
 onUnmounted(() => {
@@ -318,7 +327,7 @@ onUnmounted(() => {
   <div class="game-container" :class="{ 'sentence-mode': sentenceMode, 'sentence-playing': sentenceMode && layout && !isGameFinished, 'adaptive-mode': adaptive }">
     <template v-if="sentenceMode && !layout">
       <h1>方塊消消樂 改</h1>
-      <p>選一個英文例句方塊，再選能填入空格的單字。配對成功就會消除，並朗讀完整例句。</p>
+      <p>選一個英文例句方塊，再選能填入空格的單字。配對成功就會消除。</p>
     </template>
     <section v-if="sentenceMode && !layout" class="layout-picker retro-element">
       <h2>選擇遊戲版面</h2>
@@ -355,7 +364,7 @@ onUnmounted(() => {
 
     <p v-if="errorMsg" class="error-msg">{{ errorMsg }}</p>
 
-    <div v-if="!isGameFinished && (!sentenceMode || layout)" class="card-grid-wrapper" :class="{ 'adaptive-board': adaptive }">
+    <div v-if="!isGameFinished && (!sentenceMode || layout)" class="card-grid-wrapper" :class="{ 'adaptive-board': adaptive }" :style="adaptive ? { '--book-rows': Math.ceil(pairCount / 2) } : null">
       <section v-for="group in cardGroups" :key="group.id" :class="['card-group', group.id]">
         <h2 v-if="group.label">{{ group.label }}</h2>
         <p v-if="group.id === 'words' && selectedSentence" class="selected-sentence" aria-live="polite">{{ selectedSentence.replaceAll('＿＿＿', '_____') }}</p>
@@ -382,9 +391,9 @@ onUnmounted(() => {
       <p class="final-time">總耗時: <strong>{{ timeSpent }}</strong> 秒</p>
 
       <div class="end-actions" style="margin-top: 30px; display: flex; justify-content: center; gap: 20px; flex-wrap: wrap;">
-        <button @click="restartGame" class="retro-btn restart-btn">{{ sentenceMode ? '重新選擇版面' : '🔄 同單元再玩一次' }}</button>
+        <button @click="restartGame" class="retro-btn restart-btn">{{ sentenceMode ? '同單元同模式再玩一次' : '🔄 同單元再玩一次' }}</button>
         <NuxtLink v-if="sentenceMode && currentStudent && !currentStudent.isAnon" :to="{ path: '/history', query: { game: gameType } }" class="retro-btn">我的紀錄</NuxtLink>
-        <NuxtLink to="/" class="retro-btn home-btn">🏠 回到首頁</NuxtLink>
+        <NuxtLink :to="sentenceMode ? { path: '/', query: { game: 'sentenceBlocks' } } : '/'" class="retro-btn home-btn">{{ sentenceMode ? '換另一個模式單元開始' : '🏠 回到首頁' }}</NuxtLink>
       </div>
     </div>
   </div>
@@ -560,7 +569,7 @@ onUnmounted(() => {
   position: relative;
   box-sizing: border-box;
   display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 2px;
   align-items: stretch;
   padding: 5px 7px 10px;
@@ -580,6 +589,12 @@ onUnmounted(() => {
 .adaptive-board .zh-card { min-height: 72px; text-align: left; justify-content: flex-start; font-size: 1rem; line-height: 1.45; }
 .adaptive-board .card span { max-height: none; overflow: visible; }
 .selected-sentence { display: none; }
+@media (min-width: 701px) {
+  .adaptive-board { grid-template-rows: auto repeat(var(--book-rows), minmax(72px, 1fr)); row-gap: 10px; }
+  .adaptive-board .card-group { grid-row: 1 / -1; display: grid; grid-template-rows: subgrid; }
+  .adaptive-board .card-grid { grid-row: 2 / -1; grid-template-rows: subgrid; grid-auto-rows: 1fr; }
+  .adaptive-board .card { min-height: 72px; height: 100%; }
+}
 @media (max-width: 700px) {
   .sentence-playing { grid-template-columns: clamp(62px, 17vw, 92px) minmax(0, 1fr); padding-inline: 8px; gap: 8px; }
   .play-rail { padding: .45rem .3rem; }
