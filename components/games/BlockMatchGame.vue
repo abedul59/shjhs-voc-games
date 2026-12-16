@@ -339,6 +339,15 @@ const restartGame = () => {
   else window.location.reload();
 };
 
+const chooseAnotherMode = () => {
+  layout.value = '';
+  isGameFinished.value = false;
+  cards.value = [];
+  brickQuestions.value = [];
+  firstSelection.value = null;
+  window.scrollTo(0, 0);
+};
+
 onUnmounted(() => {
   clearInterval(timer);
   clearTimeout(mismatchTimer);
@@ -424,7 +433,8 @@ onUnmounted(() => {
       <div class="end-actions" style="margin-top: 30px; display: flex; justify-content: center; gap: 20px; flex-wrap: wrap;">
         <button @click="restartGame" class="retro-btn restart-btn">{{ sentenceMode ? '同單元同模式再玩一次' : '🔄 同單元再玩一次' }}</button>
         <NuxtLink v-if="sentenceMode && currentStudent && !currentStudent.isAnon" :to="{ path: '/history', query: { game: gameType } }" class="retro-btn">我的紀錄</NuxtLink>
-        <NuxtLink :to="sentenceMode ? { path: '/', query: { game: 'sentenceBlocks' } } : '/'" class="retro-btn home-btn">{{ sentenceMode ? '換另一個模式單元開始' : '🏠 回到首頁' }}</NuxtLink>
+        <button v-if="sentenceMode" type="button" class="retro-btn home-btn" @click="chooseAnotherMode">同單元換另一個模式</button>
+        <NuxtLink :to="sentenceMode ? { path: '/', query: { game: 'sentenceBlocks' } } : '/'" class="retro-btn">{{ sentenceMode ? '回首頁選另一單元' : '🏠 回到首頁' }}</NuxtLink>
       </div>
     </div>
   </div>
