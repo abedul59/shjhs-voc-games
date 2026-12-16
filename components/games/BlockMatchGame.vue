@@ -1,0 +1,465 @@
+<script setup>
+import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
+import { prepareEnglishUtterance } from '~/utils/englishSpeech';
+import { ref, onMounted, onUnmounted, computed } from 'vue';
+import { SENTENCE_BLOCK_PAIRS, sentenceBlockPairs } from '~/lib/sentence-block-pairs';
+
+const props = defineProps({ sentenceMode: Boolean });
+const gameType = props.sentenceMode ? '方塊消消樂 改' : '單字方塊消消樂';
+const pairCount = computed(() => Math.min(gameConfig.value.match_card_count, allVocabs.value.length));
+const checkingPair = ref(false);
+let mismatchTimer;
+
+const route = useRoute();
+const supabase = useSupabaseClient();
+const studentCookie = useCookie('currentStudent');
+
+const currentStudent = ref(null);
+const allVocabs = ref([]);
+const cards = ref([]);
+const firstSelection = ref(null);
+const score = ref(0);
+const matchedPairs = ref(0);
+const timeSpent = ref(0);
+let timer = null;
+
+const errorMsg = ref('');
+const isGameFinished = ref(false);
+const attemptNumber = ref(1);
+
+const correctWords = ref(new Set());
+const wrongWords = ref(new Set());
+
+const wordStats = ref({});
+const gameConfig = ref({ match_card_count: SENTENCE_BLOCK_PAIRS, match_penalty_points: 5 });
+
+// 🌟 動態網格樣式：根據總牌數決定欄數，確保排版盡可能接近正方形
+const gridStyle = computed(() => {
+  if (props.sentenceMode) return { gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' };
+  const totalCards = gameConfig.value.match_card_count * 2;
+  let cols = 4;
+  if (totalCards === 12) cols = 3;      // 3x4 或 4x3
+  else if (totalCards === 16) cols = 4; // 4x4 (完美正方形)
+  else if (totalCards === 20) cols = 4; // 4x5
+  else if (totalCards === 24) cols = 4; // 4x6
+
+  // 手機版自適應
+  if (typeof window !== 'undefined' && window.innerWidth < 600) {
+     cols = totalCards <= 12 ? 3 : 4;
+  }
+
+  return {
+    gridTemplateColumns: `repeat(${cols}, 1fr)`
+  };
+});
+
+// =====================================
+// 🔊 音效與發音系統
+// =====================================
+const audioCtx = typeof window !== 'undefined' ? new (window.AudioContext || window.webkitAudioContext)() : null;
+const playTone = (freq, type, duration, vol = 0.1) => {
+  if (!audioCtx) return;
+  try {
+    const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain();
+    osc.type = type; osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+    gain.gain.setValueAtTime(vol, audioCtx.currentTime); gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+    osc.connect(gain); gain.connect(audioCtx.destination); osc.start(); osc.stop(audioCtx.currentTime + duration);
+  } catch (e) {}
+};
+
+const sfx = {
+  click: () => playTone(800, 'square', 0.05, 0.05),
+  error: () => playTone(200, 'sawtooth', 0.1, 0.1),
+  match: () => { playTone(600, 'sine', 0.1, 0.1); setTimeout(() => playTone(800, 'sine', 0.15, 0.1), 100); },
+  win: () => { [523, 659, 783, 1046].forEach((f, i) => setTimeout(() => playTone(f, 'sine', 0.3), i * 150)); }
+};
+
+const speakWord = (text) => {
+  if ('speechSynthesis' in window && text) {
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = 'en-US';
+    utterance.rate = 0.9;
+    window.speechSynthesis.speak(prepareEnglishUtterance(utterance));
+  }
+};
+
+const shuffleArray = (array) => {
+    let currentIndex = array.length,  randomIndex;
+    while (currentIndex != 0) {
+        randomIndex = Math.floor(Math.random() * currentIndex);
+        currentIndex--;
+        [array[currentIndex], array[randomIndex]] = [array[randomIndex], array[currentIndex]];
+    }
+    return array;
+};
+
+onMounted(async () => {
+  currentStudent.value = studentCookie.value;
+
+  const { version, volume, unit } = route.query;
+  if (!version || !volume || !unit) {
+    errorMsg.value = '⚠️ 參數錯誤，請返回首頁重新選擇！';
+    return;
+  }
+
+  try {
+    const { data: settingsData } = await supabase.from('system_settings').select('match_card_count, match_penalty_points').eq('id', 1).single();
+    if (settingsData) {
+      if (!props.sentenceMode && settingsData.match_card_count) gameConfig.value.match_card_count = settingsData.match_card_count;
+      if (settingsData.match_penalty_points !== null) gameConfig.value.match_penalty_points = settingsData.match_penalty_points;
+    }
+  } catch(e) { console.error("讀取設定失敗", e); }
+
+  try {
+    if (currentStudent.value && !currentStudent.value.isAnon) {
+      const recordQuery = supabase.from('game_records')
+        .select('attempt_number')
+        .eq('student_id', currentStudent.value.id)
+        .eq('version', version).eq('volume', volume).eq('unit_played', unit)
+      const { data: records } = await (props.sentenceMode ? recordQuery.eq('game_type', gameType)
+        : recordQuery.or('game_type.eq.單字方塊消消樂,game_type.is.null'))
+        .order('attempt_number', { ascending: false }).limit(1);
+
+      if (records && records.length > 0) attemptNumber.value = records[0].attempt_number + 1;
+    }
+
+    const { data, error } = await supabase.from('vocabularies')
+      .select('*')
+      .eq('version', version).in('volume', resolveVocabularyVolumes(volume)).in('unit', resolveVocabularyUnits(unit));
+
+    if (error) throw error;
+
+    if (data && data.length > 0) {
+      const shuffled = shuffleArray([...data]);
+      allVocabs.value = props.sentenceMode ? sentenceBlockPairs(shuffled) : shuffled;
+      if (props.sentenceMode && allVocabs.value.length < SENTENCE_BLOCK_PAIRS) {
+        errorMsg.value = `此範圍只有 ${allVocabs.value.length} 組可配對的單字例句。4×4 棋盤需要 8 組，請回首頁選擇較大的範圍。`;
+        return;
+      }
+      startRound();
+    } else {
+      errorMsg.value = '⚠️ 找不到該單元的單字！';
+    }
+  } catch (err) {
+    console.error(err);
+    errorMsg.value = '連線錯誤！';
+  }
+});
+
+const startRound = () => {
+  allVocabs.value = shuffleArray([...allVocabs.value]);
+
+  const numPairs = pairCount.value;
+  const selectedVocabs = allVocabs.value.slice(0, numPairs);
+  let initialCards = [];
+
+  selectedVocabs.forEach(vocab => {
+    wordStats.value[vocab.en_us] = { totalTime: 0, count: 0, startTime: null };
+
+    initialCards.push({ id: vocab.id + '-en', text: vocab.en_us, pairId: vocab.id, type: 'en', isSelected: false, isMatched: false, vocab: vocab });
+    initialCards.push({ id: vocab.id + '-zh', text: props.sentenceMode ? vocab.prompt : vocab.zh_tw, pairId: vocab.id, type: 'zh', isSelected: false, isMatched: false, vocab: vocab });
+  });
+
+  cards.value = shuffleArray(initialCards);
+
+  score.value = 100;
+  matchedPairs.value = 0;
+  timeSpent.value = 0;
+  isGameFinished.value = false;
+  firstSelection.value = null;
+
+  clearInterval(timer);
+  timer = setInterval(() => { timeSpent.value++; }, 1000);
+};
+
+const flipCard = (index) => {
+  if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume(); // 解除瀏覽器音效限制
+
+  const card = cards.value[index];
+  if (checkingPair.value || card.isSelected || card.isMatched || isGameFinished.value) return;
+
+  card.isSelected = true;
+  sfx.click();
+
+  // 🌟 點到英文方塊時，用語音唸出來
+  if (card.type === 'en' && !props.sentenceMode) {
+      speakWord(card.text);
+      if (wordStats.value[card.text] && !wordStats.value[card.text].startTime) {
+          wordStats.value[card.text].startTime = Date.now();
+      }
+  }
+
+  if (!firstSelection.value) {
+    firstSelection.value = { index, card, selectedAt: Date.now() };
+  } else {
+    const isMatch = firstSelection.value.card.pairId === card.pairId;
+    const enWord = card.vocab.en_us;
+
+    if (isMatch) {
+      sfx.match(); // 播放配對成功音效
+      cards.value[firstSelection.value.index].isMatched = true;
+      card.isMatched = true;
+      matchedPairs.value++;
+
+      correctWords.value.add(enWord);
+      if (props.sentenceMode) speakWord(card.vocab.sentence);
+
+      if (props.sentenceMode) wordStats.value[enWord].startTime = firstSelection.value.selectedAt;
+      if (wordStats.value[enWord] && wordStats.value[enWord].startTime) {
+          const timeDiff = (Date.now() - wordStats.value[enWord].startTime) / 1000;
+          wordStats.value[enWord].totalTime += timeDiff;
+          wordStats.value[enWord].count += 1;
+          wordStats.value[enWord].startTime = null;
+      }
+
+      if (matchedPairs.value === pairCount.value) {
+        sfx.win(); // 播放通關音效
+        finishGame();
+      }
+    } else {
+      sfx.error(); // 播放點錯音效
+      score.value -= gameConfig.value.match_penalty_points;
+      // 兩張中文卡也要記錄各自對應的英文單字，供個人熟練度分析。
+      wrongWords.value.add(firstSelection.value.card.vocab.en_us);
+      wrongWords.value.add(card.vocab.en_us);
+
+      const firstIdx = firstSelection.value.index;
+      checkingPair.value = true;
+      mismatchTimer = setTimeout(() => {
+        checkingPair.value = false;
+        cards.value[firstIdx].isSelected = false;
+        cards.value[index].isSelected = false;
+      }, 400);
+    }
+    firstSelection.value = null;
+  }
+};
+
+const finishGame = async () => {
+  clearInterval(timer);
+  isGameFinished.value = true;
+
+  if (score.value < 0) score.value = 0;
+
+  if (currentStudent.value && !currentStudent.value.isAnon) {
+      const intervalsObj = {};
+      for (const word in wordStats.value) {
+          const stat = wordStats.value[word];
+          if (stat.count > 0) {
+              intervalsObj[word] = parseFloat((stat.totalTime / stat.count).toFixed(2));
+          }
+      }
+
+      // 🌟 已移除舊版會引發崩潰的背景音樂切換程式碼
+      // 🌟 統一使用 time_taken_seconds，避免資料庫欄位報錯
+      const { error } = await supabase.from('game_records').insert([{
+          student_id: currentStudent.value.id,
+          version: route.query.version,
+          volume: route.query.volume,
+          unit_played: route.query.unit,
+          score: score.value,
+          time_taken_seconds: timeSpent.value,
+          attempt_number: attemptNumber.value,
+          correct_words: Array.from(correctWords.value).join(','),
+          wrong_words: Array.from(wrongWords.value).join(','),
+          word_intervals: JSON.stringify(intervalsObj),
+          game_type: gameType
+      }]);
+
+      if (error) {
+          console.error("寫入成績失敗：", error);
+      }
+  }
+};
+
+const restartGame = () => {
+  window.location.reload();
+};
+
+onUnmounted(() => { clearInterval(timer); clearTimeout(mismatchTimer); });
+</script>
+
+<template>
+  <div class="game-container" :class="{ 'sentence-mode': sentenceMode }">
+    <template v-if="sentenceMode">
+      <h1>方塊消消樂 改</h1>
+      <p>選一個英文例句方塊，再選能填入空格的單字。配對成功就會消除，並朗讀完整例句。</p>
+    </template>
+    <div class="header-bar retro-element">
+      <div class="stats">
+        <span class="stat-item score">💯 分數: {{ score }}</span>
+        <span class="stat-item time">⏳ 耗時: {{ timeSpent }}s</span>
+        <span class="stat-item progress">✅ 進度: {{ matchedPairs }}/{{ pairCount }}</span>
+      </div>
+      <NuxtLink to="/" class="retro-btn back-btn">放棄挑戰</NuxtLink>
+    </div>
+
+    <p v-if="errorMsg" class="error-msg">{{ errorMsg }}</p>
+
+    <div v-if="!isGameFinished" class="card-grid-wrapper">
+      <div class="card-grid" :style="gridStyle">
+        <button
+          type="button"
+          v-for="(card, index) in cards"
+          :key="card.id"
+          class="card retro-element"
+          :class="{ selected: card.isSelected, matched: card.isMatched, 'en-card': card.type === 'en', 'zh-card': card.type === 'zh' }"
+          :disabled="card.isMatched"
+          :aria-pressed="card.isSelected"
+          @click="flipCard(index)"
+        >
+           <span>{{ card.text }}</span>
+        </button>
+      </div>
+    </div>
+
+    <div v-if="isGameFinished" class="result-box retro-element">
+      <h2>🎉 挑戰完成！</h2>
+      <p class="final-score">最終得分: <strong>{{ score }}</strong></p>
+      <p class="final-time">總耗時: <strong>{{ timeSpent }}</strong> 秒</p>
+
+      <div class="end-actions" style="margin-top: 30px; display: flex; justify-content: center; gap: 20px; flex-wrap: wrap;">
+        <button @click="restartGame" class="retro-btn restart-btn">🔄 同單元再玩一次</button>
+        <NuxtLink v-if="sentenceMode && currentStudent && !currentStudent.isAnon" :to="{ path: '/history', query: { game: gameType } }" class="retro-btn">我的紀錄</NuxtLink>
+        <NuxtLink to="/" class="retro-btn home-btn">🏠 回到首頁</NuxtLink>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.game-container { padding: 15px; max-width: 900px; margin: 0 auto; min-height: 100vh;}
+.header-bar { display: flex; justify-content: space-between; align-items: center; background-color: var(--box-bg); border: var(--border-width) solid var(--border-color); border-radius: var(--radius-element); padding: 15px 20px; margin-bottom: 20px; box-shadow: var(--shadow-box); flex-wrap: wrap; gap: 10px;}
+.stats { display: flex; gap: 20px; font-size: 1.2rem; font-weight: 900; }
+.score { color: var(--danger-color); }
+.time { color: var(--primary-color); }
+.progress { color: var(--success-color); }
+.back-btn { font-size: 1rem; padding: 8px 15px; background-color: var(--btn-danger-bg); color: var(--text-main); }
+
+/* 包裝層用來讓整個 Grid 置中且緊湊 */
+.card-grid-wrapper {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+}
+
+/* 🌟 強制呈現方塊陣列感 */
+.card-grid {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  max-width: 700px; /* 限制最大寬度，讓它在大螢幕上也是個緊湊的正方形 */
+}
+
+/* 🌟 完美的正方形卡片 */
+.card {
+  width: 100%;
+  aspect-ratio: 1 / 1; /* 強制正方形 */
+  cursor: pointer;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  padding: 5px;
+  box-sizing: border-box; /* 確保邊框不會撐破寬度 */
+  word-break: break-word; /* 允許長單字換行 */
+  hyphens: auto; /* 長單字自動加連字符 */
+  font-weight: 900;
+  line-height: 1.1;
+  overflow: hidden; /* 防止文字溢出 */
+
+  background-color: var(--box-bg);
+  border: var(--border-width) solid var(--border-color);
+  border-radius: var(--radius-element);
+  box-shadow: var(--shadow-btn);
+
+  transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  user-select: none;
+}
+
+/* 🌟 動態文字大小 clamp(最小值, 理想值, 最大值)，防止撐破正方形 */
+.card.en-card {
+  font-family: monospace;
+  color: var(--primary-color);
+  font-size: clamp(0.9rem, 2.5vw, 1.6rem);
+}
+.card.zh-card {
+  font-family: 'Noto Sans TC', sans-serif;
+  color: var(--danger-color);
+  font-size: clamp(0.9rem, 2.2vw, 1.4rem);
+}
+
+.card:hover:not(.matched):not(.selected) {
+  transform: translateY(-2px);
+  filter: brightness(0.95);
+}
+.card:active:not(.matched):not(.selected) {
+  transform: var(--transform-active);
+  box-shadow: var(--shadow-btn-active);
+}
+
+/* ✨ 選取狀態 */
+.card.selected {
+  background-color: var(--tab-active-bg);
+  border-color: #ff9800;
+  color: var(--text-main);
+  transform: scale(0.95);
+  box-shadow: inset 0 3px 5px rgba(0,0,0,0.1);
+}
+
+/* 🌟 成功配對後：完全消失！ */
+.card.matched {
+  opacity: 0;
+  visibility: hidden; /* 隱藏但保留佔位，維持網格形狀 */
+  transform: scale(0); /* 縮小消失的動畫感 */
+  pointer-events: none;
+  box-shadow: none;
+}
+
+.result-box {
+  text-align: center;
+  padding: 40px 20px;
+  background-color: var(--success-bg);
+  border: var(--border-width) solid var(--success-color);
+  border-radius: var(--radius-box);
+  margin-top: 40px;
+  box-shadow: var(--shadow-box);
+}
+.result-box h2 { font-size: 2.5rem; color: var(--success-color); margin-bottom: 20px; font-weight: 900;}
+.final-score { font-size: 1.8rem; color: var(--danger-color); margin: 10px 0;}
+.final-time { font-size: 1.5rem; color: var(--text-main); margin-bottom: 30px;}
+.return-btn { font-size: 1.5rem; padding: 15px 40px; background-color: var(--primary-color); color: white;}
+
+.error-msg { background: var(--danger-bg); border: 2px dashed var(--danger-color); color: var(--danger-color); padding: 15px; text-align: center; font-weight: 900; border-radius: var(--radius-element); margin-bottom: 20px;}
+
+.restart-btn {
+  font-size: 1.2rem;
+  padding: 15px 30px;
+  background-color: #4caf50;
+  color: white;
+  border-color: #2e7d32;
+  box-shadow: 0 4px 0 #2e7d32;
+}
+.home-btn {
+  font-size: 1.2rem;
+  padding: 15px 30px;
+  background-color: #2196f3;
+  color: white;
+  border-color: #1565c0;
+  box-shadow: 0 4px 0 #1565c0;
+}
+
+@media (max-width: 600px) {
+  .header-bar { flex-direction: column; align-items: stretch; }
+  .stats { justify-content: space-between; font-size: 1rem; }
+  .card-grid { gap: 8px; }
+  .restart-btn, .home-btn { width: 100%; box-sizing: border-box; text-align: center; }
+}
+.sentence-mode .card-grid { max-width: 840px; gap: clamp(4px, 1.2vw, 12px); }
+.sentence-mode .card { min-width: 0; padding: clamp(3px, 1vw, 10px); }
+.sentence-mode .card span { max-height: 100%; overflow: auto; overflow-wrap: anywhere; }
+.sentence-mode .card.zh-card { font-family: system-ui, sans-serif; font-weight: 650; color: var(--danger-color); font-size: clamp(.7rem, 1.5vw, 1.05rem); line-height: 1.23; }
+.sentence-mode .card.en-card { font-size: clamp(.75rem, 2vw, 1.3rem); }
+</style>
