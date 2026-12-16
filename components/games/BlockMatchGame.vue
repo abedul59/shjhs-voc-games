@@ -315,8 +315,8 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="game-container" :class="{ 'sentence-mode': sentenceMode, 'adaptive-mode': adaptive }">
-    <template v-if="sentenceMode">
+  <div class="game-container" :class="{ 'sentence-mode': sentenceMode, 'sentence-playing': sentenceMode && layout && !isGameFinished, 'adaptive-mode': adaptive }">
+    <template v-if="sentenceMode && !layout">
       <h1>方塊消消樂 改</h1>
       <p>選一個英文例句方塊，再選能填入空格的單字。配對成功就會消除，並朗讀完整例句。</p>
     </template>
@@ -329,13 +329,22 @@ onUnmounted(() => {
           <strong>經典 4×4</strong><span>8 組，例句與單字混排</span>
         </button>
         <button type="button" class="retro-btn" :disabled="loadingBoard || allVocabs.length < adaptivePairCount" @click="chooseLayout('adaptive')">
-          <strong>自適應版面</strong><span>{{ adaptivePairCount }} 組，例句與選字區分開</span>
+          <strong>自適應版面</strong><span>{{ adaptivePairCount }} 組，書本棋盤</span>
         </button>
       </div>
       <p v-if="!loadingBoard && !errorMsg && allVocabs.length < SENTENCE_BLOCK_PAIRS">題庫不足的版面會停用。可回首頁選更大的教材範圍。</p>
       <NuxtLink to="/" class="retro-btn back-btn">返回首頁</NuxtLink>
     </section>
-    <div v-if="!sentenceMode || layout" class="header-bar retro-element">
+    <aside v-if="sentenceMode && layout && !isGameFinished" class="play-rail retro-element" aria-label="遊戲狀態">
+      <h1>方塊消消樂 改</h1>
+      <dl class="rail-stats">
+        <div><dt>分數</dt><dd class="score">{{ score }}</dd></div>
+        <div><dt>耗時</dt><dd class="time">{{ timeSpent }} 秒</dd></div>
+        <div><dt>進度</dt><dd class="progress">{{ matchedPairs }}/{{ pairCount }}</dd></div>
+      </dl>
+      <NuxtLink to="/" class="retro-btn back-btn">放棄挑戰</NuxtLink>
+    </aside>
+    <div v-if="!sentenceMode" class="header-bar retro-element">
       <div class="stats">
         <span class="stat-item score">💯 分數: {{ score }}</span>
         <span class="stat-item time">⏳ 耗時: {{ timeSpent }}s</span>
@@ -522,16 +531,66 @@ onUnmounted(() => {
 .layout-options button { display: grid; gap: .4rem; padding: .9rem; text-align: left; }
 .layout-options button:disabled { opacity: .55; cursor: not-allowed; }
 .adaptive-mode { max-width: 1150px; }
-.adaptive-board { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.sentence-playing {
+  max-width: 1320px;
+  display: grid;
+  grid-template-columns: clamp(118px, 14vw, 176px) minmax(0, 1fr);
+  gap: clamp(8px, 2vw, 24px);
+  align-items: start;
+}
+.play-rail {
+  position: sticky;
+  top: .75rem;
+  padding: .8rem;
+  min-width: 0;
+  background: var(--box-bg);
+  border: var(--border-width) solid var(--border-color);
+  border-radius: var(--radius-element);
+  box-shadow: var(--shadow-box);
+}
+.play-rail h1 { margin: 0 0 .7rem; font-size: clamp(.9rem, 1.8vw, 1.35rem); line-height: 1.3; }
+.rail-stats { display: grid; gap: .6rem; margin: 0 0 1rem; }
+.rail-stats dt { font-size: .85rem; }
+.rail-stats dd { margin: .1rem 0 0; font-weight: 800; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.play-rail .back-btn { display: block; padding: .45rem; text-align: center; overflow-wrap: anywhere; }
+.adaptive-board {
+  --book-paper: color-mix(in srgb, var(--box-bg, white) 93%, #d5b683);
+  --book-cover: color-mix(in srgb, var(--box-bg, white) 52%, #87613b);
+  --book-spine: color-mix(in srgb, var(--box-bg, white) 65%, #9e7851);
+  position: relative;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 2px;
+  align-items: stretch;
+  padding: 5px 7px 10px;
+  border: 1px solid var(--border-color, #5c4532);
+  border-radius: 18px 18px 12px 12px;
+  background: var(--book-cover);
+  box-shadow: 0 5px 0 var(--book-spine), 0 10px 14px #0002;
+}
+.adaptive-board .card-group { min-width: 0; padding: clamp(.5rem, 1.6vw, 1.25rem); background: var(--book-paper); }
+.adaptive-board .sentences { border-radius: 12px 4px 16px 7px; box-shadow: inset -11px 0 12px -12px #0008; }
+.adaptive-board .words { border-radius: 4px 12px 7px 16px; box-shadow: inset 11px 0 12px -12px #0008; }
+.adaptive-board .card-group h2 { font-size: 1rem; margin: 0 0 .65rem; padding-bottom: .45rem; border-bottom: 1px solid var(--book-spine); }
+.adaptive-board .card { box-shadow: 0 2px 0 var(--book-spine); }
+
 .adaptive-board .card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .adaptive-board .card { aspect-ratio: auto; min-height: 52px; padding: .7rem; }
 .adaptive-board .zh-card { min-height: 72px; text-align: left; justify-content: flex-start; font-size: 1rem; line-height: 1.45; }
 .adaptive-board .card span { max-height: none; overflow: visible; }
 .selected-sentence { display: none; }
 @media (max-width: 700px) {
-  .adaptive-board { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .sentence-playing { grid-template-columns: clamp(62px, 17vw, 92px) minmax(0, 1fr); padding-inline: 8px; gap: 8px; }
+  .play-rail { padding: .45rem .3rem; }
+  .play-rail h1, .play-rail .back-btn { font-size: .75rem; }
+  .play-rail .back-btn { padding: .25rem; }
+  .rail-stats { font-size: .8rem; margin-bottom: .65rem; }
+  .rail-stats dt { font-size: .7rem; }
+  .adaptive-board { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 4px 4px 7px; border-radius: 8px 16px 9px 8px; }
+  .adaptive-board .sentences { border-radius: 4px 12px 0 0; box-shadow: inset 7px 0 8px -8px #0007; }
   .adaptive-board .sentences .card-grid { grid-template-columns: minmax(0, 1fr); }
-  .adaptive-board .words { position: sticky; bottom: 0; z-index: 2; background: var(--box-bg, #fff); border: 1px solid var(--border-color, #333); border-radius: 10px 10px 0 0; padding: .5rem .5rem max(.5rem, env(safe-area-inset-bottom)); }
+  .adaptive-board .words { position: sticky; bottom: 0; z-index: 2; background: var(--book-paper); border-top: 1px solid var(--book-spine); border-radius: 0 0 6px 4px; padding: .5rem .5rem max(.5rem, env(safe-area-inset-bottom)); box-shadow: 0 -5px 10px #0002; }
   .adaptive-board .words h2 { font-size: 1rem; margin: 0 0 .4rem; }
   .adaptive-board .words .card-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .adaptive-board .words .card { min-height: 44px; padding: .35rem; }
