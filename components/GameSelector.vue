@@ -1,4 +1,5 @@
 <script setup>
+import { placeSentenceBlocks } from '~/lib/game-access-catalog';
 import { specialClassPermission } from '~/lib/admin-class-permissions';
 import { ref, onMounted, computed, onUnmounted, watch } from 'vue';
 import { farmLessonAllowed, farmPolicyTableMissing } from '~/lib/happy-farm-access';
@@ -264,7 +265,7 @@ onMounted(async () => {
         games: Array.isArray(c.games) ? [...c.games] : []
       }));
       // 舊站已儲存的分類仍由後台管理；只補入尚未排版的新遊戲。
-      for (const gameId of ['chess', 'go', 'xiangqi', 'vocabularyZoo', 'vocabularyCity', 'convenienceStore', 'sentenceBlocks']) {
+      for (const gameId of ['chess', 'go', 'xiangqi', 'vocabularyZoo', 'vocabularyCity', 'convenienceStore']) {
         if (!dynamicCategories.value.some(cat => cat.games.includes(gameId)) && dynamicCategories.value.length) {
           dynamicCategories.value[0].games.push(gameId);
         }
@@ -279,6 +280,7 @@ onMounted(async () => {
           if (arcade) arcade.games.push(gameId);
         }
       }
+      placeSentenceBlocks(dynamicCategories.value);
       const hasShooting = dynamicCategories.value.some(cat => cat.games.includes('vocshooting'));
       if (!hasShooting && dynamicCategories.value.length > 0) {
         dynamicCategories.value[0].games.push('vocshooting');
