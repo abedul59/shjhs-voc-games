@@ -590,10 +590,11 @@ onUnmounted(() => {
 .adaptive-board .card span { max-height: none; overflow: visible; }
 .selected-sentence { display: none; }
 @media (min-width: 701px) {
-  .adaptive-board { grid-template-rows: auto repeat(var(--book-rows), minmax(72px, 1fr)); row-gap: 10px; }
+  .adaptive-board { --book-card-height: clamp(112px, 11vw, 155px); grid-template-rows: auto repeat(var(--book-rows), var(--book-card-height)); row-gap: 10px; }
   .adaptive-board .card-group { grid-row: 1 / -1; display: grid; grid-template-rows: subgrid; }
   .adaptive-board .card-grid { grid-row: 2 / -1; grid-template-rows: subgrid; grid-auto-rows: 1fr; }
-  .adaptive-board .card { min-height: 72px; height: 100%; }
+  .adaptive-board .card { min-height: 0; height: 100%; }
+  .adaptive-board .card span { max-height: 100%; overflow: auto; }
 }
 @media (max-width: 700px) {
   .sentence-playing { grid-template-columns: clamp(62px, 17vw, 92px) minmax(0, 1fr); padding-inline: 8px; gap: 8px; }
