@@ -364,7 +364,7 @@ onUnmounted(() => {
 
     <p v-if="errorMsg" class="error-msg">{{ errorMsg }}</p>
 
-    <div v-if="!isGameFinished && (!sentenceMode || layout)" class="card-grid-wrapper" :class="{ 'adaptive-board': adaptive }" :style="adaptive ? { '--book-rows': Math.ceil(pairCount / 2) } : null">
+    <div v-if="!isGameFinished && (!sentenceMode || layout)" class="card-grid-wrapper" :class="{ 'adaptive-board': adaptive }">
       <section v-for="group in cardGroups" :key="group.id" :class="['card-group', group.id]">
         <h2 v-if="group.label">{{ group.label }}</h2>
         <p v-if="group.id === 'words' && selectedSentence" class="selected-sentence" aria-live="polite">{{ selectedSentence.replaceAll('＿＿＿', '_____') }}</p>
@@ -590,9 +590,8 @@ onUnmounted(() => {
 .adaptive-board .card span { max-height: none; overflow: visible; }
 .selected-sentence { display: none; }
 @media (min-width: 701px) {
-  .adaptive-board { --book-card-height: clamp(112px, 11vw, 155px); grid-template-rows: auto repeat(var(--book-rows), var(--book-card-height)); row-gap: 10px; }
-  .adaptive-board .card-group { grid-row: 1 / -1; display: grid; grid-template-rows: subgrid; }
-  .adaptive-board .card-grid { grid-row: 2 / -1; grid-template-rows: subgrid; grid-auto-rows: 1fr; }
+  .adaptive-board { --book-card-height: clamp(112px, 11vw, 155px); }
+  .adaptive-board .card-grid { grid-auto-rows: var(--book-card-height); }
   .adaptive-board .card { min-height: 0; height: 100%; }
   .adaptive-board .card span { max-height: 100%; overflow: auto; }
 }
