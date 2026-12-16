@@ -1,6 +1,7 @@
 <script setup>
 definePageMeta({ middleware: 'auth' });
 import { ref, onMounted } from 'vue';
+import { GAME_ACCESS_CATALOG, normalizeGameCategories } from '~/lib/game-access-catalog';
 
 const supabase = useSupabaseClient();
 const isLoading = ref(true);
@@ -8,105 +9,13 @@ const isSaving = ref(false);
 const categories = ref([]);
 const loadError = ref('');
 
-const allGames = [
-  { id: 'monopoly', name: '🏘️ 單字大富翁' },
-  { id: 'happyFarm', name: '🌻 單字開心農場' },
-  { id: 'isekaiFarm', name: '✧ 單字異世界悠閒農莊' },
-  { id: 'alchemyAtelier', name: '⚗️ 單字鍊金工房' },
-  { id: 'vocabularyCity', name: '🏙️ 單字城市建造家' },
-  { id: 'convenienceStore', name: '🏪 單字便利商店' },
-  { id: 'vocabularyZoo', name: '🦁 單字模擬動物園' },
-  { id: 'vocabularyStairs', name: '🪜 單字小朋友下樓梯' },
-  { id: 'vocabularyCircus', name: '🎪 單字馬戲團' },
-  { id: 'vocabularyCandy', name: '🍬 單字 Candy Crush' },
-  { id: 'vocabularySubway', name: '🚇 單字地鐵跑酷' },
-  { id: 'chess', name: '♔ 單字西洋棋' },
-  { id: 'go', name: '⚫ 單字圍棋' },
-  { id: 'xiangqi', name: '帥 單字象棋' },
-  { id: 'railwayTour', name: '🚂 單字鐵路旅遊高手' },
-  { id: 'match', name: '🟦 方塊消消樂' },
-  { id: 'move', name: '🔠 單字神移動' },
-  { id: 'choice', name: '✅ 單字選選樂' },
-  { id: 'fill', name: '⌨️ 單字填一填' },
-  { id: 'sentence', name: '📝 單字例句神絕配' },
-  { id: 'listen', name: '🎧 單字例句順風耳' },
-  { id: 'puzzle', name: '🧩 單字拼起來' },
-  { id: 'cross', name: '🔠 單字填字FUN' },
-  { id: 'review', name: '✍️ 單字複習趣' },
-  { id: 'picture2meaning', name: '🖼️ 單字看圖辨義' },
-  { id: 'ninja', name: '🥷 單字音節忍者' },
-  { id: 'speakno1', name: '🗣️ 英語口說學霸-多元評量' },
-  { id: 'speakno2', name: '📖 英語口說學霸-朗讀與說故事' },
-  { id: 'speakno3', name: '🎤 英語口說學霸-英語歌唱' },
-  { id: 'speak', name: '🎙️ 單字口說測一測' },
-  { id: 'examListen1', name: '💯 仿會考-辨識句意' },
-  { id: 'examRead1', name: '📜 會考單題特訓' },
-  { id: 'examRead2', name: '📜 會考題組特訓' },
-  { id: 'GPSmap', name: '🌍 單字地圖 GO' },
-  { id: 'tetris', name: '🧱 俄羅斯方塊' },
-  { id: 'pinball', name: '🎰 單字彈珠台' },
-  { id: 'angrybirds', name: '🐦 單字憤怒鳥' },
-  { id: 'angrybirdsDual', name: '🐦 單字憤怒鳥（雙人）' },
-  { id: 'solitaire', name: '🃏 撲克牌接龍' },
-  { id: 'pikavolley', name: '⚡ 皮卡丘排球' },
-  { id: 'pikavolleyDual', name: '⚡ 皮卡丘排球（雙人）' },
-  { id: 'pacman', name: '👻 單字小精靈' },
-  { id: 'minesweeper', name: '💣 單字踩地雷' },
-  { id: 'sudoku', name: '🔢 9x9數獨' },
-  { id: 'tarotUno1', name: '🃏 塔羅UNO(單人)' },
-  { id: 'tarot21solo', name: '🃏 塔羅21點(單人)' },
-  { id: 'tarotAlch1', name: '🔮 塔羅鍊金術(單人)' },
-  { id: 'shake2shuffle', name: '🧋 單字搖搖杯' },
-  { id: 'tilt2sort', name: '⚖️ 左右為難：單字天平' },
-  { id: 'gravitymaze', name: '🔮 單字迷宮滾滾球' },
-  { id: 'swing2cast', name: '🪄 霍格華茲單字杖' },
-  { id: 'ARsniper', name: '🔫 AR實境單字狙擊手' },
-  { id: 'KKphonetics', name: '🔤 KK音標初學/複習' },
-  { id: 'Phonics', name: '🔤 自然發音初學/複習' },
-  { id: 'gramAmuPark', name: '🎡 文法遊樂園' },
-  { id: 'noropejump', name: '🏃‍♂️ 單字無繩式跳繩' },
-  { id: 'vocshooting', name: '🔫 單字飛鼠射擊' },
-  { id: 'verbing', name: '🌀 動詞變化大師' },
-  { id: 'verbAmuPark', name: '🎢 動詞變化遊樂園' }, 
-  { id: 'verbMonopoly', name: '🏘️ 動詞變化大富翁' },
-  { id: 'verbingDual', name: '⚔️ 動詞變化大師(對戰)' },
-  { id: 'vocReviewing', name: '📖 單字例句總複習' }, // 🌟 補上新的總複習項目
-  { id: 'monopoly', name: '🏘️ 單字大富翁（單人）' },
-  { id: 'monopolyDual', name: '🏘️ 單字大富翁（雙人）' },
-  { id: 'battle', name: '⚔️ 單字方塊陣' },
-  { id: 'tenchi', name: '🐎 吞食天地' },
-  { id: 'tarot21', name: '🃏 塔羅 21 點' },
-  { id: 'tarotAlch', name: '🔮 塔羅鍊金術' },
-  { id: 'tarotUno', name: '🃏 塔羅 UNO' }
-];
+const allGames = GAME_ACCESS_CATALOG;
 
 onMounted(async () => {
   try {
     const { data, error } = await supabase.from('system_settings').select('game_categories').eq('id', 1).single();
     if (error) throw error;
-    if (Array.isArray(data?.game_categories)) {
-      categories.value = data.game_categories.map((cat, index) => ({
-        ...cat,
-        id: cat.id || `cat_${index}`,
-        name: cat.name || cat.category_name || `分類 ${index + 1}`,
-        games: Array.isArray(cat.games) ? [...cat.games] : []
-      }));
-      for (const gameId of ['chess', 'go', 'xiangqi', 'vocabularyZoo', 'vocabularyCity', 'convenienceStore']) {
-        if (categories.value.length && !categories.value.some(cat => cat.games.includes(gameId))) {
-          categories.value[0].games.push(gameId);
-        }
-      }
-      if (categories.value.length && !categories.value.some(cat => cat.games.includes('vocabularyStairs'))) {
-        const arcade = categories.value.find(cat => cat.games.includes('tetris')) || categories.value[0];
-        arcade.games.push('vocabularyStairs');
-      }
-      for (const gameId of ['vocabularyCircus', 'vocabularyCandy', 'vocabularySubway']) {
-        if (categories.value.length && !categories.value.some(cat => cat.games.includes(gameId))) {
-          const arcade = categories.value.find(cat => cat.games.includes('tetris')) || categories.value[0];
-          arcade.games.push(gameId);
-        }
-      }
-    }
+    categories.value = normalizeGameCategories(data?.game_categories);
   } catch (error) {
     loadError.value = `分類設定載入失敗：${error.message || '請稍後重新整理頁面。'}`;
   } finally {
