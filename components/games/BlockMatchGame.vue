@@ -40,14 +40,14 @@ const gridStyle = computed(() => {
   let cols = 4;
   if (totalCards === 12) cols = 3;      // 3x4 或 4x3
   else if (totalCards === 16) cols = 4; // 4x4 (完美正方形)
-  else if (totalCards === 20) cols = 4; // 4x5 
-  else if (totalCards === 24) cols = 4; // 4x6 
+  else if (totalCards === 20) cols = 4; // 4x5
+  else if (totalCards === 24) cols = 4; // 4x6
 
   // 手機版自適應
   if (typeof window !== 'undefined' && window.innerWidth < 600) {
-     cols = totalCards <= 12 ? 3 : 4; 
+     cols = totalCards <= 12 ? 3 : 4;
   }
-  
+
   return {
     gridTemplateColumns: `repeat(${cols}, 1fr)`
   };
@@ -76,10 +76,10 @@ const sfx = {
 
 const speakWord = (text) => {
   if ('speechSynthesis' in window && text) {
-    window.speechSynthesis.cancel(); 
+    window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = 'en-US'; 
-    utterance.rate = 0.9; 
+    utterance.lang = 'en-US';
+    utterance.rate = 0.9;
     window.speechSynthesis.speak(prepareEnglishUtterance(utterance));
   }
 };
@@ -120,16 +120,16 @@ onMounted(async () => {
       const { data: records } = await (props.sentenceMode ? recordQuery.eq('game_type', gameType)
         : recordQuery.or('game_type.eq.單字方塊消消樂,game_type.is.null'))
         .order('attempt_number', { ascending: false }).limit(1);
-      
+
       if (records && records.length > 0) attemptNumber.value = records[0].attempt_number + 1;
     }
 
     const { data, error } = await supabase.from('vocabularies')
       .select('*')
       .eq('version', version).in('volume', resolveVocabularyVolumes(volume)).in('unit', resolveVocabularyUnits(unit));
-    
+
     if (error) throw error;
-    
+
     if (data && data.length > 0) {
       const shuffled = shuffleArray([...data]);
       allVocabs.value = props.sentenceMode ? sentenceBlockPairs(shuffled) : shuffled;
@@ -149,11 +149,11 @@ onMounted(async () => {
 
 const startRound = () => {
   allVocabs.value = shuffleArray([...allVocabs.value]);
-  
+
   const numPairs = pairCount.value;
   const selectedVocabs = allVocabs.value.slice(0, numPairs);
   let initialCards = [];
-  
+
   selectedVocabs.forEach(vocab => {
     wordStats.value[vocab.en_us] = { totalTime: 0, count: 0, startTime: null };
 
@@ -179,7 +179,7 @@ const flipCard = (index) => {
   const card = cards.value[index];
   if (checkingPair.value || card.isSelected || card.isMatched || isGameFinished.value) return;
 
-  card.isSelected = true; 
+  card.isSelected = true;
   sfx.click();
 
   // 🌟 點到英文方塊時，用語音唸出來
@@ -201,7 +201,7 @@ const flipCard = (index) => {
       cards.value[firstSelection.value.index].isMatched = true;
       card.isMatched = true;
       matchedPairs.value++;
-      
+
       correctWords.value.add(enWord);
       if (props.sentenceMode) speakWord(card.vocab.sentence);
 
@@ -210,7 +210,7 @@ const flipCard = (index) => {
           const timeDiff = (Date.now() - wordStats.value[enWord].startTime) / 1000;
           wordStats.value[enWord].totalTime += timeDiff;
           wordStats.value[enWord].count += 1;
-          wordStats.value[enWord].startTime = null; 
+          wordStats.value[enWord].startTime = null;
       }
 
       if (matchedPairs.value === pairCount.value) {
@@ -223,14 +223,14 @@ const flipCard = (index) => {
       // 兩張中文卡也要記錄各自對應的英文單字，供個人熟練度分析。
       wrongWords.value.add(firstSelection.value.card.vocab.en_us);
       wrongWords.value.add(card.vocab.en_us);
-      
+
       const firstIdx = firstSelection.value.index;
       checkingPair.value = true;
       mismatchTimer = setTimeout(() => {
         checkingPair.value = false;
         cards.value[firstIdx].isSelected = false;
         cards.value[index].isSelected = false;
-      }, 400); 
+      }, 400);
     }
     firstSelection.value = null;
   }
@@ -239,7 +239,7 @@ const flipCard = (index) => {
 const finishGame = async () => {
   clearInterval(timer);
   isGameFinished.value = true;
-  
+
   if (score.value < 0) score.value = 0;
 
   if (currentStudent.value && !currentStudent.value.isAnon) {
@@ -259,14 +259,14 @@ const finishGame = async () => {
           volume: route.query.volume,
           unit_played: route.query.unit,
           score: score.value,
-          time_taken_seconds: timeSpent.value, 
+          time_taken_seconds: timeSpent.value,
           attempt_number: attemptNumber.value,
           correct_words: Array.from(correctWords.value).join(','),
           wrong_words: Array.from(wrongWords.value).join(','),
           word_intervals: JSON.stringify(intervalsObj),
-          game_type: gameType 
+          game_type: gameType
       }]);
-      
+
       if (error) {
           console.error("寫入成績失敗：", error);
       }
@@ -301,9 +301,9 @@ onUnmounted(() => { clearInterval(timer); clearTimeout(mismatchTimer); });
       <div class="card-grid" :style="gridStyle">
         <button
           type="button"
-          v-for="(card, index) in cards" 
-          :key="card.id" 
-          class="card retro-element" 
+          v-for="(card, index) in cards"
+          :key="card.id"
+          class="card retro-element"
           :class="{ selected: card.isSelected, matched: card.isMatched, 'en-card': card.type === 'en', 'zh-card': card.type === 'zh' }"
           :disabled="card.isMatched"
           :aria-pressed="card.isSelected"
@@ -318,7 +318,7 @@ onUnmounted(() => { clearInterval(timer); clearTimeout(mismatchTimer); });
       <h2>🎉 挑戰完成！</h2>
       <p class="final-score">最終得分: <strong>{{ score }}</strong></p>
       <p class="final-time">總耗時: <strong>{{ timeSpent }}</strong> 秒</p>
-      
+
       <div class="end-actions" style="margin-top: 30px; display: flex; justify-content: center; gap: 20px; flex-wrap: wrap;">
         <button @click="restartGame" class="retro-btn restart-btn">🔄 同單元再玩一次</button>
         <NuxtLink v-if="sentenceMode && currentStudent && !currentStudent.isAnon" :to="{ path: '/history', query: { game: gameType } }" class="retro-btn">我的紀錄</NuxtLink>
@@ -369,12 +369,12 @@ onUnmounted(() => { clearInterval(timer); clearTimeout(mismatchTimer); });
   font-weight: 900;
   line-height: 1.1;
   overflow: hidden; /* 防止文字溢出 */
-  
+
   background-color: var(--box-bg);
   border: var(--border-width) solid var(--border-color);
   border-radius: var(--radius-element);
   box-shadow: var(--shadow-btn);
-  
+
   transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
   user-select: none;
 }
@@ -383,7 +383,7 @@ onUnmounted(() => { clearInterval(timer); clearTimeout(mismatchTimer); });
 .card.en-card {
   font-family: monospace;
   color: var(--primary-color);
-  font-size: clamp(0.9rem, 2.5vw, 1.6rem); 
+  font-size: clamp(0.9rem, 2.5vw, 1.6rem);
 }
 .card.zh-card {
   font-family: 'Noto Sans TC', sans-serif;
@@ -404,9 +404,9 @@ onUnmounted(() => { clearInterval(timer); clearTimeout(mismatchTimer); });
 .card.selected {
   background-color: var(--tab-active-bg);
   border-color: #ff9800;
-  color: var(--text-main); 
+  color: var(--text-main);
   transform: scale(0.95);
-  box-shadow: inset 0 3px 5px rgba(0,0,0,0.1); 
+  box-shadow: inset 0 3px 5px rgba(0,0,0,0.1);
 }
 
 /* 🌟 成功配對後：完全消失！ */
@@ -434,21 +434,21 @@ onUnmounted(() => { clearInterval(timer); clearTimeout(mismatchTimer); });
 
 .error-msg { background: var(--danger-bg); border: 2px dashed var(--danger-color); color: var(--danger-color); padding: 15px; text-align: center; font-weight: 900; border-radius: var(--radius-element); margin-bottom: 20px;}
 
-.restart-btn { 
+.restart-btn {
   font-size: 1.2rem;
   padding: 15px 30px;
-  background-color: #4caf50; 
-  color: white; 
-  border-color: #2e7d32; 
-  box-shadow: 0 4px 0 #2e7d32; 
+  background-color: #4caf50;
+  color: white;
+  border-color: #2e7d32;
+  box-shadow: 0 4px 0 #2e7d32;
 }
-.home-btn { 
+.home-btn {
   font-size: 1.2rem;
   padding: 15px 30px;
-  background-color: #2196f3; 
-  color: white; 
-  border-color: #1565c0; 
-  box-shadow: 0 4px 0 #1565c0; 
+  background-color: #2196f3;
+  color: white;
+  border-color: #1565c0;
+  box-shadow: 0 4px 0 #1565c0;
 }
 
 @media (max-width: 600px) {
