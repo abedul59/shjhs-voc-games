@@ -43,7 +43,7 @@ const shuffleGameOptions = computed({
     settings.value.locked_units = enabled ? units : [...units, KEEP_GAME_CHOICE_ORDER];
   }
 });
-const sentenceBlockModes = [{ id: 'classic', label: '經典 4×4' }, { id: 'adaptive', label: '自適應書本' }];
+const sentenceBlockModes = [{ id: 'classic', label: '經典 4×4' }, { id: 'adaptive', label: '自適應書本' }, { id: 'bricks', label: '消去三磚' }];
 const sentenceBlockSettings = ref(readSentenceBlockSettings([]));
 const visibleLockedUnits = computed(() => settings.value.locked_units.filter(item => !String(item).startsWith('@vocabulary-catalog:') && !String(item).startsWith('@grammar-version-menu:') && item !== GRADE7_SCHOOL_ID_ONLY && item !== KEEP_GAME_CHOICE_ORDER && !String(item).startsWith(SENTENCE_BLOCK_SETTINGS_PREFIX)));
 const selVer = ref(''); const selVol = ref(''); const selUnit = ref('');
