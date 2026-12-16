@@ -6,7 +6,25 @@ import { SENTENCE_BLOCK_PAIRS, sentenceBlockPairs } from '~/lib/sentence-block-p
 
 const props = defineProps({ sentenceMode: Boolean });
 const gameType = props.sentenceMode ? '方塊消消樂 改' : '單字方塊消消樂';
-const pairCount = computed(() => Math.min(gameConfig.value.match_card_count, allVocabs.value.length));
+const layout = ref('');
+const roundAdaptivePairs = ref(SENTENCE_BLOCK_PAIRS);
+const compactScreen = ref(false);
+const loadingBoard = ref(props.sentenceMode);
+const mobilePairs = 6;
+const adaptive = computed(() => layout.value === 'adaptive');
+const adaptivePairCount = computed(() => compactScreen.value ? mobilePairs : SENTENCE_BLOCK_PAIRS);
+const pairCount = computed(() => Math.min(adaptive.value ? roundAdaptivePairs.value : gameConfig.value.match_card_count, allVocabs.value.length));
+const cardGroups = computed(() => {
+  const entries = cards.value.map((card, index) => ({ card, index }));
+  if (!adaptive.value) return [{ id: 'mixed', entries }];
+  return [
+    { id: 'sentences', label: '英文例句', entries: entries.filter(({ card }) => card.type === 'zh') },
+    { id: 'words', label: '選字區', entries: entries.filter(({ card }) => card.type === 'en') }
+  ];
+});
+const selectedSentence = computed(() => firstSelection.value?.card.type === 'zh' ? firstSelection.value.card.text : '');
+let compactMedia;
+const updateCompactScreen = event => { compactScreen.value = event.matches; };
 const checkingPair = ref(false);
 let mismatchTimer;
 
@@ -96,9 +114,15 @@ const shuffleArray = (array) => {
 
 onMounted(async () => {
   currentStudent.value = studentCookie.value;
+  if (props.sentenceMode) {
+    compactMedia = window.matchMedia('(max-width: 700px)');
+    updateCompactScreen(compactMedia);
+    compactMedia.addEventListener('change', updateCompactScreen);
+  }
 
   const { version, volume, unit } = route.query;
   if (!version || !volume || !unit) {
+    loadingBoard.value = false;
     errorMsg.value = '⚠️ 參數錯誤，請返回首頁重新選擇！';
     return;
   }
@@ -133,19 +157,25 @@ onMounted(async () => {
     if (data && data.length > 0) {
       const shuffled = shuffleArray([...data]);
       allVocabs.value = props.sentenceMode ? sentenceBlockPairs(shuffled) : shuffled;
-      if (props.sentenceMode && allVocabs.value.length < SENTENCE_BLOCK_PAIRS) {
-        errorMsg.value = `此範圍只有 ${allVocabs.value.length} 組可配對的單字例句。4×4 棋盤需要 8 組，請回首頁選擇較大的範圍。`;
-        return;
-      }
-      startRound();
+      if (!props.sentenceMode) startRound();
     } else {
       errorMsg.value = '⚠️ 找不到該單元的單字！';
     }
   } catch (err) {
     console.error(err);
     errorMsg.value = '連線錯誤！';
+  } finally {
+    loadingBoard.value = false;
   }
 });
+
+const chooseLayout = mode => {
+  const required = mode === 'adaptive' ? adaptivePairCount.value : SENTENCE_BLOCK_PAIRS;
+  if (loadingBoard.value || allVocabs.value.length < required) return;
+  roundAdaptivePairs.value = required;
+  layout.value = mode;
+  startRound();
+};
 
 const startRound = () => {
   allVocabs.value = shuffleArray([...allVocabs.value]);
@@ -277,16 +307,35 @@ const restartGame = () => {
   window.location.reload();
 };
 
-onUnmounted(() => { clearInterval(timer); clearTimeout(mismatchTimer); });
+onUnmounted(() => {
+  clearInterval(timer);
+  clearTimeout(mismatchTimer);
+  compactMedia?.removeEventListener('change', updateCompactScreen);
+});
 </script>
 
 <template>
-  <div class="game-container" :class="{ 'sentence-mode': sentenceMode }">
+  <div class="game-container" :class="{ 'sentence-mode': sentenceMode, 'adaptive-mode': adaptive }">
     <template v-if="sentenceMode">
       <h1>方塊消消樂 改</h1>
       <p>選一個英文例句方塊，再選能填入空格的單字。配對成功就會消除，並朗讀完整例句。</p>
     </template>
-    <div class="header-bar retro-element">
+    <section v-if="sentenceMode && !layout" class="layout-picker retro-element">
+      <h2>選擇遊戲版面</h2>
+      <p v-if="loadingBoard" role="status">正在讀取例句…</p>
+      <p v-else-if="!errorMsg">此範圍有 {{ allVocabs.length }} 組可配對的例句。</p>
+      <div class="layout-options">
+        <button type="button" class="retro-btn" :disabled="loadingBoard || allVocabs.length < SENTENCE_BLOCK_PAIRS" @click="chooseLayout('classic')">
+          <strong>經典 4×4</strong><span>8 組，例句與單字混排</span>
+        </button>
+        <button type="button" class="retro-btn" :disabled="loadingBoard || allVocabs.length < adaptivePairCount" @click="chooseLayout('adaptive')">
+          <strong>自適應版面</strong><span>{{ adaptivePairCount }} 組，例句與選字區分開</span>
+        </button>
+      </div>
+      <p v-if="!loadingBoard && !errorMsg && allVocabs.length < SENTENCE_BLOCK_PAIRS">題庫不足的版面會停用。可回首頁選更大的教材範圍。</p>
+      <NuxtLink to="/" class="retro-btn back-btn">返回首頁</NuxtLink>
+    </section>
+    <div v-if="!sentenceMode || layout" class="header-bar retro-element">
       <div class="stats">
         <span class="stat-item score">💯 分數: {{ score }}</span>
         <span class="stat-item time">⏳ 耗時: {{ timeSpent }}s</span>
@@ -297,21 +346,25 @@ onUnmounted(() => { clearInterval(timer); clearTimeout(mismatchTimer); });
 
     <p v-if="errorMsg" class="error-msg">{{ errorMsg }}</p>
 
-    <div v-if="!isGameFinished" class="card-grid-wrapper">
-      <div class="card-grid" :style="gridStyle">
-        <button
-          type="button"
-          v-for="(card, index) in cards"
-          :key="card.id"
-          class="card retro-element"
-          :class="{ selected: card.isSelected, matched: card.isMatched, 'en-card': card.type === 'en', 'zh-card': card.type === 'zh' }"
-          :disabled="card.isMatched"
-          :aria-pressed="card.isSelected"
-          @click="flipCard(index)"
-        >
-           <span>{{ card.text }}</span>
-        </button>
-      </div>
+    <div v-if="!isGameFinished && (!sentenceMode || layout)" class="card-grid-wrapper" :class="{ 'adaptive-board': adaptive }">
+      <section v-for="group in cardGroups" :key="group.id" :class="['card-group', group.id]">
+        <h2 v-if="group.label">{{ group.label }}</h2>
+        <p v-if="group.id === 'words' && selectedSentence" class="selected-sentence" aria-live="polite">{{ selectedSentence.replaceAll('＿＿＿', '_____') }}</p>
+        <div class="card-grid" :style="adaptive ? null : gridStyle">
+          <button
+            v-for="{ card, index } in group.entries"
+            :key="card.id"
+            type="button"
+            class="card retro-element"
+            :class="{ selected: card.isSelected, matched: card.isMatched, 'en-card': card.type === 'en', 'zh-card': card.type === 'zh' }"
+            :disabled="card.isMatched"
+            :aria-pressed="card.isSelected"
+            @click="flipCard(index)"
+          >
+            <span>{{ adaptive ? card.text.replaceAll('＿＿＿', '_____') : card.text }}</span>
+          </button>
+        </div>
+      </section>
     </div>
 
     <div v-if="isGameFinished" class="result-box retro-element">
@@ -320,7 +373,7 @@ onUnmounted(() => { clearInterval(timer); clearTimeout(mismatchTimer); });
       <p class="final-time">總耗時: <strong>{{ timeSpent }}</strong> 秒</p>
 
       <div class="end-actions" style="margin-top: 30px; display: flex; justify-content: center; gap: 20px; flex-wrap: wrap;">
-        <button @click="restartGame" class="retro-btn restart-btn">🔄 同單元再玩一次</button>
+        <button @click="restartGame" class="retro-btn restart-btn">{{ sentenceMode ? '重新選擇版面' : '🔄 同單元再玩一次' }}</button>
         <NuxtLink v-if="sentenceMode && currentStudent && !currentStudent.isAnon" :to="{ path: '/history', query: { game: gameType } }" class="retro-btn">我的紀錄</NuxtLink>
         <NuxtLink to="/" class="retro-btn home-btn">🏠 回到首頁</NuxtLink>
       </div>
@@ -462,4 +515,26 @@ onUnmounted(() => { clearInterval(timer); clearTimeout(mismatchTimer); });
 .sentence-mode .card span { max-height: 100%; overflow: auto; overflow-wrap: anywhere; }
 .sentence-mode .card.zh-card { font-family: system-ui, sans-serif; font-weight: 650; color: var(--danger-color); font-size: clamp(.7rem, 1.5vw, 1.05rem); line-height: 1.23; }
 .sentence-mode .card.en-card { font-size: clamp(.75rem, 2vw, 1.3rem); }
+
+.card-group.mixed { display: contents; }
+.layout-picker { margin: 1.5rem auto; padding: 1.2rem; max-width: 680px; }
+.layout-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 12px; margin: 1rem 0; }
+.layout-options button { display: grid; gap: .4rem; padding: .9rem; text-align: left; }
+.layout-options button:disabled { opacity: .55; cursor: not-allowed; }
+.adaptive-mode { max-width: 1150px; }
+.adaptive-board { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.adaptive-board .card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.adaptive-board .card { aspect-ratio: auto; min-height: 52px; padding: .7rem; }
+.adaptive-board .zh-card { min-height: 72px; text-align: left; justify-content: flex-start; font-size: 1rem; line-height: 1.45; }
+.adaptive-board .card span { max-height: none; overflow: visible; }
+.selected-sentence { display: none; }
+@media (max-width: 700px) {
+  .adaptive-board { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .adaptive-board .sentences .card-grid { grid-template-columns: minmax(0, 1fr); }
+  .adaptive-board .words { position: sticky; bottom: 0; z-index: 2; background: var(--box-bg, #fff); border: 1px solid var(--border-color, #333); border-radius: 10px 10px 0 0; padding: .5rem .5rem max(.5rem, env(safe-area-inset-bottom)); }
+  .adaptive-board .words h2 { font-size: 1rem; margin: 0 0 .4rem; }
+  .adaptive-board .words .card-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .adaptive-board .words .card { min-height: 44px; padding: .35rem; }
+  .selected-sentence { display: block; margin: 0 0 .4rem; overflow-wrap: anywhere; font-size: .9rem; }
+}
 </style>
