@@ -402,7 +402,7 @@ onUnmounted(() => {
     <p v-if="errorMsg" class="error-msg">{{ errorMsg }}</p>
 
     <section v-if="brickMode && !isGameFinished" class="brick-board" aria-label="消去三磚">
-      <p class="brick-instructions"><strong>消去三磚</strong>　點掉右邊三個錯誤選項，留下正確選項，它就會自動飛入左邊的空格。
+      <p class="brick-instructions"><strong>消去三磚</strong>　點掉右邊三個錯誤選項，正確磚塊會飛入左邊的空格。
         <span class="brick-penalties">誤點正確選項：扣 {{ modeSettings.bricks.penalty }} 分、加 {{ modeSettings.bricks.penaltySeconds }} 秒。</span>
       </p>
       <ol :key="roundKey" class="brick-questions" aria-label="題目">
@@ -715,7 +715,7 @@ onUnmounted(() => {
 .brick-instructions { margin: 0 0 8px; font-size: clamp(.88rem, 1.4vw, 1.1rem); line-height: 1.35; }
 .brick-questions { list-style: none; margin: 0; padding: 0; display: grid; gap: clamp(4px, .8vh, 10px); }
 @media (max-width: 680px) {
-  .brick-mode.sentence-playing { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .brick-mode.sentence-playing { grid-template-columns: minmax(0, 1fr); gap: 4px; padding-top: 5px; }
   .brick-questions { gap: 4px; }
   .brick-mode .play-rail { position: static; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; }
   .brick-mode .play-rail h1, .brick-mode .rail-stats { margin: 0; }
