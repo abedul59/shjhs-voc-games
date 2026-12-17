@@ -136,6 +136,7 @@ onUnmounted(() => {
   100% { transform: scale(1); box-shadow: 0 0 0 transparent; }
 }
 @media (max-width: 680px) {
+  .brick-question { padding-block: 3px; }
   .brick-sentence { font-size: .9rem; }
   .brick-options { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; }
   .brick-option { min-height: 32px; font-size: .8rem; }
