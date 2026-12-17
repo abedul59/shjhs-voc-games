@@ -1,5 +1,5 @@
 <script setup>
-import { readSentenceBlockSettings, writeSentenceBlockSettings, SENTENCE_BLOCK_SETTINGS_PREFIX } from '~/lib/sentence-block-settings';
+import { MAX_BRICK_PENALTY_SECONDS, readSentenceBlockSettings, writeSentenceBlockSettings, SENTENCE_BLOCK_SETTINGS_PREFIX } from '~/lib/sentence-block-settings';
 import { KEEP_GAME_CHOICE_ORDER } from '~/lib/game-choice-order';
 definePageMeta({ middleware: 'auth' });
 import { ref, onMounted, computed, watch } from 'vue';
@@ -279,6 +279,12 @@ const saveSettings = async () => {
     isSaving.value = false;
     return;
   }
+  const { penaltySeconds } = sentenceBlockSettings.value.bricks;
+  if (!Number.isInteger(penaltySeconds) || penaltySeconds < 0 || penaltySeconds > MAX_BRICK_PENALTY_SECONDS) {
+    alert(`消去三磚的失誤加秒須為 0～${MAX_BRICK_PENALTY_SECONDS} 的整數。`);
+    isSaving.value = false;
+    return;
+  }
   settings.value.locked_units = writeSentenceBlockSettings(settings.value.locked_units, sentenceBlockSettings.value);
   settings.value.locked_units = writeVocabularyCatalog(settings.value.locked_units, vocabularyCatalog.value);
   if (!settings.value.student_number_login_enabled) grade7SchoolOnlyDraft.value = false;
@@ -481,7 +487,8 @@ const saveStudentAccess = async () => {
           <h3>方塊消消樂 改</h3>
           <fieldset v-for="mode in sentenceBlockModes" :key="mode.id">
             <legend>{{ mode.label }}</legend>
-            <label>配對錯誤扣分 <input v-model.number="sentenceBlockSettings[mode.id].penalty" type="number" min="0" max="100" step="1"></label>
+            <label>每次失誤扣分 <input v-model.number="sentenceBlockSettings[mode.id].penalty" type="number" min="0" max="100" step="1"></label>
+            <label v-if="mode.id === 'bricks'">每次失誤加秒 <input v-model.number="sentenceBlockSettings.bricks.penaltySeconds" type="number" min="0" :max="MAX_BRICK_PENALTY_SECONDS" step="1"></label>
             <label><input v-model="sentenceBlockSettings[mode.id].speak" type="checkbox"> 配對成功朗讀例句</label>
           </fieldset>
           <p>修改後請儲存全域設定。</p>
