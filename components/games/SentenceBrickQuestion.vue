@@ -99,19 +99,19 @@ onUnmounted(() => {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: center;
   gap: clamp(4px, 1vw, 12px);
-  padding: 4px clamp(4px, 1vw, 10px);
+  padding: 4px clamp(4px, 1vw, 12px);
   background: var(--box-bg, #fff);
   border: 2px solid var(--border-color, #333);
   border-radius: 8px;
 }
 .brick-prompt { min-width: 0; }
-.brick-sentence { margin: 0; line-height: 1.2; white-space: pre-wrap; overflow-wrap: anywhere; }
+.brick-sentence { margin: 0; font-size: clamp(1rem, 1.45vw, 1.35rem); line-height: 1.25; white-space: pre-wrap; overflow-wrap: anywhere; }
 .brick-sentence b { margin-right: .25rem; }
 .brick-gap { display: inline-block; min-width: 3.5ch; padding-inline: .2em; color: var(--primary-color); text-align: center; }
 .brick-gap.joined { color: var(--success-color); font-weight: 800; animation: merge-in 420ms ease-out; }
 .brick-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
 .brick-slot { display: grid; position: relative; min-width: 0; }
-.brick-option { min-width: 0; min-height: 36px; padding: 2px; border: 2px solid var(--border-color, #333); border-radius: 6px; background: var(--btn-primary-bg, #cfe4ff); color: var(--text-main, #20242a); cursor: pointer; overflow-wrap: anywhere; line-height: 1.1; }
+.brick-option { min-width: 0; min-height: clamp(38px, calc((100dvh - 230px) / 8), 76px); padding: 3px; font-size: clamp(.86rem, 1.2vw, 1.12rem); border: 2px solid var(--border-color, #333); border-radius: 6px; background: var(--btn-primary-bg, #cfe4ff); color: var(--text-main, #20242a); cursor: pointer; overflow-wrap: anywhere; line-height: 1.1; }
 .brick-option.departed { visibility: hidden; }
 .brick-option.shattered { opacity: 0; animation: collapse-brick 250ms ease-out; }
 .brick-fragments { position: absolute; inset: 0; pointer-events: none; }
@@ -136,9 +136,10 @@ onUnmounted(() => {
   100% { transform: scale(1); box-shadow: 0 0 0 transparent; }
 }
 @media (max-width: 680px) {
-  .brick-sentence { font-size: .84rem; }
+  .brick-question { padding-block: 3px; }
+  .brick-sentence { font-size: .9rem; }
   .brick-options { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; }
-  .brick-option { min-height: 30px; font-size: .75rem; }
+  .brick-option { min-height: 32px; font-size: .8rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   .brick-option.shattered, .brick-fragments i, .brick-gap.joined { animation: none; }
