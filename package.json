@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@nuxtjs/supabase": "^2.0.4",
+    "@vercel/blob": "^3.0.0",
     "canvas-confetti": "^1.9.2",
     "chess.js": "^1.4.0",
     "cnchar": "^3.2.6",
