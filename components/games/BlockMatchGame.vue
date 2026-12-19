@@ -23,8 +23,8 @@ const cardGroups = computed(() => {
   const entries = cards.value.map((card, index) => ({ card, index }));
   if (!adaptive.value) return [{ id: 'mixed', entries }];
   return [
-    { id: 'sentences', label: '英文例句', entries: entries.filter(({ card }) => card.type === 'zh') },
-    { id: 'words', label: '選字區', entries: entries.filter(({ card }) => card.type === 'en') }
+    { id: 'sentences', label: '例句頁', entries: entries.filter(({ card }) => card.type === 'zh') },
+    { id: 'words', label: '單字頁', entries: entries.filter(({ card }) => card.type === 'en') }
   ];
 });
 const selectedSentence = computed(() => firstSelection.value?.card.type === 'zh' ? firstSelection.value.card.text : '');
@@ -371,8 +371,8 @@ onUnmounted(() => {
         <button type="button" class="retro-btn" :disabled="loadingBoard || allVocabs.length < SENTENCE_BLOCK_PAIRS" @click="chooseLayout('classic')">
           <strong>經典 4×4</strong><span>8 組配對。例句與單字混排在同一張棋盤。</span>
         </button>
-        <button type="button" class="retro-btn" :disabled="loadingBoard || allVocabs.length < adaptivePairCount" @click="chooseLayout('adaptive')">
-          <strong>自適應版面</strong><span>{{ adaptivePairCount }} 組配對。從書本兩側選取例句與單字。</span>
+        <button type="button" class="retro-btn magic-book-option" :disabled="loadingBoard || allVocabs.length < adaptivePairCount" @click="chooseLayout('adaptive')">
+          <strong>單字魔法書</strong><span>{{ adaptivePairCount }} 組配對。選一句例句，再找出能填入空格的單字。</span>
         </button>
         <button type="button" class="retro-btn" :disabled="loadingBoard || allVocabs.length < SENTENCE_BLOCK_PAIRS" @click="chooseLayout('bricks')">
           <strong>消去三磚</strong><span>8 題，每題消去三個錯誤選項。</span>
@@ -382,7 +382,7 @@ onUnmounted(() => {
       <NuxtLink to="/" class="retro-btn back-btn">返回首頁</NuxtLink>
     </section>
     <aside v-if="sentenceMode && layout && !isGameFinished" class="play-rail retro-element" aria-label="遊戲狀態">
-      <h1>方塊消消樂 改</h1>
+      <h1>{{ adaptive ? '單字魔法書' : '方塊消消樂 改' }}</h1>
       <dl class="rail-stats">
         <div><dt>分數</dt><dd class="score">{{ score }}</dd></div>
         <div><dt>耗時</dt><dd class="time">{{ timeSpent }} 秒</dd></div>
@@ -637,7 +637,22 @@ onUnmounted(() => {
 .layout-options span { line-height: 1.4; }
 .layout-options button:hover:enabled { box-shadow: var(--shadow-box); }
 .layout-options button:disabled { opacity: .55; cursor: not-allowed; }
+.layout-options .magic-book-option {
+  color: #fff2d1;
+  border-color: #94713b;
+  background: linear-gradient(140deg, #472645, #221a33 75%);
+  box-shadow: inset 0 0 0 3px #d8ae6345;
+}
+.layout-options .magic-book-option strong::before { content: '✦'; margin-inline-end: .45em; color: #f6cf7e; }
 .adaptive-mode { max-width: 1150px; }
+.adaptive-mode .play-rail {
+  color: #fff2d1;
+  background: #30213b;
+  border-color: #ad8647;
+  box-shadow: 4px 5px 0 #1d1326;
+}
+.adaptive-mode .play-rail dd { color: #ffdf9b; }
+.adaptive-mode .play-rail .back-btn { color: #fff2d1; background: #61364b; text-decoration: none; }
 .sentence-playing {
   max-width: 1320px;
   display: grid;
@@ -661,9 +676,10 @@ onUnmounted(() => {
 .rail-stats dd { margin: .1rem 0 0; font-weight: 800; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .play-rail .back-btn { display: block; padding: .45rem; text-align: center; overflow-wrap: anywhere; }
 .adaptive-board {
-  --book-paper: color-mix(in srgb, var(--box-bg, white) 93%, #d5b683);
-  --book-cover: color-mix(in srgb, var(--box-bg, white) 52%, #87613b);
-  --book-spine: color-mix(in srgb, var(--box-bg, white) 65%, #9e7851);
+  --book-paper: #fcf0ce;
+  --book-cover: #3f2640;
+  --book-spine: #916434;
+  --book-ink: #352133;
   position: relative;
   box-sizing: border-box;
   display: grid;
@@ -671,16 +687,40 @@ onUnmounted(() => {
   gap: 2px;
   align-items: stretch;
   padding: 5px 7px 10px;
-  border: 1px solid var(--border-color, #5c4532);
+  border: 2px solid #b38a4f;
   border-radius: 18px 18px 12px 12px;
-  background: var(--book-cover);
-  box-shadow: 0 5px 0 var(--book-spine), 0 10px 14px #0002;
+  background: linear-gradient(120deg, #59324c, var(--book-cover) 45%, #24172c);
+  box-shadow: 0 4px 0 #e5ca91, 0 7px 0 var(--book-cover), 0 12px 18px #22152c44;
 }
-.adaptive-board .card-group { min-width: 0; padding: clamp(.5rem, 1.6vw, 1.25rem); background: var(--book-paper); }
+.adaptive-board .card-group { min-width: 0; padding: clamp(.5rem, 1.6vw, 1.25rem); color: var(--book-ink); background: radial-gradient(ellipse at top, #fff7e3, var(--book-paper) 75%, #edd2a0); }
 .adaptive-board .sentences { border-radius: 12px 4px 16px 7px; box-shadow: inset -11px 0 12px -12px #0008; }
 .adaptive-board .words { border-radius: 4px 12px 7px 16px; box-shadow: inset 11px 0 12px -12px #0008; }
-.adaptive-board .card-group h2 { font-size: 1rem; margin: 0 0 .65rem; padding-bottom: .45rem; border-bottom: 1px solid var(--book-spine); }
-.adaptive-board .card { box-shadow: 0 2px 0 var(--book-spine); }
+.adaptive-board .card-group h2 {
+  margin: 0 0 .65rem;
+  padding-bottom: .45rem;
+  border-bottom: 3px double var(--book-spine);
+  color: var(--book-ink);
+  font-family: Georgia, serif;
+  font-size: clamp(1.05rem, 2vw, 1.35rem);
+}
+.adaptive-board .card-group h2::before { content: '✧'; margin-inline-end: .45em; color: #775022; }
+.adaptive-board .card {
+  color: var(--book-ink);
+  background: #fff8e5;
+  border-color: #896334;
+  box-shadow: 0 2px 0 var(--book-spine);
+}
+.adaptive-board .en-card { font-family: Georgia, serif; }
+.adaptive-board .card:hover:not(:disabled), .adaptive-board .card:focus-visible {
+  outline: 2px solid #79527f;
+  outline-offset: 2px;
+}
+.adaptive-board .card.selected {
+  color: #2d1b31;
+  background: #ffdc8c;
+  border-color: #81502b;
+  box-shadow: 0 0 12px #b8793966;
+}
 
 .adaptive-board .card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .adaptive-board .card { aspect-ratio: auto; min-height: 52px; padding: .7rem; }
