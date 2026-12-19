@@ -75,6 +75,7 @@ onMounted(async () => {
       
       <NuxtLink v-if="studentCookie" to="/tarot" class="link-btn" style="color: #d4af37; border-color: #d4af37;">🔮 領域牌組圖鑑</NuxtLink>
 
+      <NuxtLink v-if="studentCookie && !studentCookie.isAnon" to="/class-spell" class="link-btn">✦ 全班解咒</NuxtLink>
       <NuxtLink v-if="studentCookie" to="/history" class="link-btn">📊 我的歷史紀錄</NuxtLink>
       <NuxtLink to="/admin/login" class="link-btn admin">▶ 管理員 / 教師後台</NuxtLink>
     </div>
