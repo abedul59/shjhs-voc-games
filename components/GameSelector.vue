@@ -1,5 +1,5 @@
 <script setup>
-import { placeSentenceBlocks } from '~/lib/game-access-catalog';
+import { DEFAULT_GAME_CATEGORIES, placeNewClassroomGames } from '~/lib/game-access-catalog';
 import { specialClassPermission } from '~/lib/admin-class-permissions';
 import { ref, onMounted, computed, onUnmounted, watch } from 'vue';
 import { farmLessonAllowed, farmPolicyTableMissing } from '~/lib/happy-farm-access';
@@ -31,6 +31,7 @@ watch(selectedVolume, (val) => { if (typeof window !== 'undefined') localStorage
 watch(selectedUnit, (val) => { if (typeof window !== 'undefined') localStorage.setItem('shjhs_selectedUnit', val || ''); });
 
 const gameDict = {
+  classSpell: { name: '✦ 全班解咒', path: '/class-spell', class: '' },
   sentenceBlocks: { name: '🧩 方塊消消樂 改', path: '/game-sentence-blocks', class: '' },
   'match': { name: '🟦 方塊消消樂', path: '/game', class: '' },
   'monopoly': { name: '🏘️ 單字大富翁', path: '/game-monopoly', class: 'monopoly-btn' },
@@ -104,19 +105,10 @@ const gameDict = {
   'vocReviewing': { name: '📖 單字例句總複習', path: '/game-vocReviewing', class: 'picture2meaning-btn full-width' }
 };
 
-const noUnitGames = ['speakno1', 'speakno2', 'speakno3', 'KKphonetics', 'Phonics', 'examRead1', 'examRead2', 'verbing', 'verbingDual', 'verbAmuPark', 'verbMonopoly'];
+const noUnitGames = ['classSpell', 'speakno1', 'speakno2', 'speakno3', 'KKphonetics', 'Phonics', 'examRead1', 'examRead2', 'verbing', 'verbingDual', 'verbAmuPark', 'verbMonopoly'];
 const isNoUnitGame = computed(() => noUnitGames.includes(selectedGameType.value));
 
-const defaultCategories = [
-  { id: 'c1', name: '🕹️ 經典單字遊戲', games: ['monopoly', 'happyFarm', 'isekaiFarm', 'alchemyAtelier', 'convenienceStore', 'vocabularyCity', 'vocabularyZoo', 'railwayTour', 'chess', 'go', 'xiangqi', 'match', 'sentenceBlocks', 'move', 'choice', 'fill', 'sentence', 'listen', 'puzzle', 'cross', 'review', 'picture2meaning', 'ninja'] },
-  { id: 'c2', name: '🏆 體感與趣味挑戰', games: ['shake2shuffle', 'tilt2sort', 'gravitymaze', 'swing2cast', 'ARsniper', 'GPSmap', 'vocshooting', 'noropejump'] },
-  { id: 'c3', name: '👾 懷舊街機遊樂場', games: ['vocabularyStairs', 'vocabularyCircus', 'vocabularyCandy', 'vocabularySubway', 'tetris', 'pinball', 'angrybirds', 'solitaire', 'pikavolley', 'pacman', 'minesweeper', 'sudoku'] },
-  { id: 'c4', name: '⚔️ 雙人對戰與領域牌組', games: ['monopolyDual', 'pikavolleyDual', 'angrybirdsDual', 'battle', 'tenchi', 'tarot21', 'tarotAlch', 'tarotUno', 'tarotUno1', 'tarot21solo', 'tarotAlch1'] },
-  // 🌟 將總複習加入此分類
-  { id: 'c5', name: '🎓 考試與口說訓練', games: ['speak', 'speakno1', 'speakno2', 'speakno3', 'KKphonetics', 'Phonics', 'examListen1', 'examRead1', 'examRead2', 'gramAmuPark', 'verbing', 'verbAmuPark', 'verbMonopoly', 'vocReviewing'] }
-];
-
-const dynamicCategories = ref([...defaultCategories]);
+const dynamicCategories = ref(DEFAULT_GAME_CATEGORIES.map(category => ({ ...category, games: [...category.games] })));
 const pvpStatus = ref({});
 const accessSettings = ref({
   disabled_games: [], locked_units: [], restrict_play_time: false, allow_play_days: [1,2,3,4,5,6,0], allow_play_start: '00:00', allow_play_end: '23:59'
@@ -280,7 +272,7 @@ onMounted(async () => {
           if (arcade) arcade.games.push(gameId);
         }
       }
-      placeSentenceBlocks(dynamicCategories.value);
+      placeNewClassroomGames(dynamicCategories.value);
       const hasShooting = dynamicCategories.value.some(cat => cat.games.includes('vocshooting'));
       if (!hasShooting && dynamicCategories.value.length > 0) {
         dynamicCategories.value[0].games.push('vocshooting');
@@ -390,6 +382,7 @@ const isUnitLocked = computed(() => {
 });
 
 const checkGameDisabled = (gameId) => {
+    if (gameId === 'classSpell' && studentCookie.value?.isAnon) return true;
     if (gameId === 'gramAmuPark' && selectedVersion.value && selectedVolume.value
       && !resolveVocabularyVolumes(selectedVolume.value).every(book => isJuniorGrammarVersion(selectedVersion.value, book))) return true;
     if (accessSettings.value.disabled_games?.includes(gameId)) return true;
@@ -406,6 +399,7 @@ const checkGameDisabled = (gameId) => {
 const selectedGameStatus = computed(() => {
   const id = selectedGameType.value;
   const unlock = unlockStateForGame(id);
+  if (id === 'classSpell' && !checkGameDisabled(id) && isTimeAllowed.value) return '輸入老師提供的房間代碼即可加入。';
   if (accessSettings.value.disabled_games?.includes(id)) return '老師目前停用了這個遊戲。';
   if (gameDict[id]?.pvpKey && pvpStatus.value[gameDict[id].pvpKey] === false) return '老師目前關閉了這個對戰遊戲。';
   if (id === 'gramAmuPark' && selectedVersion.value && selectedVolume.value
@@ -565,7 +559,7 @@ onUnmounted(() => { removeIdleTracking(); clearInterval(schoolHoursTimer); });
     </div>
 
     <button class="retro-btn start-btn" @click="handleStartGame" :disabled="isLoading || !isTimeAllowed || checkGameDisabled(selectedGameType) || (!isNoUnitGame && isUnitLocked)">
-      {{ isLoading ? '載入中...' : '▶ 開始挑戰' }}
+      {{ isLoading ? '載入中...' : selectedGameType === 'classSpell' ? '加入班級房間' : '▶ 開始挑戰' }}
     </button>
     <p v-if="errorMsg" class="error-msg">{{ errorMsg }}</p>
   </div>

@@ -4,6 +4,7 @@ import { computed, ref, watch } from 'vue';
 const props = defineProps({
   tool: { type: String, required: true },
   accessCode: { type: String, required: true },
+  draftStorage: { type: String, default: '' },
   getPayload: { type: Function, required: true }
 });
 const emit = defineEmits(['loaded']);
@@ -16,13 +17,41 @@ const drafts = ref([]);
 const busy = ref(false);
 const status = ref('');
 
+const privateDrafts = computed(() => props.tool === 'vocabulary-scope-reviewer' && props.draftStorage === 'private');
+const legacyCode = ref('');
+const usingLegacyDrafts = ref(false);
+const draftRequest = async (action, params = {}) => {
+  if (privateDrafts.value && !usingLegacyDrafts.value) {
+    try {
+      const data = await $fetch('/api/reviewer-password', { method: 'POST', body: {
+        action: 'draft', draftAction: action, id: params.p_id, name: params.p_name, payload: params.p_payload
+      } });
+      return { data };
+    } catch (problem) {
+      return { error: { message: problem.data?.message || '請稍後再試。' } };
+    }
+  }
+  const method = action === 'load' ? 'get' : action;
+  return supabase.rpc(`${method}_regular_exam_draft${action === 'list' ? 's' : ''}`, {
+    ...params, p_owner: owner.value, p_code: usingLegacyDrafts.value ? legacyCode.value : props.accessCode
+  });
+};
+async function switchDraftStorage(legacy) {
+  usingLegacyDrafts.value = legacy;
+  selectedId.value = '';
+  drafts.value = [];
+  name.value = '';
+  status.value = '';
+  await refresh();
+}
+
 const refresh = async () => {
-  if (!props.accessCode) return;
-  const { data, error } = await supabase.rpc('list_regular_exam_drafts', { p_owner: owner.value, p_code: props.accessCode });
+  if (!props.accessCode && !privateDrafts.value) return;
+  const { data, error } = await draftRequest('list');
   if (error) status.value = `草稿讀取失敗：${error.message}。請確認已安裝段考草稿資料庫函式。`;
   else drafts.value = data || [];
 };
-watch(() => props.accessCode, refresh, { immediate: true });
+watch(() => [props.accessCode, props.draftStorage], refresh, { immediate: true });
 const selectDraft = () => { name.value = drafts.value.find(row => row.id === selectedId.value)?.name || ''; };
 const save = async () => {
   const trimmed = name.value.trim();
@@ -31,13 +60,13 @@ const save = async () => {
   try {
     const payload = JSON.parse(JSON.stringify(props.getPayload()));
     const id = selectedId.value || crypto.randomUUID();
-    const { error } = await supabase.rpc('save_regular_exam_draft', {
-      p_id: id, p_owner: owner.value, p_name: trimmed, p_payload: payload, p_code: props.accessCode
+    const { error } = await draftRequest('save', {
+      p_id: id, p_name: trimmed, p_payload: payload
     });
     if (error) throw error;
     selectedId.value = id;
     await refresh();
-    status.value = `「${trimmed}」已儲存到資料庫。`;
+    status.value = `「${trimmed}」已儲存。`;
   } catch (error) { status.value = `儲存失敗：${error.message}`; }
   finally { busy.value = false; }
 };
@@ -45,8 +74,8 @@ const load = async () => {
   if (!selectedId.value) return;
   busy.value = true;
   try {
-    const { data, error } = await supabase.rpc('get_regular_exam_draft', {
-      p_id: selectedId.value, p_owner: owner.value, p_code: props.accessCode
+    const { data, error } = await draftRequest('load', {
+      p_id: selectedId.value
     });
     if (error || !data?.payload) throw error || new Error('找不到草稿');
     emit('loaded', data.payload);
@@ -59,8 +88,8 @@ const remove = async () => {
   if (!selectedId.value || !window.confirm('確定刪除此份資料庫草稿？')) return;
   busy.value = true;
   try {
-    const { data, error } = await supabase.rpc('delete_regular_exam_draft', {
-      p_id: selectedId.value, p_owner: owner.value, p_code: props.accessCode
+    const { data, error } = await draftRequest('delete', {
+      p_id: selectedId.value
     });
     if (error || !data) throw error || new Error('找不到草稿');
     selectedId.value = '';
@@ -85,6 +114,14 @@ const createNew = () => { selectedId.value = ''; name.value = ''; status.value =
       <button type="button" :disabled="busy || !selectedId" @click="remove">刪除</button>
       <button type="button" :disabled="busy" @click="createNew">建立另一份</button>
     </div>
+    <details v-if="privateDrafts">
+      <summary>讀取舊版資料庫草稿</summary>
+      <form class="draft-controls" @submit.prevent="switchDraftStorage(true)">
+        <input v-model="legacyCode" type="password" placeholder="舊版審題器密碼" aria-label="舊版審題器密碼" autocomplete="off" required>
+        <button :disabled="busy">讀取舊版草稿</button>
+        <button v-if="usingLegacyDrafts" type="button" @click="switchDraftStorage(false)">返回目前草稿</button>
+      </form>
+    </details>
     <p v-if="status" role="status">{{ status }}</p>
   </section>
 </template>
