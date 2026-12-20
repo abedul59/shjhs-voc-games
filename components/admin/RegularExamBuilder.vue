@@ -142,7 +142,8 @@ const applyScoreMap = points => {
 };
 const defaultSevenPoints = { image: 5, basic: 5, comprehension: 10, grammar: 10, 'group:0': 10, 'group:1': 10, vocabulary: 12, 'written:0': 12, 'written:1': 26 };
 const applyBuiltInScores = () => {
-  if (!splitExam && metadata.value.grade === '7') applyScoreMap(defaultSevenPoints);
+  if (listeningOnly) sectionPoints.value = Object.fromEntries(guirenListeningSections.map(section => [section.id, section.points]));
+  else if (!splitExam && metadata.value.grade === '7') applyScoreMap(defaultSevenPoints);
   else allocateScores();
 };
 const scoreSpec = () => ({
@@ -370,7 +371,7 @@ const resetBlueprint = (spec = null) => {
   if (listeningOnly) {
     listening.value = Object.fromEntries(guirenListeningSections.map(section => [section.id,
       Array.from({ length: spec?.listeningCounts?.[section.id] ?? section.count }, () => ({
-        ...(section.id === 'image' ? makeListeningImageQuestion(0) : makeQuestion(0, 3)), answer: -1, script: ''
+        ...(section.id === 'image' ? makeListeningImageQuestion(0) : makeQuestion(0, 3)), answer: -1, script: '', explanation: ''
       }))
     ]));
     grammarQuestions.value = []; groups.value = []; nonChoice.value = { vocabulary: [], sections: [] }; renumberGroups(); }
@@ -1263,7 +1264,7 @@ onMounted(async () => {
         <div v-if="listeningOnly" class="editor-content">
           <section v-for="section in guirenListeningSections" :key="section.id">
             <h3>{{ section.title }}</h3>
-            <button type="button" @click="listening[section.id].push({ ...(section.id === 'image' ? makeListeningImageQuestion(0) : makeQuestion(0, 3)), answer: -1, script: '' }); renumberGroups()">新增一題</button>
+            <button type="button" @click="listening[section.id].push({ ...(section.id === 'image' ? makeListeningImageQuestion(0) : makeQuestion(0, 3)), answer: -1, script: '', explanation: '' }); renumberGroups()">新增一題</button>
             <div v-for="(question, index) in listening[section.id]" :key="question.id" class="question-editor">
               <label>第 {{ question.number }} 題題幹 <input v-model="question.stem"></label>
               <template v-for="(choice, choiceIndex) in question.choices" :key="choiceIndex">
@@ -1272,6 +1273,7 @@ onMounted(async () => {
               </template>
               <label>答案 <select v-model.number="question.answer"><option :value="-1">未設定</option><option v-for="(label,i) in labels.slice(0,3)" :key="label" :value="i">{{ label }}</option></select></label>
               <label>錄音稿（只出現在解答卷） <textarea v-model="question.script" rows="2"></textarea></label>
+              <label>解析（只出現在解答卷） <textarea v-model="question.explanation" rows="2"></textarea></label>
               <button type="button" @click="listening[section.id].splice(index, 1); renumberGroups()">刪除此題</button>
             </div>
           </section>
