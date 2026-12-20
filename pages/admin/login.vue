@@ -4,6 +4,8 @@ import { defaultTeacherFeatureIds, migrateLegacyTeacherFeatureIds } from '~/lib/
 import { adminDailyPassword } from '~/lib/admin-daily-password';
 
 const supabase = useSupabaseClient();
+const route = useRoute();
+const returnTo = ['/admin/class-spell', '/admin/automation-engineering'].includes(route.query.returnTo) ? route.query.returnTo : '/admin';
 const password = ref('');
 const errorMsg = ref('');
 const isLoading = ref(false);
@@ -22,10 +24,23 @@ const handleLogin = async () => {
   errorMsg.value = '';
 
   try {
+    const session = await $fetch('/api/backoffice-session', { method: 'POST', body: { password: password.value } });
+    if (session.verified) {
+      isAdmin.value = session.admin ? 'superadmin' : 'teacher';
+      authCookie.value = { name: session.name, classes: session.classes, role: session.admin ? 'admin' : 'teacher', features: session.features };
+      await navigateTo(returnTo);
+      return;
+    }
+
     // 網站管理員動態密碼：台灣日期 YYMMDD 加固定字尾。
     const adminPassword = adminDailyPassword();
 
     if (password.value === adminPassword) {
+      if (returnTo !== '/admin') {
+        errorMsg.value = '請在此使用總管理員的固定登入密碼或教師專屬密碼。';
+        password.value = '';
+        return;
+      }
       isAdmin.value = 'superadmin'; 
       authCookie.value = {
         name: '總管理員',
@@ -95,6 +110,7 @@ const handleLogin = async () => {
     <div class="login-box retro-element">
       <h2>SYSTEM LOGIN</h2>
       <p>管理員 / 教師 權限驗證</p>
+      <p v-if="returnTo !== '/admin'">請使用總管理員的固定登入密碼或教師專屬密碼登入。</p>
       
       <div class="input-group">
         <input 

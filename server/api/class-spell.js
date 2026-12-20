@@ -1,9 +1,9 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import { BlobPreconditionFailedError } from '@vercel/blob';
 import { serverSupabaseClient } from '#supabase/server';
-import { advanceSpellRoom, makeSpellQuestions, SPELL_OFFLINE_MS, SPELL_ROOM_CODE, spellAnswerCorrect, summarizeSpellRound } from '~/lib/class-spell';
+import { advanceSpellRoom, makeSpellQuestions, SPELL_FEATURE, SPELL_OFFLINE_MS, SPELL_ROOM_CODE, spellAnswerCorrect, summarizeSpellRound } from '~/lib/class-spell';
 import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
-import { getSpellSession, setSpellSession, spellPlayerKey, spellRoster, spellStudent, spellTeacher } from '../lib/class-spell-auth';
+import { getSpellSession, setSpellSession, spellPlayerKey, spellRoster, spellStudent } from '../lib/class-spell-auth';
 import { listSpellBlobs, putSpellBlob, readSpellAnswers, readSpellBlob, spellAnswersPath, spellPlayersPath, spellStatePath } from '../lib/class-spell-store';
 
 const fail = (statusCode, message) => { throw createError({ statusCode, message }); };
@@ -20,6 +20,14 @@ const field = value => typeof value === 'string' ? value.trim().slice(0, 100) : 
 const roomSession = (event, role, code) => {
   const session = getSpellSession(event, role);
   if (!session || (role === 'student' && session.code !== code)) fail(401, '請重新驗證身分。');
+  if (role === 'teacher') {
+    const legacyRole = getCookie(event, 'isAdmin');
+    const activeRole = session.admin ? ['superadmin', 'true'].includes(legacyRole) : legacyRole === 'teacher';
+    if (!activeRole) fail(401, '請重新登入後台。');
+  }
+  if (role === 'teacher' && !session.admin && !session.features?.includes(SPELL_FEATURE)) {
+    fail(403, '管理員尚未開放全班解咒。請聯絡管理員，開放後重新登入。');
+  }
   return session;
 };
 
@@ -109,13 +117,6 @@ export default defineEventHandler(async event => {
   const action = isRead ? 'status' : body.action;
   const role = body.role === 'teacher' ? 'teacher' : body.role === 'screen' ? 'screen' : 'student';
 
-  if (action === 'teacher-login') {
-    if (!['teacher', 'superadmin', 'true'].includes(getCookie(event, 'isAdmin'))) fail(401, '請先登入教師後台。');
-    const teacher = await spellTeacher(await serverSupabaseClient(event), body.password);
-    if (!teacher) fail(403, '密碼驗證失敗。');
-    setSpellSession(event, 'teacher', teacher);
-    return { ...teacher, id: undefined };
-  }
   if (action === 'teacher-session') {
     const teacher = roomSession(event, 'teacher', '');
     return { ...teacher, id: undefined };

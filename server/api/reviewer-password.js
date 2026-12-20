@@ -2,9 +2,9 @@ import { createHash, createHmac, randomBytes, scrypt, timingSafeEqual } from 'no
 import { promisify } from 'node:util';
 import { del, list, put } from '@vercel/blob';
 import { serverSupabaseClient } from '#supabase/server';
+import { getSpellSession } from '../lib/class-spell-auth';
 import { readSpellBlob } from '../lib/class-spell-store';
 
-const SESSION = 'reviewer_admin_session';
 const ACCESS = 'reviewer_access_session';
 const sessionSeconds = 8 * 60 * 60;
 const secretPath = 'reviewer/settings.json';
@@ -51,16 +51,13 @@ async function manageDraft(event, body, record, key, now) {
 }
 
 export default defineEventHandler(async event => {
-  const expected = process.env.REVIEWER_PASSWORD_ADMIN_KEY || process.env.ADMIN_PASSWORD;
   const blobKey = process.env.BLOB_READ_WRITE_TOKEN;
   const role = getCookie(event, 'isAdmin');
   const admin = ['superadmin', 'true'].includes(role);
-  const [expires, signature] = (getCookie(event, SESSION) || '').split('.');
   const now = Math.floor(Date.now() / 1000);
-  const verified = Boolean(admin && expected && signature && Number(expires) > now &&
-    same(signature, sign(expected, `reviewer-admin:${expires}`)));
+  const verified = admin && getSpellSession(event, 'teacher')?.admin === true;
   setResponseHeader(event, 'Cache-Control', 'no-store');
-  if (getMethod(event) === 'GET') return { configured: Boolean(expected && blobKey), verified };
+  if (getMethod(event) === 'GET') return { configured: Boolean(blobKey), verified };
   assertMethod(event, 'POST');
   const body = await readBody(event) || {};
 
@@ -86,15 +83,11 @@ export default defineEventHandler(async event => {
     return { verified: true, storage: 'private' };
   }
 
-  if (!expected || !blobKey) fail(503, '正式站尚未連接管理金鑰或私人儲存。');
-  if (!admin || (!verified && (typeof body.adminKey !== 'string' || !same(body.adminKey, expected)))) {
-    fail(403, '管理金鑰不符。請輸入網站設定的管理金鑰。');
-  }
+  if (!blobKey) fail(503, '私人儲存暫時無法使用。');
+  if (!verified) fail(403, '請回後台登入頁，以總管理員帳號重新登入。');
   if (!valid(body.password)) fail(400, '請輸入至少 8 字元、且不超過 72 位元組的新密碼。');
   const salt = randomBytes(16).toString('hex');
   const hash = (await derive(body.password, salt, 64)).toString('hex');
   try { await save(secretPath, { salt, hash }); } catch { fail(503, '目前無法寫入私人儲存，請稍後再試。'); }
-  const deadline = now + sessionSeconds;
-  signedCookie(event, SESSION, `${deadline}.${sign(expected, `reviewer-admin:${deadline}`)}`);
   return { saved: true, verified: true };
 });

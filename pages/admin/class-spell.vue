@@ -8,7 +8,6 @@ definePageMeta({ middleware: 'auth' });
 
 const db = useSupabaseClient();
 const teacher = ref(null);
-const password = ref('');
 const roomCode = ref('');
 const reconnect = ref('');
 const catalog = ref([]);
@@ -57,20 +56,11 @@ async function loadSetup() {
 onMounted(async () => {
   reconnect.value = localStorage.getItem('class-spell-teacher-room') || '';
   const session = await act('teacher-session');
-  if (!session) { error.value = ''; return; }
+  if (!session) return;
   teacher.value = session;
   if (reconnect.value) await restore();
   await loadSetup();
 });
-
-async function login() {
-  const result = await act('teacher-login', { password: password.value });
-  password.value = '';
-  if (!result) return;
-  teacher.value = result;
-  if (reconnect.value) await restore();
-  await loadSetup();
-}
 
 async function restore() {
   roomCode.value = reconnect.value.trim().toUpperCase();
@@ -107,13 +97,11 @@ async function copyJoin() {
         <NuxtLink to="/admin">返回教師後台</NuxtLink>
       </header>
       <p v-if="error" class="spell-error" role="alert">{{ error }}</p>
-      <form v-if="!teacher" class="spell-panel" @submit.prevent="login">
-        <h2>教師驗證</h2>
-        <div class="spell-grid">
-          <label>專屬教師密碼或管理員設定密碼 <input v-model="password" type="password" autocomplete="current-password" required></label>
-        </div>
-        <button :disabled="busy">進入開課畫面</button>
-      </form>
+      <section v-if="!teacher && error" class="spell-panel">
+        <h2>請重新登入後台</h2>
+        <NuxtLink class="spell-button" :to="{ path: '/admin/login', query: { returnTo: '/admin/class-spell' } }">前往後台登入</NuxtLink>
+      </section>
+      <p v-else-if="!teacher" role="status">正在確認登入狀態…</p>
       <template v-else-if="!state">
         <form class="spell-panel" @submit.prevent="create">
           <h2>開一個班級房間</h2>
