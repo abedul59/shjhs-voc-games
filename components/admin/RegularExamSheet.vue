@@ -1,11 +1,15 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { guirenExamTitle } from '~/lib/guiren-exam';
 import { groupTitle, writtenTitle } from '~/lib/regular-exam-sections';
 import { choiceColumnCount } from '~/lib/regular-exam-choice-layout';
 import { FLOW_PAGE_CAPACITY, paginateExamGroups } from '~/lib/regular-exam-flow';
 
 const props = defineProps({ data: { type: Object, required: true }, answerMode: Boolean, blankMode: Boolean });
 const root = ref(null);
+const readingOnly = computed(() => props.data.part === 'reading');
+const ordinalOffset = computed(() => readingOnly.value ? 1 : 4);
+const grammarMidpoint = computed(() => Math.ceil(props.data.grammarQuestions.length / 2));
 const labels = ['A', 'B', 'C', 'D'];
 const flowCapacity = ref(FLOW_PAGE_CAPACITY);
 let visibilityObserver;
@@ -35,8 +39,8 @@ const answerColumns = computed(() => props.data.metadata.grade === '7' ? 6 : 5);
 const answerCellHeight = 11;
 const answerPages = computed(() => {
   const sections = [
-    { id: 'vocabulary', title: writtenTitle('單字與文意字彙', props.data.groups, 0), entries: props.data.nonChoice.vocabulary.map((item, index) => ({ number: index + 1, answer: item.answer })) },
-    ...props.data.nonChoice.sections.map((section, index) => ({ id: section.id, title: writtenTitle(section.title, props.data.groups, index + 1), entries: answerEntries(section) }))
+    { id: 'vocabulary', title: writtenTitle('單字與文意字彙', props.data.groups, 0, ordinalOffset.value), entries: props.data.nonChoice.vocabulary.map((item, index) => ({ number: index + 1, answer: item.answer })) },
+    ...props.data.nonChoice.sections.map((section, index) => ({ id: section.id, title: writtenTitle(section.title, props.data.groups, index + 1, ordinalOffset.value), entries: answerEntries(section) }))
   ];
   const pages = [];
   let current = { sections: [], usedHeight: 0, showFooter: false };
@@ -56,7 +60,7 @@ const answerPages = computed(() => {
   });
   flush();
   if (!pages.length) pages.push(current);
-  if (props.blankMode) {
+  if (props.blankMode && !readingOnly.value) {
     pages.at(-1).showScoreBoxes = true;
   } else {
     let offset = 0;
@@ -82,11 +86,11 @@ const answerPages = computed(() => {
 
 const writtenFlowSections = computed(() => [
   ...(props.data.nonChoice.vocabulary.length ? [{
-    id: 'vocabulary', title: writtenTitle('單字與文意字彙', props.data.groups, 0),
+    id: 'vocabulary', title: writtenTitle('單字與文意字彙', props.data.groups, 0, ordinalOffset.value),
     items: props.data.nonChoice.vocabulary.map((item, index) => ({ ...item, number: index + 1 }))
   }] : []),
   ...props.data.nonChoice.sections.map((section, index) => ({
-    ...section, title: writtenTitle(section.title, props.data.groups, index + 1),
+    ...section, title: writtenTitle(section.title, props.data.groups, index + 1, ordinalOffset.value),
     items: section.items.map((item, itemIndex) => ({ ...item, number: itemIndex + 1 }))
   }))
 ]);
@@ -130,15 +134,19 @@ defineExpose({ getPages: () => [...root.value.querySelectorAll('.regular-exam-pa
 
 <template>
   <div ref="root" class="regular-exam-document">
-    <template v-if="!answerMode && !blankMode">
+    <AdminGuirenListeningSheet v-if="data.part === 'listening'" :data="data" :answer-mode="answerMode" :blank-mode="blankMode" />
+    <template v-else-if="!answerMode && !blankMode">
       <article class="regular-exam-page b4-page">
         <header class="exam-header">
-          <h1>{{ data.metadata.schoolName }}{{ data.metadata.schoolYear }}學年度第{{ data.metadata.semester }}學期{{ data.metadata.grade }}年級第{{ data.metadata.examNumber }}次定期評量　英語科　題目卷</h1>
+          <h1 v-if="readingOnly">{{ guirenExamTitle(data, '題目卷') }}</h1><h1 v-else>{{ data.metadata.schoolName }}{{ data.metadata.schoolYear }}學年度第{{ data.metadata.semester }}學期{{ data.metadata.grade }}年級第{{ data.metadata.examNumber }}次定期評量　英語科　題目卷</h1>
           <p>{{ data.metadata.grade }}年　　班　座號　　　姓名　　　　　　　　　</p>
+          <p v-if="readingOnly && data.metadata.examScope">考試範圍：{{ data.metadata.examScope }}</p>
+          <p v-if="readingOnly && data.metadata.pointsNote">{{ data.metadata.pointsNote }}</p>
         </header>
         <div class="two-columns front-columns">
           <section>
             <h2>第一部分：選擇題【請在電腦答案卡上作答】{{ data.preset.choicePercent }}%</h2>
+            <template v-if="!readingOnly">
             <h2>聽力素養測驗 20%</h2>
             <h3>一、辨識句意：根據聽到的內容，選出符合描述的圖片。（{{ data.sectionPoints?.image ?? 5 }} 分）</h3>
             <div v-for="item in data.listening.image" :key="item.number" class="image-question">
@@ -151,12 +159,19 @@ defineExpose({ getPages: () => [...root.value.querySelectorAll('.regular-exam-pa
             </div>
             <h3>二、基本問答：選出最適合的回應或問句。（{{ data.sectionPoints?.basic ?? 5 }} 分）</h3>
             <div v-for="question in data.listening.basic" :key="question.number" class="mcq"><b class="question-number">{{ question.number }}.</b><span v-if="question.stem?.trim()" class="question-stem">{{ question.stem }}</span><div class="mcq-options" :style="{ '--choice-columns': choiceColumnCount(question) }"><span v-for="(choice,index) in question.choices" :key="index">({{ labels[index] }}) {{ choice }}</span></div></div>
+            </template>
+            <template v-else>
+              <h3>一、選擇題（單題）</h3>
+            <div v-for="question in data.grammarQuestions.slice(0, grammarMidpoint)" :key="question.number" class="mcq compact"><b class="question-number">{{ question.number }}.</b><span v-if="question.stem?.trim()" class="question-stem">{{ question.stem }}</span><div class="mcq-options" :style="{ '--choice-columns': choiceColumnCount(question, 'four') }"><span v-for="(choice,index) in question.choices" :key="index">({{ labels[index] }}) {{ choice }}</span></div></div>
+            </template>
           </section>
           <section>
+            <template v-if="!readingOnly">
             <h3>三、言談理解：選出最適合的答案。（{{ data.sectionPoints?.comprehension ?? 10 }} 分）</h3>
             <div v-for="question in data.listening.comprehension" :key="question.number" class="mcq"><b class="question-number">{{ question.number }}.</b><span v-if="question.stem?.trim()" class="question-stem">{{ question.stem }}</span><div class="mcq-options" :style="{ '--choice-columns': choiceColumnCount(question) }"><span v-for="(choice,index) in question.choices" :key="index">({{ labels[index] }}) {{ choice }}</span></div></div>
-            <h3>四、文法、字彙和對話選擇（{{ data.sectionPoints?.grammar ?? 0 }} 分）</h3>
-            <div v-for="question in data.grammarQuestions" :key="question.number" class="mcq compact"><b class="question-number">{{ question.number }}.</b><span v-if="question.stem?.trim()" class="question-stem">{{ question.stem }}</span><div class="mcq-options" :style="{ '--choice-columns': choiceColumnCount(question, 'four') }"><span v-for="(choice,index) in question.choices" :key="index">({{ labels[index] }}) {{ choice }}</span></div></div>
+            </template>
+            <h3 v-if="!readingOnly">四、文法、字彙和對話選擇（{{ data.sectionPoints?.grammar ?? 0 }} 分）</h3>
+            <div v-for="question in (readingOnly ? data.grammarQuestions.slice(grammarMidpoint) : data.grammarQuestions)" :key="question.number" class="mcq compact"><b class="question-number">{{ question.number }}.</b><span v-if="question.stem?.trim()" class="question-stem">{{ question.stem }}</span><div class="mcq-options" :style="{ '--choice-columns': choiceColumnCount(question, 'four') }"><span v-for="(choice,index) in question.choices" :key="index">({{ labels[index] }}) {{ choice }}</span></div></div>
           </section>
         </div>
         <footer>第 1 頁／共 {{ questionPageCount }} 頁</footer>
@@ -169,7 +184,7 @@ defineExpose({ getPages: () => [...root.value.querySelectorAll('.regular-exam-pa
             <template v-if="group.kind === 'written'"><h2 v-if="group.showPartTitle">第二部分：非選擇題【請在答案卷作答】{{ data.preset.nonChoicePercent }}%</h2><h3>{{ group.title }}{{ group.continued ? '（續）' : `（${data.sectionPoints?.[group.sectionId] ?? 0} 分）` }}</h3><p v-if="group.instructions" class="written-instructions">{{ group.instructions }}</p><div v-for="item in group.items" :key="item.id || item.number" class="written-item">{{ item.number }}. {{ item.prompt }}</div></template>
             <div v-else-if="group.kind === 'end'" class="flow-end">考題結束。答案請寫在答案卷上。</div>
             <template v-else>
-            <h2>{{ group.continued ? `題組 ${data.groups.slice(0, group.groupIndex).filter(item => item.type === group.type).length + 1}（續）` : groupTitle(group, group.groupIndex, data.groups) }}{{ group.continued ? '' : `（${data.sectionPoints?.[group.originalId] ?? 0} 分）` }}</h2>
+            <h2>{{ group.continued ? `題組 ${data.groups.slice(0, group.groupIndex).filter(item => item.type === group.type).length + 1}（續）` : groupTitle(group, group.groupIndex, data.groups, ordinalOffset) }}{{ group.continued ? '' : `（${data.sectionPoints?.[group.originalId] ?? 0} 分）` }}</h2>
             <div v-if="group.layout.blocks.length || group.layout.title" class="passage" :class="`passage-${group.layout.mode}`"><h3 v-if="group.layout.title" class="passage-title">{{ group.layout.title }}</h3><template v-if="group.layout.mode === 'dialogue'"><p v-for="(turn,index) in group.layout.blocks" :key="index" class="dialogue-turn"><strong v-if="turn.speaker">{{ turn.speaker }}:</strong> {{ turn.text }}</p></template><template v-else><p v-for="(paragraph,index) in group.layout.blocks" :key="index">{{ paragraph }}</p></template></div>
             <div v-if="group.images?.some(Boolean)" class="reading-images"><img v-for="(source,index) in group.images.filter(Boolean)" :key="index" :src="source" alt="閱讀測驗圖片"></div>
             <div v-if="group.glossary" class="glossary">{{ group.glossary }}</div>
@@ -185,14 +200,15 @@ defineExpose({ getPages: () => [...root.value.querySelectorAll('.regular-exam-pa
     <template v-else>
       <article v-for="(page,pageIndex) in answerPages" :key="pageIndex" class="regular-exam-page a4-page answer-page" :style="{ '--answer-font-size': `${Math.max(8, Math.min(16, Number(data.metadata.answerFontSize) || 10))}pt`, '--answer-cell-height': `${answerCellHeight}mm` }">
         <header class="exam-header answer-header">
-          <h1>{{ data.metadata.schoolName }}{{ data.metadata.schoolYear }}學年度第{{ data.metadata.semester }}學期{{ data.metadata.grade }}年級第{{ data.metadata.examNumber }}次定期評量　英語科　{{ blankMode ? '答案卷' : '正確答案' }}{{ pageIndex ? '（續）' : '' }}</h1>
+          <h1 v-if="readingOnly">{{ guirenExamTitle(data, blankMode ? '空白答案卷' : '解答卷') }}{{ pageIndex ? '（續）' : '' }}</h1>
+          <h1 v-else>{{ data.metadata.schoolName }}{{ data.metadata.schoolYear }}學年度第{{ data.metadata.semester }}學期{{ data.metadata.grade }}年級第{{ data.metadata.examNumber }}次定期評量　英語科　{{ blankMode ? '答案卷' : '正確答案' }}{{ pageIndex ? '（續）' : '' }}</h1>
           <p v-if="blankMode">{{ data.metadata.grade }}年　　班　座號　　　姓名　　　　　　　　　</p>
         </header>
-        <h2 class="answer-part-title">第二部分：非選擇題【請在答案卷上作答】{{ data.preset.nonChoicePercent }}%</h2>
+        <h2 v-if="!readingOnly || page.sections.length" class="answer-part-title">第二部分：非選擇題【請在答案卷上作答】{{ data.preset.nonChoicePercent }}%</h2>
         <div class="written-answer-flow">
           <section v-for="section in page.sections" :key="section.id + section.entries[0]?.number" class="answer-section"><h3>{{ section.title }}{{ section.continued ? '（續）' : '' }}（{{ data.sectionPoints?.[section.id] || 0 }} 分）</h3><div class="answer-cells" :style="{ '--answer-columns': answerColumns }"><div v-for="(item,index) in section.entries" :key="index" class="answer-cell"><small>{{ item.number }}</small><span>{{ blankMode ? '' : item.answer }}</span></div></div></section>
         </div>
-        <template v-if="page.showFooter"><h2 class="answer-part-title">第一部分：選擇題 {{ data.preset.choicePercent }}%</h2><div class="choice-answer-lines"><div v-for="question in page.choiceEntries" :key="question.id || question.number"><b>{{ question.number }}.</b><span>{{ labels[question.answer] || '＿＿' }}</span></div></div></template>
+        <template v-if="page.showFooter"><h2 class="answer-part-title">第一部分：選擇題 {{ data.preset.choicePercent }}%</h2><div class="choice-answer-lines"><div v-for="question in page.choiceEntries" :key="question.id || question.number"><b>{{ question.number }}.</b><span>{{ blankMode ? '＿＿' : labels[question.answer] || '＿＿' }}</span></div></div></template>
         <div v-if="page.showScoreBoxes" class="score-boxes"><div>非選擇題分數</div><div>選擇題分數</div><div>總分</div></div>
       </article>
     </template>

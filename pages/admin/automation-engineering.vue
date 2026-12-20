@@ -13,16 +13,15 @@ const examGroup = adminFeatureGroups.find(group => group.id === 'exams');
 const tools = computed(() => examGroup.features
   .filter(feature => canUse(feature.id))
   .flatMap(adminFeatureLinks));
-const adminKey = ref('');
-const needsAdminKey = ref(true);
+const needsLogin = ref(false);
 const passwordSettingsReady = ref(false);
 onMounted(async () => {
   if (!canManagePassword.value) return;
   try {
     const result = await $fetch('/api/reviewer-password');
-    needsAdminKey.value = !result.verified;
+    needsLogin.value = !result.verified;
     passwordSettingsReady.value = result.configured;
-    if (!result.configured) status.value = '正式站尚未連接管理金鑰或私人儲存。';
+    if (!result.configured) status.value = '正式站尚未連接私人儲存。';
   } catch { status.value = '無法讀取密碼設定，請重新整理再試。'; }
 });
 const reviewerPassword = ref('');
@@ -32,17 +31,15 @@ const saveReviewerPassword = async () => {
   savingPassword.value = true;
   status.value = '';
   try {
-    await $fetch('/api/reviewer-password', { method: 'POST', body: { adminKey: adminKey.value, password: reviewerPassword.value } });
-    needsAdminKey.value = false;
+    await $fetch('/api/reviewer-password', { method: 'POST', body: { password: reviewerPassword.value } });
     status.value = '審題器密碼已更新。';
     reviewerPassword.value = '';
   } catch (error) {
     if (error.statusCode === 403) {
-      needsAdminKey.value = true;
+      needsLogin.value = true;
       status.value = error.data?.message || '請驗證管理員身分後再儲存。';
     } else status.value = error.data?.message || '私人儲存暫時無法使用，請稍後再試。';
   } finally {
-    adminKey.value = '';
     savingPassword.value = false;
   }
 };
@@ -56,13 +53,10 @@ const saveReviewerPassword = async () => {
     </nav>
     <form v-if="canManagePassword" class="password-settings" @submit.prevent="saveReviewerPassword">
       <h2>單字範圍審題器密碼</h2>
-      <ol>
-        <li>首次儲存時輸入網站部署時設定的管理金鑰。這組金鑰固定使用，與每日後台登入密碼分開。</li>
-        <li>輸入至少 8 字元的新審題密碼後儲存。之後開啟「單字範圍審題器」時輸入新密碼。</li>
-      </ol>
-      <label v-if="needsAdminKey">網站管理金鑰 <input v-model="adminKey" type="password" required autocomplete="off"></label>
+      <p>輸入至少 8 字元的新審題密碼。儲存後，開啟審題器時使用新密碼。</p>
+      <NuxtLink v-if="needsLogin" :to="{ path: '/admin/login', query: { returnTo: '/admin/automation-engineering' } }">重新登入總管理員帳號</NuxtLink>
       <label>新密碼（至少 8 字元） <input v-model="reviewerPassword" type="password" required minlength="8" autocomplete="new-password"></label>
-      <button :disabled="savingPassword || !passwordSettingsReady">儲存審題器密碼</button>
+      <button :disabled="savingPassword || !passwordSettingsReady || needsLogin">儲存審題器密碼</button>
       <p role="status">{{ status }}</p>
     </form>
   </main>

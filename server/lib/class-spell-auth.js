@@ -3,10 +3,9 @@ import { canAccessSpecialClass, specialClassIdFromPermission } from '~/lib/admin
 import { defaultTeacherFeatureIds, migrateLegacyTeacherFeatureIds } from '~/lib/admin-feature-permissions';
 import { findStudentForLogin } from '~/lib/student-identity';
 import { classSeatLoginAllowed } from '~/lib/student-login-policy';
-import { SPELL_FEATURE } from '~/lib/class-spell';
 
 const duration = 8 * 60 * 60;
-const cookie = role => `class_spell_${role}`;
+const cookie = role => role === 'teacher' ? 'verified_backoffice' : 'class_spell_student';
 const signature = value => createHmac('sha256', process.env.BLOB_READ_WRITE_TOKEN).update(value).digest('hex');
 const same = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
@@ -15,12 +14,13 @@ export const spellPlayerKey = (code, id) => signature(`player:${code}:${id}`).sl
 export function setSpellSession(event, role, session) {
   const payload = Buffer.from(JSON.stringify({ ...session, expires: Date.now() + duration * 1000 })).toString('base64url');
   setCookie(event, cookie(role), `${payload}.${signature(`${role}:${payload}`)}`, {
-    path: '/api/class-spell', httpOnly: true, sameSite: 'strict', secure: process.env.NODE_ENV === 'production' && !import.meta.dev,
+    path: role === 'teacher' ? '/api' : '/api/class-spell', httpOnly: true, sameSite: 'strict', secure: process.env.NODE_ENV === 'production' && !import.meta.dev,
     maxAge: duration
   });
 }
 
 export function getSpellSession(event, role) {
+  if (!process.env.BLOB_READ_WRITE_TOKEN) return null;
   const [payload, signed] = (getCookie(event, cookie(role)) || '').split('.');
   if (!payload || !signed || !/^[a-f0-9]{64}$/.test(signed) || !same(signed, signature(`${role}:${payload}`))) return null;
   try {
@@ -29,19 +29,17 @@ export function getSpellSession(event, role) {
   } catch { return null; }
 }
 
-export async function spellTeacher(db, password) {
+export async function verifyBackofficeCredentials(db, password) {
   if (typeof password !== 'string' || !password || password.length > 128) return null;
   const admin = process.env.ADMIN_PASSWORD;
   if (admin && same(signature(`password:${admin}`), signature(`password:${password}`))) {
-    return { id: 'site-admin', admin: true, classes: ['ALL'] };
+    return { id: 'site-admin', admin: true, name: '總管理員', classes: ['ALL'] };
   }
-  const { data, error } = await db.from('teachers').select('id,allowed_classes').eq('password', password).maybeSingle();
+  const { data, error } = await db.from('teachers').select('id,teacher_name,allowed_classes').eq('password', password).maybeSingle();
   if (error || !data) return null;
   const settings = await db.from('teacher_admin_feature_settings').select('allowed_features').eq('id', 1).maybeSingle();
-  if (settings.error) throw createError({ statusCode: 503, message: '暫時無法核對教師開放設定。' });
   const features = settings.data ? migrateLegacyTeacherFeatureIds(settings.data.allowed_features, []) : defaultTeacherFeatureIds;
-  if (!features.includes(SPELL_FEATURE)) throw createError({ statusCode: 403, message: '此功能尚未對教師開放。' });
-  return { id: String(data.id), classes: data.allowed_classes || [], admin: false };
+  return { id: String(data.id), classes: data.allowed_classes || [], name: data.teacher_name, features, admin: false };
 }
 
 export async function spellStudent(db, code, body, room) {
