@@ -9,7 +9,7 @@ const props = defineProps({ data: { type: Object, required: true }, answerMode: 
 const root = ref(null);
 const readingOnly = computed(() => props.data.part === 'reading');
 const ordinalOffset = computed(() => readingOnly.value ? 1 : 4);
-const grammarMidpoint = computed(() => Math.ceil(props.data.grammarQuestions.length / 2));
+
 const labels = ['A', 'B', 'C', 'D'];
 const flowCapacity = ref(FLOW_PAGE_CAPACITY);
 let visibilityObserver;
@@ -94,7 +94,13 @@ const writtenFlowSections = computed(() => [
     items: section.items.map((item, itemIndex) => ({ ...item, number: itemIndex + 1 }))
   }))
 ]);
-const flowPages = computed(() => paginateExamGroups(props.data.groups, props.data.questionCounts?.translationBlankWidth, flowCapacity.value, writtenFlowSections.value));
+const flowPages = computed(() => {
+  const groups = readingOnly.value
+    ? [{ id: 'grammar', type: 'single', questions: props.data.grammarQuestions }, ...props.data.groups]
+    : props.data.groups;
+  return paginateExamGroups(groups, props.data.questionCounts?.translationBlankWidth, flowCapacity.value, writtenFlowSections.value);
+});
+const answerRows = entries => Array.from({ length: Math.ceil(entries.length / 10) }, (_, index) => entries.slice(index * 10, (index + 1) * 10));
 
 const preparePages = async () => {
   if (props.answerMode || props.blankMode || !root.value || !root.value.clientWidth) return;
@@ -128,7 +134,7 @@ onMounted(() => {
 });
 onUnmounted(() => { calibrationVersion += 1; window.clearTimeout(calibrationTimer); visibilityObserver?.disconnect(); });
 
-const questionPageCount = computed(() => flowPages.value.length + 1);
+const questionPageCount = computed(() => flowPages.value.length + Number(!readingOnly.value));
 defineExpose({ getPages: () => [...root.value.querySelectorAll('.regular-exam-page')], preparePages });
 </script>
 
@@ -136,17 +142,14 @@ defineExpose({ getPages: () => [...root.value.querySelectorAll('.regular-exam-pa
   <div ref="root" class="regular-exam-document">
     <AdminGuirenListeningSheet v-if="data.part === 'listening'" :data="data" :answer-mode="answerMode" :blank-mode="blankMode" />
     <template v-else-if="!answerMode && !blankMode">
-      <article class="regular-exam-page b4-page">
+      <article v-if="!readingOnly" class="regular-exam-page b4-page">
         <header class="exam-header">
-          <h1 v-if="readingOnly">{{ guirenExamTitle(data, '題目卷') }}</h1><h1 v-else>{{ data.metadata.schoolName }}{{ data.metadata.schoolYear }}學年度第{{ data.metadata.semester }}學期{{ data.metadata.grade }}年級第{{ data.metadata.examNumber }}次定期評量　英語科　題目卷</h1>
+          <h1>{{ data.metadata.schoolName }}{{ data.metadata.schoolYear }}學年度第{{ data.metadata.semester }}學期{{ data.metadata.grade }}年級第{{ data.metadata.examNumber }}次定期評量　英語科　題目卷</h1>
           <p>{{ data.metadata.grade }}年　　班　座號　　　姓名　　　　　　　　　</p>
-          <p v-if="readingOnly && data.metadata.examScope">考試範圍：{{ data.metadata.examScope }}</p>
-          <p v-if="readingOnly && data.metadata.pointsNote">{{ data.metadata.pointsNote }}</p>
         </header>
         <div class="two-columns front-columns">
           <section>
             <h2>第一部分：選擇題【請在電腦答案卡上作答】{{ data.preset.choicePercent }}%</h2>
-            <template v-if="!readingOnly">
             <h2>聽力素養測驗 20%</h2>
             <h3>一、辨識句意：根據聽到的內容，選出符合描述的圖片。（{{ data.sectionPoints?.image ?? 5 }} 分）</h3>
             <div v-for="item in data.listening.image" :key="item.number" class="image-question">
@@ -159,40 +162,40 @@ defineExpose({ getPages: () => [...root.value.querySelectorAll('.regular-exam-pa
             </div>
             <h3>二、基本問答：選出最適合的回應或問句。（{{ data.sectionPoints?.basic ?? 5 }} 分）</h3>
             <div v-for="question in data.listening.basic" :key="question.number" class="mcq"><b class="question-number">{{ question.number }}.</b><span v-if="question.stem?.trim()" class="question-stem">{{ question.stem }}</span><div class="mcq-options" :style="{ '--choice-columns': choiceColumnCount(question) }"><span v-for="(choice,index) in question.choices" :key="index">({{ labels[index] }}) {{ choice }}</span></div></div>
-            </template>
-            <template v-else>
-              <h3>一、選擇題（單題）</h3>
-            <div v-for="question in data.grammarQuestions.slice(0, grammarMidpoint)" :key="question.number" class="mcq compact"><b class="question-number">{{ question.number }}.</b><span v-if="question.stem?.trim()" class="question-stem">{{ question.stem }}</span><div class="mcq-options" :style="{ '--choice-columns': choiceColumnCount(question, 'four') }"><span v-for="(choice,index) in question.choices" :key="index">({{ labels[index] }}) {{ choice }}</span></div></div>
-            </template>
           </section>
           <section>
-            <template v-if="!readingOnly">
             <h3>三、言談理解：選出最適合的答案。（{{ data.sectionPoints?.comprehension ?? 10 }} 分）</h3>
             <div v-for="question in data.listening.comprehension" :key="question.number" class="mcq"><b class="question-number">{{ question.number }}.</b><span v-if="question.stem?.trim()" class="question-stem">{{ question.stem }}</span><div class="mcq-options" :style="{ '--choice-columns': choiceColumnCount(question) }"><span v-for="(choice,index) in question.choices" :key="index">({{ labels[index] }}) {{ choice }}</span></div></div>
-            </template>
-            <h3 v-if="!readingOnly">四、文法、字彙和對話選擇（{{ data.sectionPoints?.grammar ?? 0 }} 分）</h3>
-            <div v-for="question in (readingOnly ? data.grammarQuestions.slice(grammarMidpoint) : data.grammarQuestions)" :key="question.number" class="mcq compact"><b class="question-number">{{ question.number }}.</b><span v-if="question.stem?.trim()" class="question-stem">{{ question.stem }}</span><div class="mcq-options" :style="{ '--choice-columns': choiceColumnCount(question, 'four') }"><span v-for="(choice,index) in question.choices" :key="index">({{ labels[index] }}) {{ choice }}</span></div></div>
+            <h3>四、文法、字彙和對話選擇（{{ data.sectionPoints?.grammar ?? 0 }} 分）</h3>
+            <div v-for="question in data.grammarQuestions" :key="question.number" class="mcq compact"><b class="question-number">{{ question.number }}.</b><span v-if="question.stem?.trim()" class="question-stem">{{ question.stem }}</span><div class="mcq-options" :style="{ '--choice-columns': choiceColumnCount(question, 'four') }"><span v-for="(choice,index) in question.choices" :key="index">({{ labels[index] }}) {{ choice }}</span></div></div>
           </section>
         </div>
         <footer>第 1 頁／共 {{ questionPageCount }} 頁</footer>
       </article>
 
-      <article v-for="(page,pageIndex) in flowPages" :key="pageIndex" class="regular-exam-page b4-page flow-page">
-        <header class="exam-header small"><h1>{{ data.metadata.schoolName }}　{{ data.metadata.grade }}年級英語科定期評量</h1></header>
+      <article v-for="(page,pageIndex) in flowPages" :key="pageIndex" class="regular-exam-page b4-page flow-page" :class="{ 'landscape-reading': readingOnly }">
+        <header v-if="readingOnly && pageIndex === 0" class="exam-header guiren-reading-header">
+          <h1>{{ guirenExamTitle(data, '題目卷') }}</h1>
+          <p>{{ data.metadata.grade }} 年＿＿班　＿＿號　姓名＿＿＿＿＿＿＿＿</p>
+          <div><span v-if="data.metadata.examScope">考試範圍：{{ data.metadata.examScope }}</span><span>本試卷共 {{ questionPageCount }} 頁（答案畫在答案卡上）</span></div>
+          <p v-if="data.metadata.pointsNote">{{ data.metadata.pointsNote }}</p>
+        </header>
+        <header v-else class="exam-header small"><h1>{{ data.metadata.schoolName }}　{{ data.metadata.grade }}年級英語科定期評量</h1></header>
         <div class="flow-columns">
           <section v-for="group in page" :key="group.id" class="flow-group">
             <template v-if="group.kind === 'written'"><h2 v-if="group.showPartTitle">第二部分：非選擇題【請在答案卷作答】{{ data.preset.nonChoicePercent }}%</h2><h3>{{ group.title }}{{ group.continued ? '（續）' : `（${data.sectionPoints?.[group.sectionId] ?? 0} 分）` }}</h3><p v-if="group.instructions" class="written-instructions">{{ group.instructions }}</p><div v-for="item in group.items" :key="item.id || item.number" class="written-item">{{ item.number }}. {{ item.prompt }}</div></template>
             <div v-else-if="group.kind === 'end'" class="flow-end">考題結束。答案請寫在答案卷上。</div>
             <template v-else>
-            <h2>{{ group.continued ? `題組 ${data.groups.slice(0, group.groupIndex).filter(item => item.type === group.type).length + 1}（續）` : groupTitle(group, group.groupIndex, data.groups, ordinalOffset) }}{{ group.continued ? '' : `（${data.sectionPoints?.[group.originalId] ?? 0} 分）` }}</h2>
+            <h2 v-if="group.type === 'single'">一、選擇題（單題）{{ group.continued ? '（續）' : '　請選出最適當的答案' }}</h2>
+            <h2 v-else>{{ group.continued ? `題組 ${data.groups.slice(0, group.groupIndex).filter(item => item.type === group.type).length + 1}（續）` : groupTitle(group, group.groupIndex, data.groups, ordinalOffset) }}{{ group.continued ? '' : `（${data.sectionPoints?.[group.originalId] ?? 0} 分）` }}</h2>
             <div v-if="group.layout.blocks.length || group.layout.title" class="passage" :class="`passage-${group.layout.mode}`"><h3 v-if="group.layout.title" class="passage-title">{{ group.layout.title }}</h3><template v-if="group.layout.mode === 'dialogue'"><p v-for="(turn,index) in group.layout.blocks" :key="index" class="dialogue-turn"><strong v-if="turn.speaker">{{ turn.speaker }}:</strong> {{ turn.text }}</p></template><template v-else><p v-for="(paragraph,index) in group.layout.blocks" :key="index">{{ paragraph }}</p></template></div>
             <div v-if="group.images?.some(Boolean)" class="reading-images"><img v-for="(source,index) in group.images.filter(Boolean)" :key="index" :src="source" alt="閱讀測驗圖片"></div>
             <div v-if="group.glossary" class="glossary">{{ group.glossary }}</div>
-            <div v-for="question in group.questions" :key="question.number" class="mcq"><b class="question-number">{{ question.number }}.</b><span v-if="question.stem?.trim()" class="question-stem">{{ question.stem }}</span><div class="mcq-options" :style="{ '--choice-columns': choiceColumnCount(question) }"><span v-for="(choice,index) in question.choices" :key="index" class="mcq-choice">({{ labels[index] }}) {{ choice }}<img v-if="question.choiceImages?.[index]" :src="question.choiceImages[index]" :alt="`選項 ${labels[index]} 圖片`" class="mcq-choice-image"></span></div></div>
+            <div v-for="question in group.questions" :key="question.number" class="mcq"><b class="question-number">{{ readingOnly ? '（　）' : '' }}{{ question.number }}.</b><span v-if="question.stem?.trim()" class="question-stem">{{ question.stem }}</span><div class="mcq-options" :style="{ '--choice-columns': choiceColumnCount(question) }"><span v-for="(choice,index) in question.choices" :key="index" class="mcq-choice">({{ labels[index] }}) {{ choice }}<img v-if="question.choiceImages?.[index]" :src="question.choiceImages[index]" :alt="`選項 ${labels[index]} 圖片`" class="mcq-choice-image"></span></div></div>
             </template>
           </section>
         </div>
-        <footer>第 {{ pageIndex + 2 }} 頁／共 {{ questionPageCount }} 頁</footer>
+        <footer>第 {{ pageIndex + (readingOnly ? 1 : 2) }} 頁／共 {{ questionPageCount }} 頁</footer>
       </article>
 
     </template>
@@ -208,7 +211,7 @@ defineExpose({ getPages: () => [...root.value.querySelectorAll('.regular-exam-pa
         <div class="written-answer-flow">
           <section v-for="section in page.sections" :key="section.id + section.entries[0]?.number" class="answer-section"><h3>{{ section.title }}{{ section.continued ? '（續）' : '' }}（{{ data.sectionPoints?.[section.id] || 0 }} 分）</h3><div class="answer-cells" :style="{ '--answer-columns': answerColumns }"><div v-for="(item,index) in section.entries" :key="index" class="answer-cell"><small>{{ item.number }}</small><span>{{ blankMode ? '' : item.answer }}</span></div></div></section>
         </div>
-        <template v-if="page.showFooter"><h2 class="answer-part-title">第一部分：選擇題 {{ data.preset.choicePercent }}%</h2><div class="choice-answer-lines"><div v-for="question in page.choiceEntries" :key="question.id || question.number"><b>{{ question.number }}.</b><span>{{ blankMode ? '＿＿' : labels[question.answer] || '＿＿' }}</span></div></div></template>
+        <template v-if="page.showFooter"><h2 class="answer-part-title">第一部分：選擇題 {{ data.preset.choicePercent }}%</h2><table v-if="readingOnly" class="guiren-answer-table"><tbody v-for="(row,index) in answerRows(page.choiceEntries)" :key="index"><tr><th v-for="item in row" :key="item.number">{{ item.number }}</th><td v-for="missing in 10 - row.length" :key="`number-${missing}`"></td></tr><tr><td v-for="item in row" :key="item.number">{{ blankMode ? '' : labels[item.answer] || '—' }}</td><td v-for="missing in 10 - row.length" :key="`answer-${missing}`"></td></tr></tbody></table><div v-else class="choice-answer-lines"><div v-for="question in page.choiceEntries" :key="question.id || question.number"><b>{{ question.number }}.</b><span>{{ blankMode ? '＿＿' : labels[question.answer] || '＿＿' }}</span></div></div></template>
         <div v-if="page.showScoreBoxes" class="score-boxes"><div>非選擇題分數</div><div>選擇題分數</div><div>總分</div></div>
       </article>
     </template>
@@ -228,4 +231,14 @@ defineExpose({ getPages: () => [...root.value.querySelectorAll('.regular-exam-pa
 .passage-table p{text-indent:0;font-family:'Times New Roman',monospace;white-space:pre-wrap;text-align:left}
 .mcq .mcq-options{grid-column:2;display:grid;grid-template-columns:repeat(var(--choice-columns),minmax(0,1fr));gap:1px 2mm}.mcq-options>span{min-width:0;overflow-wrap:anywhere}.mcq-options .mcq-choice-image{max-width:100%}
 .flow-group h3{break-after:avoid-column}.written-instructions{margin:0 0 1.5mm;white-space:pre-wrap;font-size:10pt}.flow-end{margin:4mm 0;text-align:center;font-size:11pt;font-weight:700;break-inside:avoid-column}
+.landscape-reading { width:364mm; height:257mm; display:flex; flex-direction:column; padding-bottom:13mm; }
+.landscape-reading .flow-columns { flex:1; min-height:0; height:auto; }
+.landscape-reading .question-number { white-space:nowrap; }
+.landscape-reading .mcq { grid-template-columns:15mm 1fr; }
+.guiren-reading-header { margin-bottom:2mm; }
+.guiren-reading-header h1 { font-size:15pt; }
+.guiren-reading-header div { display:flex; justify-content:space-between; gap:8mm; font-size:10pt; }
+.guiren-reading-header p { margin:1mm 0; }
+.guiren-answer-table { width:100%; border-collapse:collapse; table-layout:fixed; font-size:10pt; }
+.guiren-answer-table th,.guiren-answer-table td { border:1px solid; padding:1mm; text-align:center; height:4mm; }
 </style>
