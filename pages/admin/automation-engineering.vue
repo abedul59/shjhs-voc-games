@@ -6,6 +6,7 @@ definePageMeta({ middleware: 'auth' });
 const isAdmin = useCookie('isAdmin');
 const teacherAuth = useCookie('teacher_auth');
 const isSuperAdmin = computed(() => isAdmin.value === true || isAdmin.value === 'superadmin' || teacherAuth.value?.classes?.includes('ALL'));
+const canManagePassword = computed(() => [true, 'true', 'superadmin'].includes(isAdmin.value));
 const features = computed(() => normalizeTeacherFeatureIds(teacherAuth.value?.features, defaultTeacherFeatureIds));
 const canUse = id => isSuperAdmin.value || features.value.includes(id);
 const examGroup = adminFeatureGroups.find(group => group.id === 'exams');
@@ -14,12 +15,15 @@ const tools = computed(() => examGroup.features
   .flatMap(adminFeatureLinks));
 const adminKey = ref('');
 const needsAdminKey = ref(true);
+const passwordSettingsReady = ref(false);
 onMounted(async () => {
-  if (!isSuperAdmin.value) return;
+  if (!canManagePassword.value) return;
   try {
     const result = await $fetch('/api/reviewer-password');
     needsAdminKey.value = !result.verified;
-  } catch { needsAdminKey.value = true; }
+    passwordSettingsReady.value = result.configured;
+    if (!result.configured) status.value = '正式站尚未連接管理金鑰或私人儲存。';
+  } catch { status.value = '無法讀取密碼設定，請重新整理再試。'; }
 });
 const reviewerPassword = ref('');
 const savingPassword = ref(false);
@@ -35,8 +39,8 @@ const saveReviewerPassword = async () => {
   } catch (error) {
     if (error.statusCode === 403) {
       needsAdminKey.value = true;
-      status.value = '請驗證管理員身分後再儲存。';
-    } else status.value = '儲存失敗。請確認密碼長度與資料庫設定。';
+      status.value = error.data?.message || '請驗證管理員身分後再儲存。';
+    } else status.value = error.data?.message || '私人儲存暫時無法使用，請稍後再試。';
   } finally {
     adminKey.value = '';
     savingPassword.value = false;
@@ -50,11 +54,15 @@ const saveReviewerPassword = async () => {
     <nav class="tool-grid" aria-label="自動化工程工具">
       <NuxtLink v-for="tool in tools" :key="tool.path" :to="tool.path" class="tool" :class="tool.id">{{ tool.label }}</NuxtLink>
     </nav>
-    <form v-if="isSuperAdmin" class="password-settings" @submit.prevent="saveReviewerPassword">
+    <form v-if="canManagePassword" class="password-settings" @submit.prevent="saveReviewerPassword">
       <h2>單字範圍審題器密碼</h2>
-      <label v-if="needsAdminKey">管理金鑰（此工作階段驗證一次） <input v-model="adminKey" type="password" required autocomplete="off"></label>
+      <ol>
+        <li>首次儲存時輸入網站部署時設定的管理金鑰。這組金鑰固定使用，與每日後台登入密碼分開。</li>
+        <li>輸入至少 8 字元的新審題密碼後儲存。之後開啟「單字範圍審題器」時輸入新密碼。</li>
+      </ol>
+      <label v-if="needsAdminKey">網站管理金鑰 <input v-model="adminKey" type="password" required autocomplete="off"></label>
       <label>新密碼（至少 8 字元） <input v-model="reviewerPassword" type="password" required minlength="8" autocomplete="new-password"></label>
-      <button :disabled="savingPassword">儲存審題器密碼</button>
+      <button :disabled="savingPassword || !passwordSettingsReady">儲存審題器密碼</button>
       <p role="status">{{ status }}</p>
     </form>
   </main>

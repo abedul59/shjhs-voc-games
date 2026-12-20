@@ -38,13 +38,24 @@ const moveUp = (index) => {
   categories.value[index - 1] = temp;
 };
 
+const assignGame = (category, gameId, checked) => {
+  if (checked) {
+    for (const item of categories.value) item.games = item.games.filter(id => id !== gameId);
+    category.games.push(gameId);
+  } else {
+    category.games = category.games.filter(id => id !== gameId);
+  }
+};
+
 const saveSettings = async () => {
   if (isLoading.value || isSaving.value || loadError.value) return;
   isSaving.value = true;
   try {
+    const nextCategories = normalizeGameCategories(categories.value);
     const { error } = await supabase.from('system_settings')
-      .update({ game_categories: categories.value }).eq('id', 1).select('id').single();
+      .update({ game_categories: nextCategories }).eq('id', 1).select('id').single();
     if (error) throw error;
+    categories.value = nextCategories;
     alert('✅ 前台分類與排版已儲存！');
   } catch (error) {
     alert(`❌ 儲存失敗：${error.message || '請稍後再試。'}`);
@@ -69,8 +80,9 @@ const saveSettings = async () => {
     
     <div v-else>
       <p style="color: #666; margin-bottom: 20px;">您可以在這裡自訂前台的遊戲區塊。打勾的遊戲會出現在該分類中，分類順序也會直接影響前台顯示順序。</p>
-      <p style="color: #666; margin-bottom: 20px;">🏘️ 單字大富翁（單人）與（雙人）可分別勾選到指定分類；移動到其他分類時，請取消原分類的勾選，再勾選新分類並儲存。</p>
+      <p style="color: #666; margin-bottom: 20px;">每個遊戲只屬於一個分類。在新分類勾選遊戲，系統會取消原分類的勾選。</p>
       
+      <p>「全班解咒」會列在遊戲選擇區，學生使用老師給的房間代碼加入。</p>
       <div v-for="(cat, index) in categories" :key="cat.id" class="cat-card">
         <div class="cat-header">
           <input v-model="cat.name" :disabled="isSaving" class="cat-title-input" placeholder="請輸入分類名稱 (例如: 📖 讀寫測驗)" />
@@ -82,7 +94,7 @@ const saveSettings = async () => {
         
         <div class="games-grid">
           <label v-for="game in allGames" :key="game.id" class="game-cb" :class="{ 'is-selected': cat.games.includes(game.id) }">
-            <input type="checkbox" :value="game.id" v-model="cat.games" :disabled="isSaving" />
+            <input type="checkbox" :checked="cat.games.includes(game.id)" :disabled="isSaving" @change="assignGame(cat, game.id, $event.target.checked)" />
             {{ game.name }}
           </label>
         </div>

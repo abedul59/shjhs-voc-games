@@ -3,7 +3,6 @@ import { ref } from 'vue';
 import { adminDailyPassword } from '~/lib/admin-daily-password';
 const props = defineProps({ reviewer: Boolean });
 const busy = ref(false);
-const db = useSupabaseClient();
 const emit = defineEmits(['verified']);
 const password = ref('');
 const error = ref('');
@@ -12,12 +11,11 @@ const verify = async () => {
   if (props.reviewer) {
     busy.value = true;
     try {
-      const { data, error: requestError } = await db.rpc('verify_vocabulary_reviewer_password', { p_password: password.value });
-      if (requestError) error.value = '審題器密碼功能尚未啟用或暫時無法使用。';
-      else if (data) emit('verified', password.value);
+      const result = await $fetch('/api/reviewer-password', { method: 'POST', body: { action: 'verify', password: password.value } });
+      if (result.verified) emit('verified', result.storage === 'private' ? '' : password.value, result.storage);
       else error.value = '密碼不符，或管理員尚未設定密碼。';
-    } catch {
-      error.value = '目前無法驗證審題器密碼。';
+    } catch (problem) {
+      error.value = problem.data?.message || '目前無法驗證審題器密碼。';
     } finally {
       busy.value = false;
       password.value = '';
