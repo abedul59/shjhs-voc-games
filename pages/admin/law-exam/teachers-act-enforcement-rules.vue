@@ -1,4 +1,6 @@
 <script setup>
+import LawNotesEditor from '~/components/admin/LawNotesEditor.vue';
+import { displayLawNotes } from '~/utils/lawNotes';
 import { ref, computed, onMounted } from 'vue';
 import Papa from 'papaparse';
 
@@ -126,7 +128,16 @@ const filteredFlatClauses = computed(() => {
 });
 
 const selectClause = (clause) => { selectedClause.value = clause; viewMode.value = 'single'; showSavedToast.value = false; showSidebar.value = false; window.scrollTo({ top: 0, behavior: 'smooth' }); };
-const saveManual = async (clause) => { if (!clause) return; isSaving.value = true; await supabase.from(CONFIG.tableName).update({ notes: clause.notes, urls: clause.urls }).eq('id', clause.id); isSaving.value = false; showSavedToast.value = true; setTimeout(() => { showSavedToast.value = false; }, 2500); };
+const saveManual = async (clause) => {
+  if (!clause) return;
+  isSaving.value = true;
+  showSavedToast.value = false;
+  const { error } = await supabase.from(CONFIG.tableName).update({ notes: clause.notes, urls: clause.urls }).eq('id', clause.id);
+  isSaving.value = false;
+  if (error) return alert('儲存失敗：' + error.message);
+  showSavedToast.value = true;
+  setTimeout(() => { showSavedToast.value = false; }, 2500);
+};
 const addNewUrl = async (clause) => { if (!newUrlLabel.value || !newUrlLink.value) return; if (!clause.urls) clause.urls = []; let link = newUrlLink.value; if (!link.startsWith('http')) link = 'https://' + link; clause.urls.push({ label: newUrlLabel.value, url: link }); newUrlLabel.value = ''; newUrlLink.value = ''; await saveManual(clause); };
 const removeUrl = async (clause, index) => { clause.urls.splice(index, 1); await saveManual(clause); };
 
@@ -323,10 +334,10 @@ const clearAll = async () => { if (!confirm('確定清空？')) return; await su
               <h3>📝 筆記與實務見解</h3>
               <div class="save-actions">
                 <span v-if="showSavedToast" class="save-success-tag">✅ 已儲存</span>
-                <button @click="saveManual(selectedClause)" class="btn-save-manual" :disabled="isSaving">💾 儲存筆記</button>
+                <button @click="saveManual(selectedClause)" class="btn-save-manual" :disabled="isSaving">💾 儲存全部筆記</button>
               </div>
             </div>
-            <textarea v-model="selectedClause.notes" class="note-edit" placeholder="在此貼上實務見解... (保留排版)"></textarea>
+            <LawNotesEditor :key="selectedClause.id" v-model="selectedClause.notes" />
             
             <div class="urls-manager">
               <h4 class="url-section-title">🔗 參考網址</h4>
@@ -354,7 +365,7 @@ const clearAll = async () => { if (!confirm('確定清空？')) return; await su
             </div>
             <div class="card-main">
               <div class="card-content" v-html="parseContentWithLinks(c.content)" @click="handleContentClick"></div>
-              <div v-if="c.notes" class="card-note-preview">{{ c.notes }}</div>
+              <div v-if="c.notes" class="card-note-preview">{{ displayLawNotes(c.notes) }}</div>
               <div v-if="c.urls && c.urls.length" class="card-url-preview">
                 <a v-for="(u, idx) in c.urls" :key="idx" :href="u.url" target="_blank" class="preview-url-item">🔗 {{ u.label }}</a>
               </div>
@@ -372,7 +383,7 @@ const clearAll = async () => { if (!confirm('確定清空？')) return; await su
         </div>
         <div class="float-body">
           <p class="float-content-text">{{ floatingReference.content }}</p>
-          <div v-if="floatingReference.notes" class="float-note-preview">{{ floatingReference.notes }}</div>
+          <div v-if="floatingReference.notes" class="float-note-preview">{{ displayLawNotes(floatingReference.notes) }}</div>
           <button v-if="floatingReference.canJump" @click="selectClause(floatingReference); floatingReference = null" class="btn-jump-main">詳細內容與編輯 ➔</button>
           <button v-else @click="floatingReference = null" class="btn-jump-main" style="background: #94a3b8">關閉視窗</button>
         </div>
@@ -454,7 +465,6 @@ const clearAll = async () => { if (!confirm('確定清空？')) return; await su
 .save-success-tag { font-size: 13px; color: #10b981; font-weight: bold; animation: fadeIn 0.2s; }
 .btn-save-manual { background: #10b981; color: white; border: none; padding: 8px 16px; border-radius: 8px; font-weight: bold; cursor: pointer; transition: 0.2s;}
 .btn-save-manual:hover { background: #059669; transform: translateY(-1px); }
-.note-edit { width: 100%; height: 250px; padding: 15px; border: 1px solid #e2e8f0; border-radius: 12px; background: #fffbeb; font-family: inherit; font-size: 15px; line-height: 1.6; resize: vertical; outline: none; margin-bottom: 25px; white-space: pre-wrap; }
 
 .url-section-title { font-size: 16px; color: #475569; margin: 0 0 15px 0; border-top: 1px solid #f1f5f9; padding-top: 20px;}
 .url-card { display: flex; justify-content: space-between; align-items: center; background: #f8fafc; padding: 10px 15px; border-radius: 8px; border: 1px solid #e2e8f0; margin-bottom: 8px;}

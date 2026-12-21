@@ -1,4 +1,6 @@
 <script setup>
+import LawNotesEditor from '~/components/admin/LawNotesEditor.vue';
+import { displayLawNotes } from '~/utils/lawNotes';
 import { ref, computed, onMounted } from 'vue';
 import Papa from 'papaparse';
 import { LAW_TABLE_MAP } from '~/utils/lawMap';
@@ -107,8 +109,9 @@ const selectClause = (clause) => {
 const saveManual = async (clause) => { 
   if (!clause) return; 
   isSaving.value = true; 
-  await supabase.from(CONFIG.tableName).update({ notes: clause.notes, urls: clause.urls }).eq('id', clause.id); 
-  isSaving.value = false; 
+  const { error } = await supabase.from(CONFIG.tableName).update({ notes: clause.notes, urls: clause.urls }).eq('id', clause.id);
+  isSaving.value = false;
+  if (error) return alert('儲存失敗：' + error.message);
   alert('✅ 筆記儲存成功！');
 };
 
@@ -316,9 +319,9 @@ const clearAll = async () => { if (!confirm('確定清空所有條文？')) retu
           <div class="notes-section">
             <div class="notes-header">
               <h3>📝 筆記與實務見解</h3>
-              <button @click="saveManual(selectedClause)" class="btn-save-manual" :disabled="isSaving">💾 儲存筆記</button>
+              <button @click="saveManual(selectedClause)" class="btn-save-manual" :disabled="isSaving">💾 儲存全部筆記</button>
             </div>
-            <textarea v-model="selectedClause.notes" class="note-edit" placeholder="在此輸入您的專屬筆記..."></textarea>
+            <LawNotesEditor :key="selectedClause.id" v-model="selectedClause.notes" />
           </div>
         </div>
       </div>
@@ -333,7 +336,7 @@ const clearAll = async () => { if (!confirm('確定清空所有條文？')) retu
             </div>
             <div class="card-main">
               <div class="card-content" v-html="parseContentWithLinks(c.content)" @click="handleContentClick"></div>
-              <div v-if="c.notes" class="card-note-preview">{{ c.notes }}</div>
+              <div v-if="c.notes" class="card-note-preview">{{ displayLawNotes(c.notes) }}</div>
             </div>
           </div>
         </div>
@@ -348,7 +351,7 @@ const clearAll = async () => { if (!confirm('確定清空所有條文？')) retu
         </div>
         <div class="float-body">
           <p class="float-content-text">{{ floatingReference.content }}</p>
-          <div v-if="floatingReference.notes" class="float-note-preview">{{ floatingReference.notes }}</div>
+          <div v-if="floatingReference.notes" class="float-note-preview">{{ displayLawNotes(floatingReference.notes) }}</div>
           <button v-if="floatingReference.canJump" @click="selectClause(floatingReference); floatingReference = null" class="btn-jump-main">進入本條 ➔</button>
         </div>
       </div>
@@ -422,7 +425,6 @@ const clearAll = async () => { if (!confirm('確定清空所有條文？')) retu
 .notes-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; }
 .notes-header h3 { margin: 0; font-size: 18px; color: #1e293b;}
 .btn-save-manual { background: #10b981; color: white; border: none; padding: 8px 16px; border-radius: 8px; font-weight: bold; cursor: pointer; }
-.note-edit { width: 100%; height: 200px; padding: 15px; border: 1px solid #e2e8f0; border-radius: 12px; background: #fffbeb; font-family: inherit; resize: vertical; box-sizing: border-box;}
 
 .full-text-view { width: 100%; }
 .view-header { margin-bottom: 20px; border-bottom: 2px solid var(--primary); padding-bottom: 10px; }

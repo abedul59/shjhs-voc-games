@@ -1,4 +1,6 @@
 <script setup>
+import LawNotesEditor from '~/components/admin/LawNotesEditor.vue';
+import { displayLawNotes } from '~/utils/lawNotes';
 import { ref, computed, onMounted } from 'vue';
 import Papa from 'papaparse';
 import { LAW_TABLE_MAP } from '~/utils/lawMap';
@@ -121,7 +123,16 @@ const viewChapter = (chapter) => { selectedChapter.value = chapter; selectedSect
 const viewSection = (chapter, section) => { selectedChapter.value = chapter; selectedSection.value = section; viewMode.value = 'chapter'; showSidebar.value = false; window.scrollTo({ top: 0, behavior: 'smooth' }); };
 const goBackToChapter = () => { if (selectedClause.value) { selectedChapter.value = selectedClause.value.chapter_name || '未分類編'; selectedSection.value = selectedClause.value.section_name || '未分類章'; } viewMode.value = 'chapter'; window.scrollTo({ top: 0, behavior: 'smooth' }); };
 const selectClause = (clause) => { selectedClause.value = clause; viewMode.value = 'single'; showSidebar.value = false; window.scrollTo({ top: 0, behavior: 'smooth' }); };
-const saveManual = async (clause) => { if (!clause) return; isSaving.value = true; await supabase.from(CONFIG.tableName).update({ notes: clause.notes, urls: clause.urls }).eq('id', clause.id); isSaving.value = false; showSavedToast.value = true; setTimeout(() => { showSavedToast.value = false; }, 2500); };
+const saveManual = async (clause) => {
+  if (!clause) return;
+  isSaving.value = true;
+  showSavedToast.value = false;
+  const { error } = await supabase.from(CONFIG.tableName).update({ notes: clause.notes, urls: clause.urls }).eq('id', clause.id);
+  isSaving.value = false;
+  if (error) return alert('儲存失敗：' + error.message);
+  showSavedToast.value = true;
+  setTimeout(() => { showSavedToast.value = false; }, 2500);
+};
 
 const parseNum = (str) => { 
   if (!str) return ''; if (/^[0-9-]+$/.test(str)) return str; 
@@ -285,8 +296,16 @@ const clearAll = async () => { if (!confirm('確定清空？')) return; await su
           </div>
           <div class="content-box"><div class="content-text" v-html="parseContentWithLinks(selectedClause.content)" @click="handleContentClick"></div></div>
           <div class="notes-section">
-            <div class="notes-header"><h3>📝 筆記與實務見解</h3><button @click="saveManual(selectedClause)" class="btn-save-manual" :disabled="isSaving">💾 儲存筆記</button></div>
-            <textarea v-model="selectedClause.notes" class="note-edit" placeholder="在此輸入筆記..."></textarea>
+            <div class="notes-header">
+              <h3>📝 筆記與實務見解</h3>
+              <div class="save-actions">
+                <span v-if="showSavedToast" class="save-success-tag" role="status">已儲存</span>
+                <button @click="saveManual(selectedClause)" class="btn-save-manual" :disabled="isSaving">
+                  {{ isSaving ? '儲存中…' : '💾 儲存全部筆記' }}
+                </button>
+              </div>
+            </div>
+            <LawNotesEditor :key="selectedClause.id" v-model="selectedClause.notes" />
           </div>
         </div>
       </div>
@@ -298,7 +317,7 @@ const clearAll = async () => { if (!confirm('確定清空？')) return; await su
           <div class="clauses-container">
             <div v-for="c in chapterClauses" :key="c.id" class="full-clause-card">
               <div class="card-side"><span class="card-num">{{ c.title }}</span><button @click="selectClause(c)" class="btn-jump-edit">📝 編輯</button></div>
-              <div class="card-main"><div class="card-content" v-html="parseContentWithLinks(c.content)" @click="handleContentClick"></div><div v-if="c.notes" class="card-note-preview">{{ c.notes }}</div></div>
+              <div class="card-main"><div class="card-content" v-html="parseContentWithLinks(c.content)" @click="handleContentClick"></div><div v-if="c.notes" class="card-note-preview">{{ displayLawNotes(c.notes) }}</div></div>
             </div>
           </div>
         </div>
@@ -309,7 +328,7 @@ const clearAll = async () => { if (!confirm('確定清空？')) return; await su
         <div class="clauses-container">
           <div v-for="c in filteredFlatClauses" :key="c.id" class="full-clause-card">
             <div class="card-side"><span class="card-num">{{ c.title }}</span><button @click="selectClause(c)" class="btn-jump-edit">📝 編輯</button></div>
-            <div class="card-main"><div class="card-content" v-html="parseContentWithLinks(c.content)" @click="handleContentClick"></div><div v-if="c.notes" class="card-note-preview">{{ c.notes }}</div></div>
+            <div class="card-main"><div class="card-content" v-html="parseContentWithLinks(c.content)" @click="handleContentClick"></div><div v-if="c.notes" class="card-note-preview">{{ displayLawNotes(c.notes) }}</div></div>
           </div>
         </div>
       </div>
@@ -320,7 +339,7 @@ const clearAll = async () => { if (!confirm('確定清空？')) return; await su
         <div class="float-header"><h4>{{ floatingReference.displayTitle }}</h4><button @click="floatingReference = null">✕</button></div>
         <div class="float-body">
           <p class="float-content-text">{{ floatingReference.content }}</p>
-          <div v-if="floatingReference.notes" class="float-note-preview">{{ floatingReference.notes }}</div>
+          <div v-if="floatingReference.notes" class="float-note-preview">{{ displayLawNotes(floatingReference.notes) }}</div>
           <button v-if="floatingReference.canJump" @click="selectClause(floatingReference); floatingReference = null" class="btn-jump-main">進入本條 ➔</button>
         </div>
       </div>
@@ -398,9 +417,10 @@ const clearAll = async () => { if (!confirm('確定清空？')) return; await su
 
 .notes-section { background: white; padding: 25px; border-radius: 16px; border: 1px solid #e2e8f0; }
 .notes-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; }
+.save-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
+.save-success-tag { color: #047857; font-size: 13px; }
 .notes-header h3 { margin: 0; font-size: 18px; color: #1e293b;}
 .btn-save-manual { background: #10b981; color: white; border: none; padding: 8px 16px; border-radius: 8px; font-weight: bold; cursor: pointer; }
-.note-edit { width: 100%; height: 200px; padding: 15px; border: 1px solid #e2e8f0; border-radius: 12px; background: #fffbeb; font-family: inherit; resize: vertical; box-sizing: border-box;}
 
 /* 🌟 修正重點 3：章節/全覽檢視標題補回 */
 .full-text-view { width: 100%; }
