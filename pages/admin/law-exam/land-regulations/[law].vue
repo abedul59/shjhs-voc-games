@@ -1,4 +1,6 @@
 <script setup>
+import LawNotesEditor from '~/components/admin/LawNotesEditor.vue';
+import { displayLawNotes } from '~/utils/lawNotes';
 import { computed, onMounted, ref } from 'vue';
 import Papa from 'papaparse';
 import { LAND_REGULATION_MAP } from '~/utils/landRegulations';
@@ -58,7 +60,7 @@ onMounted(fetchClauses);
 const filteredClauses = computed(() => {
   const keyword = searchQuery.value.trim();
   if (!keyword) return clauses.value;
-  return clauses.value.filter(item => `${item.title || ''}\n${item.content || ''}\n${item.notes || ''}`.includes(keyword));
+  return clauses.value.filter(item => `${item.title || ''}\n${item.content || ''}\n${displayLawNotes(item.notes)}`.includes(keyword));
 });
 
 const groupedClauses = computed(() => {
@@ -75,6 +77,7 @@ const groupedClauses = computed(() => {
 
 const selectClause = (clause) => {
   selectedClause.value = clause;
+  savedMessage.value = '';
   viewMode.value = 'single';
   showSidebar.value = false;
   referenceClause.value = null;
@@ -98,6 +101,7 @@ const saveClause = async () => {
   if (!selectedClause.value) return;
   isSaving.value = true;
   savedMessage.value = '';
+  errorMessage.value = '';
   const { error } = await supabase.from(config.value.table).update({ notes: selectedClause.value.notes || '', urls: selectedClause.value.urls || [] }).eq('id', selectedClause.value.id);
   isSaving.value = false;
   if (error) errorMessage.value = `儲存失敗：${error.message}`;
@@ -214,12 +218,12 @@ const clearAll = async () => {
           <p v-if="config.scopeNote" class="scope-banner">{{ config.scopeNote }}</p>
           <div class="law-content" @click="handleContentClick" v-html="contentWithLinks(selectedClause.content)"></div>
           <div class="study-box">
-            <h3>✍️ 個人筆記</h3>
-            <textarea v-model="selectedClause.notes" rows="8" placeholder="整理要件、實務見解與考點…"></textarea>
+            <h3>✍️ 筆記與實務見解</h3>
+            <LawNotesEditor :key="selectedClause.id" v-model="selectedClause.notes" />
             <h3>🔗 參考連結</h3>
             <div v-for="(item, index) in selectedClause.urls" :key="`${item.url}-${index}`" class="saved-url"><a :href="item.url" target="_blank" rel="noopener noreferrer">{{ item.label }}</a><button @click="removeUrl(index)">移除</button></div>
             <div class="url-form"><input v-model="newUrlLabel" placeholder="名稱"><input v-model="newUrlLink" placeholder="網址"><button @click="addUrl">新增</button></div>
-            <div class="save-row"><span>{{ savedMessage }}</span><button :disabled="isSaving" @click="saveClause">{{ isSaving ? '儲存中…' : '💾 儲存筆記' }}</button></div>
+            <div class="save-row"><span>{{ savedMessage }}</span><button :disabled="isSaving" @click="saveClause">{{ isSaving ? '儲存中…' : '💾 儲存全部筆記' }}</button></div>
           </div>
         </section>
         <section v-else class="empty"><div>⚖️</div><h2>{{ config.title }}</h2><p>請從目錄選擇條文。</p><button @click="showSidebar = true">開啟目錄</button></section>
@@ -230,7 +234,7 @@ const clearAll = async () => {
         <article v-for="clause in filteredClauses" :key="clause.id">
           <h3>{{ clause.title || `第 ${clause.article_num} 條` }}</h3>
           <div class="law-content" @click="handleContentClick" v-html="contentWithLinks(clause.content)"></div>
-          <p v-if="clause.notes" class="note-preview">📝 {{ clause.notes }}</p>
+          <p v-if="clause.notes" class="note-preview">📝 {{ displayLawNotes(clause.notes) }}</p>
         </article>
       </section>
     </main>

@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, onMounted, nextTick } from 'vue';
 import Papa from 'papaparse';
+import { displayLawNotes } from '~/utils/lawNotes';
 
 // 🌟 引入全站共用的法律清單
 import { LAW_TABLE_MAP } from '~/utils/lawMap';
@@ -213,10 +214,11 @@ const saveManual = async (clause) => {
   });
   currentClauseNotes.value = updatedNotes;
   const notesToSave = JSON.stringify(updatedNotes);
-  clause.notes = notesToSave; // 更新本地畫面暫存
-
-  await supabase.from(CONFIG.tableName).update({ notes: notesToSave, urls: clause.urls }).eq('id', clause.id); 
-  isSaving.value = false; 
+  showSavedToast.value = false;
+  const { error } = await supabase.from(CONFIG.tableName).update({ notes: notesToSave, urls: clause.urls }).eq('id', clause.id);
+  isSaving.value = false;
+  if (error) return alert('儲存失敗：' + error.message);
+  clause.notes = notesToSave;
   showSavedToast.value = true; 
   setTimeout(() => { showSavedToast.value = false; }, 2500); 
 };
@@ -434,7 +436,7 @@ const clearAll = async () => { if (!confirm('確定清空？')) return; await su
           <div class="notes-section">
             <div class="notes-header">
               <h3>📝 筆記與實務見解</h3>
-              <div class="save-actions"><span v-if="showSavedToast" class="save-success-tag">✅ 已儲存</span><button @click="saveManual(selectedClause)" class="btn-save-manual" :disabled="isSaving">💾 儲存筆記</button></div>
+              <div class="save-actions"><span v-if="showSavedToast" class="save-success-tag">✅ 已儲存</span><button @click="saveManual(selectedClause)" class="btn-save-manual" :disabled="isSaving">💾 儲存全部筆記</button></div>
             </div>
             
             <!-- 🌟 複數且支援網頁格式的實務見解區塊 -->
@@ -489,7 +491,10 @@ const clearAll = async () => { if (!confirm('確定清空？')) return; await su
         <div class="float-header" :style="{ background: CONFIG.primaryColor }"><h4>{{ floatingReference.displayTitle }}</h4><button @click="floatingReference = null">✕</button></div>
         <div class="float-body">
           <p class="float-content-text">{{ floatingReference.content }}</p>
-          <div v-if="floatingReference.notes && displayNotes(floatingReference.notes)" class="float-note-preview" v-html="displayNotes(floatingReference.notes)"></div>
+          <template v-if="floatingReference.notes">
+            <div v-if="floatingReference.canJump && displayNotes(floatingReference.notes)" class="float-note-preview" v-html="displayNotes(floatingReference.notes)"></div>
+            <div v-else-if="!floatingReference.canJump" class="float-note-preview">{{ displayLawNotes(floatingReference.notes) }}</div>
+          </template>
           <button v-if="floatingReference.canJump" @click="selectClause(floatingReference); floatingReference = null" class="btn-jump-main" :style="{ background: CONFIG.primaryColor }">詳細內容與編輯 ➔</button>
           <button v-else @click="floatingReference = null" class="btn-jump-main" style="background: #94a3b8">關閉視窗</button>
         </div>

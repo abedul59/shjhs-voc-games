@@ -1,4 +1,5 @@
 <script setup>
+import LawNotesEditor from '~/components/admin/LawNotesEditor.vue';
 import { ref, computed, onMounted } from 'vue';
 import Papa from 'papaparse';
 import { LAW_TABLE_MAP } from '~/utils/lawMap';
@@ -81,7 +82,14 @@ const handleImport = (e) => { Papa.parse(e.target.files[0], { header: true, skip
 const exportCSV = () => { const link = document.createElement("a"); link.href = URL.createObjectURL(new Blob(["\uFEFF" + Papa.unparse(clauses.value)], { type: 'text/csv;charset=utf-8;' })); link.download = `${CONFIG.pageTitle}.csv`; link.click(); };
 const batchDelete = async () => { if (!confirm(`刪除勾選？`)) return; await supabase.from(CONFIG.tableName).delete().in('id', selectedIds.value); selectedIds.value = []; fetchData(); };
 const clearAll = async () => { if (!confirm('清空？')) return; await supabase.from(CONFIG.tableName).delete().neq('article_num', 'CLEAN_ALL'); selectedClause.value = null; fetchData(); };
-const saveManual = async (c) => { isSaving.value = true; await supabase.from(CONFIG.tableName).update({ notes: c.notes }).eq('id', c.id); isSaving.value = false; alert('已儲存'); };
+const saveManual = async (clause) => {
+  if (!clause) return;
+  isSaving.value = true;
+  const { error } = await supabase.from(CONFIG.tableName).update({ notes: clause.notes }).eq('id', clause.id);
+  isSaving.value = false;
+  if (error) return alert('儲存失敗：' + error.message);
+  alert('已儲存');
+};
 </script>
 
 <template>
@@ -114,7 +122,15 @@ const saveManual = async (c) => { isSaving.value = true; await supabase.from(CON
         <div v-else class="clause-detail">
           <div class="clause-header"><button @click="viewMode='all'" class="btn-back-inner">← 返回清單</button><h1>{{ selectedClause.title }}</h1></div>
           <div class="content-box"><div class="content-text" v-html="parseContentWithLinks(selectedClause.content)" @click="handleContentClick"></div></div>
-          <div class="notes-section"><div class="notes-header"><h3>📝 筆記</h3><button @click="saveManual(selectedClause)" class="btn-save-manual">💾 儲存</button></div><textarea v-model="selectedClause.notes" class="note-edit"></textarea></div>
+          <div class="notes-section"><div class="notes-header">
+              <h3>📝 筆記與實務見解</h3>
+              <div class="save-actions">
+                <span v-if="showSavedToast" class="save-success-tag" role="status">已儲存</span>
+                <button @click="saveManual(selectedClause)" class="btn-save-manual" :disabled="isSaving">
+                  {{ isSaving ? '儲存中…' : '💾 儲存全部筆記' }}
+                </button>
+              </div>
+            </div><LawNotesEditor :key="selectedClause.id" v-model="selectedClause.notes" /></div>
         </div>
       </div>
       <div v-else class="full-text-view">
@@ -170,7 +186,6 @@ const saveManual = async (c) => { isSaving.value = true; await supabase.from(CON
 .notes-section { background: white; padding: 25px; border-radius: 16px; border: 1px solid #e2e8f0; }
 .notes-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; }
 .btn-save-manual { background: #10b981; color: white; border: none; padding: 8px 16px; border-radius: 8px; font-weight: bold; cursor: pointer; }
-.note-edit { width: 100%; height: 150px; padding: 15px; border: 1px solid #e2e8f0; border-radius: 12px; background: #fffbeb; font-family: inherit; resize: vertical; box-sizing: border-box;}
 .full-clause-card { background: white; border-radius: 16px; border: 1px solid #e2e8f0; display: flex; margin-bottom: 20px; overflow: hidden;}
 .card-side { width: 100px; background: #f8fafc; padding: 20px; display: flex; flex-direction: column; align-items: center; border-right: 1px solid #e2e8f0; font-weight: bold; color: var(--primary); text-align: center;}
 .btn-jump-edit { font-size: 11px; padding: 4px 8px; border-radius: 4px; border: 1px solid var(--primary); background: white; color: var(--primary); cursor: pointer; margin-top: 10px;}
