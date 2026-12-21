@@ -1,5 +1,7 @@
 <script setup>
 import LawNotesEditor from '~/components/admin/LawNotesEditor.vue';
+import LawReaderSizeControls from '~/components/admin/LawReaderSizeControls.vue';
+import { useLawReadingSize } from '~/composables/useLawReadingSize';
 import LawNotePreview from '~/components/admin/LawNotePreview.vue';
 import { ref, computed, onMounted } from 'vue';
 import Papa from 'papaparse';
@@ -18,6 +20,7 @@ const CONFIG = {
 // 下面的 HTML/CSS 完全與原本通用版相同
 // 🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟🌟
 
+const lawReadingSize = useLawReadingSize();
 const supabase = useSupabaseClient();
 const clauses = ref([]);
 const isLoading = ref(true);
@@ -202,7 +205,7 @@ const clearAll = async () => {
 </script>
 
 <template>
-  <div class="law-layout law-article-reader" :class="{ 'mode-all': viewMode === 'all' }">
+  <div class="law-layout law-article-reader" :style="{ '--law-reader-scale': lawReadingSize / 100 }" :class="{ 'mode-all': viewMode === 'all' }">
     
     <div class="mobile-nav">
       <button class="btn-menu" @click="showSidebar = true">☰ 目錄</button>
@@ -260,6 +263,7 @@ const clearAll = async () => {
     </div>
 
     <div class="main-content">
+      <LawReaderSizeControls />
       
       <div v-if="viewMode === 'single'">
         <div v-if="!selectedClause" class="empty-state">
@@ -343,6 +347,7 @@ const clearAll = async () => {
           <button @click="floatingReference = null">✕</button>
         </div>
         <div class="float-body">
+          <LawReaderSizeControls />
           <p class="float-content-text">{{ floatingReference.content }}</p>
           <div v-if="floatingReference.notes" class="float-note-preview">
             <strong>筆記</strong>

@@ -1,5 +1,7 @@
 <script setup>
 import LawNotesEditor from '~/components/admin/LawNotesEditor.vue';
+import LawReaderSizeControls from '~/components/admin/LawReaderSizeControls.vue';
+import { useLawReadingSize } from '~/composables/useLawReadingSize';
 import LawNotePreview from '~/components/admin/LawNotePreview.vue';
 import { displayLawNotes } from '~/utils/lawNotes';
 import { computed, onMounted, ref } from 'vue';
@@ -11,6 +13,7 @@ definePageMeta({ middleware: ['auth', 'law-auth'] });
 const route = useRoute();
 const supabase = useSupabaseClient();
 const config = computed(() => LAND_REGULATION_MAP[String(route.params.law)] || LAND_REGULATION_MAP['land-registration-rules']);
+const lawReadingSize = useLawReadingSize();
 const cssVars = computed(() => ({ '--primary': config.value.color, '--hover': config.value.hover, '--light': config.value.light, '--active': config.value.active }));
 
 const clauses = ref([]);
@@ -173,7 +176,7 @@ const clearAll = async () => {
 </script>
 
 <template>
-  <div class="law-layout law-article-reader" :style="cssVars" :class="{ 'all-mode': viewMode === 'all' }">
+  <div class="law-layout law-article-reader" :style="[cssVars, { '--law-reader-scale': lawReadingSize / 100 }]" :class="{ 'all-mode': viewMode === 'all' }">
     <div class="mobile-bar">
       <button @click="showSidebar = true">☰ 目錄</button>
       <strong>{{ config.title }}</strong>
@@ -211,6 +214,7 @@ const clearAll = async () => {
     </aside>
 
     <main>
+      <LawReaderSizeControls />
       <p v-if="errorMessage" class="message error">⚠️ {{ errorMessage }}</p>
       <template v-if="viewMode === 'single'">
         <section v-if="selectedClause" class="article-card">
@@ -241,7 +245,7 @@ const clearAll = async () => {
     </main>
 
     <div v-if="showSidebar" class="scrim" @click="showSidebar = false"></div>
-    <div v-if="referenceClause" class="reference" @click.self="referenceClause = null"><section><button class="close-ref" @click="referenceClause = null">✕</button><small>引用條文</small><h2>{{ referenceClause.title }}</h2><p>{{ referenceClause.content }}</p><LawNotePreview v-if="referenceClause.notes" :notes="referenceClause.notes" class="note-preview" /><button class="jump" @click="selectClause(referenceClause)">前往此條</button></section></div>
+    <div v-if="referenceClause" class="reference" @click.self="referenceClause = null"><section><button class="close-ref" @click="referenceClause = null">✕</button><small>引用條文</small><LawReaderSizeControls class="reference-reading-size" /><h2>{{ referenceClause.title }}</h2><p>{{ referenceClause.content }}</p><LawNotePreview v-if="referenceClause.notes" :notes="referenceClause.notes" class="note-preview" /><button class="jump" @click="selectClause(referenceClause)">前往此條</button></section></div>
   </div>
 </template>
 

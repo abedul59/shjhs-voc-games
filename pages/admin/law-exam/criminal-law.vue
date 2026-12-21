@@ -2,6 +2,8 @@
 import { ref, computed, onMounted } from 'vue';
 import Papa from 'papaparse';
 import LawNotesEditor from '~/components/admin/LawNotesEditor.vue';
+import LawReaderSizeControls from '~/components/admin/LawReaderSizeControls.vue';
+import { useLawReadingSize } from '~/composables/useLawReadingSize';
 import LawNotePreview from '~/components/admin/LawNotePreview.vue';
 
 // 🌟 引入全站共用的法律清單
@@ -48,6 +50,7 @@ const newUrlLink = ref('');
 
 // 🌟 新增：用來管理單一法條的「複數實務見解與筆記」
 
+const lawReadingSize = useLawReadingSize();
 const cssVars = computed(() => ({
   '--primary': CONFIG.primaryColor,
   '--hover': CONFIG.hoverColor,
@@ -263,7 +266,7 @@ const clearAll = async () => { if (!confirm('確定清空？')) return; await su
 </script>
 
 <template>
-  <div class="law-layout law-article-reader" :style="cssVars">
+  <div class="law-layout law-article-reader" :style="[cssVars, { '--law-reader-scale': lawReadingSize / 100 }]">
     <div class="mobile-nav">
       <button class="btn-menu" @click="showSidebar = true">☰ 目錄</button>
       <div class="mode-toggle">
@@ -346,6 +349,7 @@ const clearAll = async () => { if (!confirm('確定清空？')) return; await su
     </div>
 
     <div class="main-content">
+      <LawReaderSizeControls />
       
       <div v-if="viewMode === 'single'">
         <div v-if="!selectedClause" class="empty-state">
@@ -408,6 +412,7 @@ const clearAll = async () => { if (!confirm('確定清空？')) return; await su
       <div class="floating-modal">
         <div class="float-header" :style="{ background: CONFIG.primaryColor }"><h4>{{ floatingReference.displayTitle }}</h4><button @click="floatingReference = null">✕</button></div>
         <div class="float-body">
+          <LawReaderSizeControls />
           <p class="float-content-text">{{ floatingReference.content }}</p>
           <LawNotePreview v-if="floatingReference.notes" :notes="floatingReference.notes" :legacy-rich="floatingReference.canJump" class="float-note-preview" />
           <button v-if="floatingReference.canJump" @click="selectClause(floatingReference); floatingReference = null" class="btn-jump-main" :style="{ background: CONFIG.primaryColor }">詳細內容與編輯 ➔</button>
