@@ -1,0 +1,1 @@
+<template><ClassRoomPlayer moles /></template>
