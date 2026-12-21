@@ -241,7 +241,7 @@ const clearAll = async () => { if (!confirm('確定清空？')) return; await su
 </script>
 
 <template>
-  <div class="law-layout" :style="cssVars" :class="{ 'mode-all': viewMode === 'all' }">
+  <div class="law-layout law-article-reader" :style="cssVars" :class="{ 'mode-all': viewMode === 'all' }">
     <div class="mobile-nav">
       <button class="btn-menu" @click="showSidebar = true">☰ 目錄</button>
       <div class="mode-toggle">

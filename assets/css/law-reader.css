@@ -1,0 +1,188 @@
+.law-layout.law-article-reader :is(.main-content, .card-main, .clause-detail, .notes-section, .study-box) {
+  min-inline-size: 0;
+}
+
+.law-layout.law-article-reader .clause-detail,
+.law-layout.law-article-reader .full-text-view {
+  max-inline-size: 76rem;
+  margin-inline: auto;
+}
+
+.law-layout.law-article-reader :is(.content-text, .card-content, .float-content-text, .law-content, .url-link-text, .saved-url a) {
+  overflow-wrap: anywhere;
+}
+
+.law-layout.law-article-reader :is(.notes-header, .save-actions, .save-row) {
+  flex-wrap: wrap;
+  gap: 0.625rem;
+}
+
+.law-layout.law-article-reader .save-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.law-layout.law-article-reader :is(.notes-header, .study-box) h3 {
+  margin-block: 0;
+  font-size: 1.125rem;
+  line-height: 1.45;
+}
+
+.law-layout.law-article-reader .study-box h3 {
+  margin-block: 0.5rem;
+}
+
+.law-layout.law-article-reader :is(.btn-save-manual, .save-row button, .btn-add-url, .url-form button, .close-ref, .float-header button) {
+  min-block-size: 2.75rem;
+  font-size: 1rem;
+}
+
+.law-layout.law-article-reader :is(.url-add-form, .url-form) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
+}
+
+.law-layout.law-article-reader :is(.url-add-form, .url-form) input {
+  min-inline-size: 0;
+  inline-size: 100%;
+  box-sizing: border-box;
+  font-size: 1rem;
+}
+
+.law-layout.law-article-reader :is(.btn-remove-url, .saved-url button, .float-header button, .close-ref) {
+  flex: none;
+  min-inline-size: 2.75rem;
+  min-block-size: 2.75rem;
+}
+
+.law-layout.law-article-reader .floating-modal {
+  display: flex;
+  flex-direction: column;
+  inline-size: min(42rem, calc(100% - 2rem));
+  max-block-size: calc(100dvh - 2rem);
+}
+
+.law-layout.law-article-reader .float-header {
+  flex: none;
+  gap: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.law-layout.law-article-reader .float-body {
+  min-block-size: 0;
+  max-block-size: none;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
+.law-layout.law-article-reader .reference > section {
+  box-sizing: border-box;
+  max-block-size: calc(100dvh - 2.5rem);
+  overflow-wrap: anywhere;
+  overscroll-behavior-y: contain;
+}
+
+.law-layout.law-article-reader :is(.card-note-preview, .float-note-preview, .note-preview) {
+  margin-block: 1rem;
+  padding: clamp(0.75rem, 2vw, 1rem);
+  border-radius: 0.625rem;
+  background: #fffbeb;
+  color: #263548;
+}
+
+.law-note-content {
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-size: 1rem;
+  line-height: 1.75;
+}
+
+.law-note-content :where(p, ol, ul, blockquote, pre) {
+  margin-block: 0.65em;
+}
+
+.law-note-content :where(ol, ul) { padding-inline-start: 1.65em; }
+.law-note-content :where(ol) { list-style-type: decimal; }
+.law-note-content :where(ul) { list-style-type: disc; }
+
+.law-note-content :where(blockquote) {
+  margin-inline: 0;
+  padding-inline-start: 0.85em;
+  border-inline-start: 3px solid #cbd5e1;
+}
+
+.law-note-content :where(table, pre) {
+  max-inline-size: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+
+.law-note-content :where(table) {
+  display: block;
+  inline-size: max-content;
+  margin-block: 0.65em;
+  border-collapse: collapse;
+}
+
+.law-note-content :where(th, td) {
+  min-inline-size: 4.5rem;
+  max-inline-size: 24ch;
+  padding: 0.3em 0.55em;
+  border: 1px solid #cbd5e1;
+  vertical-align: top;
+}
+
+.law-note-content :where(a) { text-decoration: underline; }
+
+.law-layout.law-article-reader .desktop-reading-modes { margin-block-end: 0.75rem; }
+
+@media (max-width: 768px) {
+  .law-layout.law-article-reader .desktop-reading-modes { display: none; }
+}
+
+@media (max-width: 800px) {
+  .law-layout.law-article-reader:has(> .main-content) { height: 100dvh; }
+  .law-layout.law-article-reader .main-content {
+    height: auto;
+    min-block-size: 0;
+    padding: 0.875rem 0.75rem;
+  }
+  .law-layout.law-article-reader :is(.notes-section, .study-box, .content-box, .card-main) { padding: 0.875rem; }
+  .law-layout.law-article-reader .study-box { margin-block-start: 1.25rem; }
+  .law-layout.law-article-reader .full-clause-card { flex-direction: column; }
+  .law-layout.law-article-reader .card-side {
+    box-sizing: border-box;
+    inline-size: 100%;
+    padding: 0.625rem 0.875rem;
+  }
+
+  .law-layout.law-article-reader :is(.float-header, .float-body, .reference > section) {
+    padding: 0.875rem;
+  }
+
+  .law-layout.law-article-reader .floating-modal {
+    inline-size: min(100%, 42rem);
+    max-block-size: calc(100dvh - 1rem);
+  }
+}
+
+@media (max-width: 480px) {
+  .law-layout.law-article-reader :is(.notes-header, .save-row) {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .law-layout.law-article-reader .save-actions {
+    justify-content: flex-start;
+  }
+
+  .law-layout.law-article-reader :is(.notes-header, .save-row) button,
+  .law-layout.law-article-reader .add-note {
+    inline-size: 100%;
+  }
+
+  .law-layout.law-article-reader :is(.url-add-form, .url-form) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

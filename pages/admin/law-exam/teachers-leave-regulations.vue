@@ -1,5 +1,6 @@
 <script setup>
 import LawNotesEditor from '~/components/admin/LawNotesEditor.vue';
+import LawNotePreview from '~/components/admin/LawNotePreview.vue';
 import { ref, computed, onMounted } from 'vue';
 import Papa from 'papaparse';
 import { LAW_TABLE_MAP } from '~/utils/lawMap';
@@ -73,7 +74,7 @@ const handleContentClick = (e) => {
     const num = getNormalizedArticleNum(raw); let target = null;
     if (final === CONFIG.pageTitle) target = clauses.value.find(c => String(c.article_num) === String(num));
     else { const db = parentClausesMap.value[final]; if (db) target = db.find(c => String(c.article_num) === String(num)); }
-    if (target) floatingReference.value = { ...target, displayTitle: final === CONFIG.pageTitle ? target.title : `【${final}】${target.title}`, canJump: final === CONFIG.pageTitle };
+    if (target) floatingReference.value = { ...target, displayTitle: final === CONFIG.pageTitle ? target.title : `【${final}】${target.title}`, canJump: final === CONFIG.pageTitle, legacyRichNotes: final === '刑法' };
     else alert(`無法定位：${final} 第 ${num} 條`);
   } 
 };
@@ -93,12 +94,13 @@ const saveManual = async (clause) => {
 </script>
 
 <template>
-  <div class="law-layout" :style="cssVars">
+  <div class="law-layout law-article-reader" :style="cssVars">
     <div class="mobile-nav"><button class="btn-menu" @click="showSidebar = true">☰ 目錄</button><div class="mode-toggle"><button @click="viewMode='single'" :class="{active: viewMode==='single'}">逐條</button><button @click="viewMode='all'" :class="{active: viewMode==='all'}">全覽</button></div></div>
     <div class="sidebar" :class="{ 'mobile-open': showSidebar }">
       <div class="sidebar-header">
         <button class="btn-close-sidebar" @click="showSidebar = false" v-show="showSidebar">✖ 關閉目錄</button>
         <div class="header-top"><NuxtLink to="/admin/law-exam" class="back-link">← 回專區</NuxtLink></div>
+        <div class="mode-toggle desktop-reading-modes" role="group" aria-label="條文閱讀模式"><button @click="viewMode='single'" :class="{active: viewMode==='single'}">逐條</button><button @click="viewMode='all'" :class="{active: viewMode==='all'}">全覽</button></div>
         <details class="admin-tools"><summary>⚙️ 管理與校正</summary><div class="tools-panel">
           <div class="top-actions"><label class="btn-tool primary">📥 匯入<input type="file" @change="handleImport" hidden /></label><button @click="exportCSV" class="btn-tool">📤 匯出</button></div>
           <div class="danger-zone"><button @click="batchDelete" class="btn-tool danger">🗑️ 刪除勾選</button><button @click="clearAll" class="btn-tool danger-filled">🔥 清空全部</button></div>
@@ -125,7 +127,6 @@ const saveManual = async (clause) => {
           <div class="notes-section"><div class="notes-header">
               <h3>📝 筆記與實務見解</h3>
               <div class="save-actions">
-                <span v-if="showSavedToast" class="save-success-tag" role="status">已儲存</span>
                 <button @click="saveManual(selectedClause)" class="btn-save-manual" :disabled="isSaving">
                   {{ isSaving ? '儲存中…' : '💾 儲存全部筆記' }}
                 </button>
@@ -135,10 +136,10 @@ const saveManual = async (clause) => {
       </div>
       <div v-else class="full-text-view">
         <div class="view-header"><h1>全部條文預覽</h1></div>
-        <div class="clauses-container"><div v-for="c in filteredFlatClauses" :key="c.id" class="full-clause-card"><div class="card-side"><span>{{ c.title }}</span><button @click="selectClause(c)" class="btn-jump-edit">編輯</button></div><div class="card-main"><div class="card-content" v-html="parseContentWithLinks(c.content)" @click="handleContentClick"></div></div></div></div>
+        <div class="clauses-container"><div v-for="c in filteredFlatClauses" :key="c.id" class="full-clause-card"><div class="card-side"><span>{{ c.title }}</span><button @click="selectClause(c)" class="btn-jump-edit">編輯</button></div><div class="card-main"><div class="card-content" v-html="parseContentWithLinks(c.content)" @click="handleContentClick"></div><LawNotePreview v-if="c.notes" :notes="c.notes" class="card-note-preview" /></div></div></div>
       </div>
     </div>
-    <div v-if="floatingReference" class="floating-modal-overlay" @click.self="floatingReference = null"><div class="floating-modal"><div class="float-header"><h4>{{ floatingReference.displayTitle }}</h4><button @click="floatingReference = null">✕</button></div><div class="float-body"><p class="float-content-text">{{ floatingReference.content }}</p><button v-if="floatingReference.canJump" @click="selectClause(floatingReference); floatingReference = null" class="btn-jump-main">進入本條 ➔</button></div></div></div>
+    <div v-if="floatingReference" class="floating-modal-overlay" @click.self="floatingReference = null"><div class="floating-modal"><div class="float-header"><h4>{{ floatingReference.displayTitle }}</h4><button @click="floatingReference = null">✕</button></div><div class="float-body"><p class="float-content-text">{{ floatingReference.content }}</p><LawNotePreview v-if="floatingReference.notes" :notes="floatingReference.notes" :legacy-rich="floatingReference.legacyRichNotes" class="float-note-preview" /><button v-if="floatingReference.canJump" @click="selectClause(floatingReference); floatingReference = null" class="btn-jump-main">進入本條 ➔</button></div></div></div>
   </div>
 </template>
 

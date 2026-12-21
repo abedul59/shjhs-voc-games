@@ -173,7 +173,7 @@ const clearAll = async () => {
 </script>
 
 <template>
-  <div class="law-layout" :style="cssVars" :class="{ 'all-mode': viewMode === 'all' }">
+  <div class="law-layout law-article-reader" :style="cssVars" :class="{ 'all-mode': viewMode === 'all' }">
     <div class="mobile-bar">
       <button @click="showSidebar = true">☰ 目錄</button>
       <strong>{{ config.title }}</strong>
@@ -241,7 +241,7 @@ const clearAll = async () => {
     </main>
 
     <div v-if="showSidebar" class="scrim" @click="showSidebar = false"></div>
-    <div v-if="referenceClause" class="reference" @click.self="referenceClause = null"><section><button class="close-ref" @click="referenceClause = null">✕</button><small>引用條文</small><h2>{{ referenceClause.title }}</h2><p>{{ referenceClause.content }}</p><button class="jump" @click="selectClause(referenceClause)">前往此條</button></section></div>
+    <div v-if="referenceClause" class="reference" @click.self="referenceClause = null"><section><button class="close-ref" @click="referenceClause = null">✕</button><small>引用條文</small><h2>{{ referenceClause.title }}</h2><p>{{ referenceClause.content }}</p><LawNotePreview v-if="referenceClause.notes" :notes="referenceClause.notes" class="note-preview" /><button class="jump" @click="selectClause(referenceClause)">前往此條</button></section></div>
   </div>
 </template>
 

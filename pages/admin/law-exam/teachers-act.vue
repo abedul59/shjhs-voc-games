@@ -202,7 +202,7 @@ const clearAll = async () => {
 </script>
 
 <template>
-  <div class="law-layout" :class="{ 'mode-all': viewMode === 'all' }">
+  <div class="law-layout law-article-reader" :class="{ 'mode-all': viewMode === 'all' }">
     
     <div class="mobile-nav">
       <button class="btn-menu" @click="showSidebar = true">☰ 目錄</button>
