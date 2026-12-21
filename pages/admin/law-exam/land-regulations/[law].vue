@@ -1,5 +1,6 @@
 <script setup>
 import LawNotesEditor from '~/components/admin/LawNotesEditor.vue';
+import LawNotePreview from '~/components/admin/LawNotePreview.vue';
 import { displayLawNotes } from '~/utils/lawNotes';
 import { computed, onMounted, ref } from 'vue';
 import Papa from 'papaparse';
@@ -234,7 +235,7 @@ const clearAll = async () => {
         <article v-for="clause in filteredClauses" :key="clause.id">
           <h3>{{ clause.title || `第 ${clause.article_num} 條` }}</h3>
           <div class="law-content" @click="handleContentClick" v-html="contentWithLinks(clause.content)"></div>
-          <p v-if="clause.notes" class="note-preview">📝 {{ displayLawNotes(clause.notes) }}</p>
+          <LawNotePreview v-if="clause.notes" :notes="clause.notes" class="note-preview" />
         </article>
       </section>
     </main>

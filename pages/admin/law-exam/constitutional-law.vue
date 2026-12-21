@@ -1,6 +1,6 @@
 <script setup>
 import LawNotesEditor from '~/components/admin/LawNotesEditor.vue';
-import { displayLawNotes } from '~/utils/lawNotes';
+import LawNotePreview from '~/components/admin/LawNotePreview.vue';
 import { ref, computed, onMounted } from 'vue';
 import Papa from 'papaparse';
 
@@ -325,7 +325,7 @@ const clearAll = async () => {
             </div>
             <div class="card-main">
               <div class="card-content" v-html="parseContentWithLinks(c.content)" @click="handleContentClick"></div>
-              <div v-if="c.notes" class="card-note-preview">{{ displayLawNotes(c.notes) }}</div>
+              <LawNotePreview v-if="c.notes" :notes="c.notes" class="card-note-preview" />
               <div v-if="c.urls && c.urls.length" class="card-url-preview">
                 <a v-for="(u, idx) in c.urls" :key="idx" :href="u.url" target="_blank" class="preview-url-item">🔗 {{ u.label }}</a>
               </div>
@@ -344,7 +344,8 @@ const clearAll = async () => {
         <div class="float-body">
           <p class="float-content-text">{{ floatingReference.content }}</p>
           <div v-if="floatingReference.notes" class="float-note-preview">
-            <strong>筆記：</strong><br>{{ displayLawNotes(floatingReference.notes) }}
+            <strong>筆記</strong>
+            <LawNotePreview :notes="floatingReference.notes" />
           </div>
           <button @click="selectClause(floatingReference); floatingReference = null" class="btn-jump-main">查看完整條文與編輯 ➔</button>
         </div>

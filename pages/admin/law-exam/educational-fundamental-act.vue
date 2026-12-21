@@ -1,6 +1,6 @@
 <script setup>
 import LawNotesEditor from '~/components/admin/LawNotesEditor.vue';
-import { displayLawNotes } from '~/utils/lawNotes';
+import LawNotePreview from '~/components/admin/LawNotePreview.vue';
 import { ref, computed, onMounted } from 'vue';
 import Papa from 'papaparse';
 
@@ -199,7 +199,7 @@ const handleContentClick = (e) => {
     }
 
     if (target) {
-      floatingReference.value = { ...target, displayTitle: displayTitle, canJump: targetLaw === 'self' };
+      floatingReference.value = { ...target, displayTitle, canJump: targetLaw === 'self', legacyRichNotes: targetLaw === 'parent' && dynamicParentLawName.value === '刑法' };
     } else {
       alert(`無法在資料庫中定位：${rawText} (系統轉換為條號 ${convertedNum})`);
     }
@@ -319,7 +319,7 @@ const clearAll = async () => { if (!confirm('確定清空所有資料嗎？')) r
             </div>
             <div class="card-main">
               <div class="card-content" v-html="parseContentWithLinks(c.content)" @click="handleContentClick"></div>
-              <div v-if="c.notes" class="card-note-preview">{{ displayLawNotes(c.notes) }}</div>
+              <LawNotePreview v-if="c.notes" :notes="c.notes" class="card-note-preview" />
             </div>
           </div>
         </div>
@@ -334,7 +334,7 @@ const clearAll = async () => { if (!confirm('確定清空所有資料嗎？')) r
         </div>
         <div class="float-body">
           <p class="float-content-text">{{ floatingReference.content }}</p>
-          <div v-if="floatingReference.notes" class="float-note-preview">{{ displayLawNotes(floatingReference.notes) }}</div>
+          <LawNotePreview v-if="floatingReference.notes" :notes="floatingReference.notes" :legacy-rich="floatingReference.legacyRichNotes" class="float-note-preview" />
           <button v-if="floatingReference.canJump" @click="selectClause(floatingReference); floatingReference = null" class="btn-jump-main">詳細內容與編輯 ➔</button>
           <button v-else @click="floatingReference = null" class="btn-jump-main" style="background: #94a3b8">關閉視窗</button>
         </div>
