@@ -2,6 +2,7 @@ import { randomBytes, randomInt } from 'node:crypto';
 import { BlobPreconditionFailedError } from '@vercel/blob';
 import { serverSupabaseClient } from '#supabase/server';
 import { advanceSpellRoom, makeSpellQuestions, SPELL_FEATURE, SPELL_OFFLINE_MS, SPELL_ROOM_CODE, spellAnswerCorrect, summarizeSpellRound } from '~/lib/class-spell';
+import { CLASS_MOLES, MOLE_MODES, makeMoleQuestions } from '~/lib/class-moles';
 import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabulary-catalog';
 import { getSpellSession, setSpellSession, spellPlayerKey, spellRoster, spellStudent } from '../lib/class-spell-auth';
 import { listSpellBlobs, putSpellBlob, readSpellAnswers, readSpellBlob, spellAnswersPath, spellPlayersPath, spellStatePath } from '../lib/class-spell-store';
@@ -17,7 +18,7 @@ const shuffle = items => {
 };
 const integer = (value, min, max) => Number.isInteger(value) && min <= value && value <= max;
 const field = value => typeof value === 'string' ? value.trim().slice(0, 100) : '';
-const roomSession = (event, role, code) => {
+const roomSession = (event, role, code, game) => {
   const session = getSpellSession(event, role);
   if (!session || (role === 'student' && session.code !== code)) fail(401, '請重新驗證身分。');
   if (role === 'teacher') {
@@ -25,33 +26,34 @@ const roomSession = (event, role, code) => {
     const activeRole = session.admin ? ['superadmin', 'true'].includes(legacyRole) : legacyRole === 'teacher';
     if (!activeRole) fail(401, '請重新登入後台。');
   }
-  if (role === 'teacher' && !session.admin && !session.features?.includes(SPELL_FEATURE)) {
-    fail(403, '管理員尚未開放全班解咒。請聯絡管理員，開放後重新登入。');
+  if (role === 'teacher' && !session.admin && !session.features?.includes(game)) {
+    fail(403, '管理員尚未開放這個班級遊戲。請聯絡管理員，開放後重新登入。');
   }
   return session;
 };
 
-async function createRoom(db, teacher, body) {
-  const { count, missing, seconds } = body;
+async function createRoom(db, teacher, body, game) {
+  const { count, missing, seconds, mode } = body;
+  const moles = game === CLASS_MOLES;
   const [target, version, volume, unit] = [body.target, body.version, body.volume, body.unit].map(field);
-  if (!target || !version || !volume || !unit || !integer(count, 4, 20) || !integer(missing, 0, Math.min(6, count - 1)) || !integer(seconds, 10, 90)) {
+  if (!target || !version || !volume || !unit || !integer(count, 4, 20) || (moles ? !Object.hasOwn(MOLE_MODES, mode) : !integer(missing, 0, Math.min(6, count - 1))) || !integer(seconds, 10, 90)) {
     fail(400, '請選擇班級、教材與有效的題數及每題時間。');
   }
   const [roster, vocabulary] = await Promise.all([
     spellRoster(db, teacher, target),
-    db.from('vocabularies').select('en_us,zh_tw').eq('version', version)
+    db.from('vocabularies').select(moles ? 'en_us,example_en' : 'en_us,zh_tw').eq('version', version)
       .in('volume', resolveVocabularyVolumes(volume)).in('unit', resolveVocabularyUnits(unit)).limit(1000)
   ]);
   if (!roster.length || roster.length > 100) fail(400, '場次須有 1 至 100 位班級成員。');
   if (vocabulary.error) fail(503, '單字題庫暫時無法讀取。');
-  const questions = makeSpellQuestions(vocabulary.data, count, missing, shuffle);
-  if (questions.length !== count) fail(400, `此範圍只能出 ${questions.length} 題，請減少題數或擴大範圍。`);
-  if (questions.filter(question => question.format === 'letter').length !== missing) {
+  const questions = moles ? makeMoleQuestions(vocabulary.data, count, mode, shuffle) : makeSpellQuestions(vocabulary.data, count, missing, shuffle);
+  if (questions.length !== count) fail(400, `此範圍可用題目只有 ${questions.length} 題，請減少題數或擴大範圍。`);
+  if (!moles && questions.filter(question => question.format === 'letter').length !== missing) {
     fail(400, '本範圍可用的缺字母題不足，請減少缺字母題數。');
   }
   const code = randomBytes(4).toString('hex').toUpperCase();
   const seats = roster.map(row => ({ key: spellPlayerKey(code, row.student_id), name: row.real_name, seat: row.seat_number, className: row.class_name }));
-  const room = { code, owner: teacher.id, roster: seats, players: seats.map(seat => seat.key), target,
+  const room = { game, mode: moles ? mode : null, code, owner: teacher.id, roster: seats, players: seats.map(seat => seat.key), target,
     lesson: { version, volume, unit }, questions: shuffle(questions), seconds, phase: 'lobby', index: -1, rounds: [],
     expiresAt: Date.now() + 8 * 60 * 60 * 1000 };
   await putSpellBlob(spellStatePath(code), room);
@@ -65,8 +67,9 @@ async function snapshot(room, session, role) {
   const isTeacher = role === 'teacher';
   const isStudent = role === 'student';
   const now = Date.now();
-  const state = { code, phase, index, count: questions.length, deadline, remainingMs, now,
+  const state = { code, mode: room.mode, phase, index, count: questions.length, deadline, remainingMs, now,
     question: question && { format: question.format, prompt: question.prompt, clue: question.clue, choices: question.choices } };
+  if (question?.audio && isStudent && phase === 'question' && deadline > now) state.question.audio = question.audio;
   if (question && exposed) state.question.word = question.word;
   if (isStudent) {
     const record = question && await readSpellBlob(spellAnswersPath(code, index) + session.key);
@@ -115,18 +118,19 @@ export default defineEventHandler(async event => {
   const body = isRead ? getQuery(event) : (await readBody(event) || {});
   const code = field(body.code).toUpperCase();
   const action = isRead ? 'status' : body.action;
+  const game = body.game === CLASS_MOLES ? CLASS_MOLES : SPELL_FEATURE;
   const role = body.role === 'teacher' ? 'teacher' : body.role === 'screen' ? 'screen' : 'student';
 
   if (action === 'teacher-session') {
-    const teacher = roomSession(event, 'teacher', '');
+    const teacher = roomSession(event, 'teacher', '', game);
     return { ...teacher, id: undefined };
   }
-  if (action === 'create') return createRoom(await serverSupabaseClient(event), roomSession(event, 'teacher', ''), body);
+  if (action === 'create') return createRoom(await serverSupabaseClient(event), roomSession(event, 'teacher', '', game), body, game);
 
   if (!SPELL_ROOM_CODE.test(code)) fail(400, '請輸入八碼房間代碼。');
   const stored = await readSpellBlob(spellStatePath(code));
   const room = stored?.value;
-  if (!room || room.expiresAt < Date.now()) fail(404, '房間不存在或已過期。');
+  if (!room || (room.game || SPELL_FEATURE) !== game || room.expiresAt < Date.now()) fail(404, '房間不存在或已過期。');
   if (action === 'join') {
     const participant = await spellStudent(await serverSupabaseClient(event), code, body, room);
     if (!participant) fail(403, '帳號驗證失敗、登入方式不符或不在這個班級名單。');
@@ -139,7 +143,7 @@ export default defineEventHandler(async event => {
     if (action !== 'status') fail(403, '投影畫面只提供查看。');
     return snapshot(room, null, 'screen');
   }
-  const session = roomSession(event, role, code);
+  const session = roomSession(event, role, code, game);
   if (role === 'student') {
     if (action === 'status') return snapshot(room, session, role);
     if (action === 'heartbeat') {

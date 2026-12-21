@@ -1,6 +1,6 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 
-export function useClassSpell(role, code) {
+export function useClassSpell(role, code, game = 'class-spell') {
   const state = ref(null);
   const error = ref('');
   const busy = ref(false);
@@ -30,7 +30,7 @@ export function useClassSpell(role, code) {
   }
 
   async function send(action, body = {}) {
-    return $fetch('/api/class-spell', { method: 'POST', body: { action, role, code: code.value, ...body } });
+    return $fetch('/api/class-spell', { method: 'POST', body: { action, role, game, code: code.value, ...body } });
   }
 
   async function refresh() {
@@ -39,7 +39,7 @@ export function useClassSpell(role, code) {
     const activeGeneration = generation;
     loading = true;
     try {
-      const data = await $fetch('/api/class-spell', { query: { role, code: activeCode } });
+      const data = await $fetch('/api/class-spell', { query: { role, game, code: activeCode } });
       if (activeCode !== code.value || activeGeneration !== generation || busy.value) return;
       if (state.value?.index === data.index && state.value.submitted && data.phase === 'question') data.submitted = true;
       update(data);

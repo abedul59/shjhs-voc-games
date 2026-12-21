@@ -5,7 +5,7 @@ import { adminDailyPassword } from '~/lib/admin-daily-password';
 
 const supabase = useSupabaseClient();
 const route = useRoute();
-const returnTo = ['/admin/class-spell', '/admin/automation-engineering'].includes(route.query.returnTo) ? route.query.returnTo : '/admin';
+const returnTo = ['/admin/class-spell', '/admin/class-moles', '/admin/automation-engineering'].includes(route.query.returnTo) ? route.query.returnTo : '/admin';
 const password = ref('');
 const errorMsg = ref('');
 const isLoading = ref(false);

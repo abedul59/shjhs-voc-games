@@ -31,6 +31,7 @@ watch(selectedVolume, (val) => { if (typeof window !== 'undefined') localStorage
 watch(selectedUnit, (val) => { if (typeof window !== 'undefined') localStorage.setItem('shjhs_selectedUnit', val || ''); });
 
 const gameDict = {
+  classMoles: { name: '🐹 全班打地鼠', path: '/class-moles', class: '' },
   classSpell: { name: '✦ 全班解咒', path: '/class-spell', class: '' },
   sentenceBlocks: { name: '🧩 方塊消消樂 改', path: '/game-sentence-blocks', class: '' },
   'match': { name: '🟦 方塊消消樂', path: '/game', class: '' },
@@ -105,7 +106,8 @@ const gameDict = {
   'vocReviewing': { name: '📖 單字例句總複習', path: '/game-vocReviewing', class: 'picture2meaning-btn full-width' }
 };
 
-const noUnitGames = ['classSpell', 'speakno1', 'speakno2', 'speakno3', 'KKphonetics', 'Phonics', 'examRead1', 'examRead2', 'verbing', 'verbingDual', 'verbAmuPark', 'verbMonopoly'];
+const classroomGames = ['classSpell', 'classMoles'];
+const noUnitGames = [...classroomGames, 'speakno1', 'speakno2', 'speakno3', 'KKphonetics', 'Phonics', 'examRead1', 'examRead2', 'verbing', 'verbingDual', 'verbAmuPark', 'verbMonopoly'];
 const isNoUnitGame = computed(() => noUnitGames.includes(selectedGameType.value));
 
 const dynamicCategories = ref(DEFAULT_GAME_CATEGORIES.map(category => ({ ...category, games: [...category.games] })));
@@ -382,7 +384,7 @@ const isUnitLocked = computed(() => {
 });
 
 const checkGameDisabled = (gameId) => {
-    if (gameId === 'classSpell' && studentCookie.value?.isAnon) return true;
+    if (classroomGames.includes(gameId) && studentCookie.value?.isAnon) return true;
     if (gameId === 'gramAmuPark' && selectedVersion.value && selectedVolume.value
       && !resolveVocabularyVolumes(selectedVolume.value).every(book => isJuniorGrammarVersion(selectedVersion.value, book))) return true;
     if (accessSettings.value.disabled_games?.includes(gameId)) return true;
@@ -399,7 +401,7 @@ const checkGameDisabled = (gameId) => {
 const selectedGameStatus = computed(() => {
   const id = selectedGameType.value;
   const unlock = unlockStateForGame(id);
-  if (id === 'classSpell' && !checkGameDisabled(id) && isTimeAllowed.value) return '輸入老師提供的房間代碼即可加入。';
+  if (classroomGames.includes(id) && !checkGameDisabled(id) && isTimeAllowed.value) return '輸入老師提供的房間代碼即可加入。';
   if (accessSettings.value.disabled_games?.includes(id)) return '老師目前停用了這個遊戲。';
   if (gameDict[id]?.pvpKey && pvpStatus.value[gameDict[id].pvpKey] === false) return '老師目前關閉了這個對戰遊戲。';
   if (id === 'gramAmuPark' && selectedVersion.value && selectedVolume.value
@@ -559,7 +561,7 @@ onUnmounted(() => { removeIdleTracking(); clearInterval(schoolHoursTimer); });
     </div>
 
     <button class="retro-btn start-btn" @click="handleStartGame" :disabled="isLoading || !isTimeAllowed || checkGameDisabled(selectedGameType) || (!isNoUnitGame && isUnitLocked)">
-      {{ isLoading ? '載入中...' : selectedGameType === 'classSpell' ? '加入班級房間' : '▶ 開始挑戰' }}
+      {{ isLoading ? '載入中...' : classroomGames.includes(selectedGameType) ? '加入班級房間' : '▶ 開始挑戰' }}
     </button>
     <p v-if="errorMsg" class="error-msg">{{ errorMsg }}</p>
   </div>
