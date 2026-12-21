@@ -186,3 +186,23 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.law-layout.law-article-reader :is(
+  .content-text,
+  .card-content,
+  .float-content-text,
+  .law-content,
+  .law-note-content,
+  .clause-header h1,
+  .article-card > h2,
+  .all-articles article > h3,
+  .float-header h4,
+  .reference > section > h2,
+  .reference > section > p
+) {
+  zoom: var(--law-reader-scale, 1);
+}
+
+.law-layout.law-article-reader .reference-reading-size {
+  margin-block-start: 1.25rem;
+}

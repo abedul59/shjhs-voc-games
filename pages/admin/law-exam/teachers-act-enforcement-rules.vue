@@ -1,5 +1,7 @@
 <script setup>
 import LawNotesEditor from '~/components/admin/LawNotesEditor.vue';
+import LawReaderSizeControls from '~/components/admin/LawReaderSizeControls.vue';
+import { useLawReadingSize } from '~/composables/useLawReadingSize';
 import LawNotePreview from '~/components/admin/LawNotePreview.vue';
 import { ref, computed, onMounted } from 'vue';
 import Papa from 'papaparse';
@@ -43,6 +45,7 @@ const isSaving = ref(false);
 const showSavedToast = ref(false);
 const showSidebar = ref(false);
 
+const lawReadingSize = useLawReadingSize();
 const cssVars = computed(() => ({
   '--primary': CONFIG.primaryColor,
   '--hover': CONFIG.hoverColor,
@@ -242,7 +245,7 @@ const clearAll = async () => { if (!confirm('確定清空？')) return; await su
 </script>
 
 <template>
-  <div class="law-layout law-article-reader" :style="cssVars" :class="{ 'mode-all': viewMode === 'all' }">
+  <div class="law-layout law-article-reader" :style="[cssVars, { '--law-reader-scale': lawReadingSize / 100 }]" :class="{ 'mode-all': viewMode === 'all' }">
     <div class="mobile-nav">
       <button class="btn-menu" @click="showSidebar = true">☰ 目錄</button>
       <div class="mode-toggle">
@@ -317,6 +320,7 @@ const clearAll = async () => { if (!confirm('確定清空？')) return; await su
     </div>
 
     <div class="main-content">
+      <LawReaderSizeControls />
       <div v-if="viewMode === 'single'">
         <div v-if="!selectedClause" class="empty-state">
           <div class="empty-box"><h2>{{ CONFIG.pageTitle }}</h2><p>請開啟目錄選擇法條</p><button class="btn-open-menu-large" @click="showSidebar = true">開啟目錄</button></div>
@@ -382,6 +386,7 @@ const clearAll = async () => { if (!confirm('確定清空？')) return; await su
           <button @click="floatingReference = null">✕</button>
         </div>
         <div class="float-body">
+          <LawReaderSizeControls />
           <p class="float-content-text">{{ floatingReference.content }}</p>
           <LawNotePreview v-if="floatingReference.notes" :notes="floatingReference.notes" :legacy-rich="floatingReference.legacyRichNotes" class="float-note-preview" />
           <button v-if="floatingReference.canJump" @click="selectClause(floatingReference); floatingReference = null" class="btn-jump-main">詳細內容與編輯 ➔</button>

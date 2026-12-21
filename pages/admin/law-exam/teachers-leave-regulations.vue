@@ -1,5 +1,7 @@
 <script setup>
 import LawNotesEditor from '~/components/admin/LawNotesEditor.vue';
+import LawReaderSizeControls from '~/components/admin/LawReaderSizeControls.vue';
+import { useLawReadingSize } from '~/composables/useLawReadingSize';
 import LawNotePreview from '~/components/admin/LawNotePreview.vue';
 import { ref, computed, onMounted } from 'vue';
 import Papa from 'papaparse';
@@ -20,6 +22,7 @@ const searchQuery = ref(''); const selectedClause = ref(null); const selectedIds
 const floatingReference = ref(null); const isSaving = ref(false); const showSidebar = ref(false);
 const newMapWrong = ref(''); const newMapCorrect = ref(CONFIG.pageTitle);
 
+const lawReadingSize = useLawReadingSize();
 const cssVars = computed(() => ({ '--primary': CONFIG.primaryColor, '--hover': CONFIG.hoverColor, '--bg-light': CONFIG.lightBg, '--bg-active': CONFIG.activeBg }));
 const uniqueLawNames = computed(() => Array.from(new Set(Object.keys(LAW_TABLE_MAP))).sort());
 
@@ -94,7 +97,7 @@ const saveManual = async (clause) => {
 </script>
 
 <template>
-  <div class="law-layout law-article-reader" :style="cssVars">
+  <div class="law-layout law-article-reader" :style="[cssVars, { '--law-reader-scale': lawReadingSize / 100 }]">
     <div class="mobile-nav"><button class="btn-menu" @click="showSidebar = true">☰ 目錄</button><div class="mode-toggle"><button @click="viewMode='single'" :class="{active: viewMode==='single'}">逐條</button><button @click="viewMode='all'" :class="{active: viewMode==='all'}">全覽</button></div></div>
     <div class="sidebar" :class="{ 'mobile-open': showSidebar }">
       <div class="sidebar-header">
@@ -119,6 +122,7 @@ const saveManual = async (clause) => {
       </div>
     </div>
     <div class="main-content">
+      <LawReaderSizeControls />
       <div v-if="viewMode === 'single'">
         <div v-if="!selectedClause" class="empty-state"><div class="empty-box"><h2>{{ CONFIG.pageTitle }}</h2><button class="btn-open-menu-large" @click="showSidebar = true">開啟目錄</button></div></div>
         <div v-else class="clause-detail">
@@ -139,7 +143,7 @@ const saveManual = async (clause) => {
         <div class="clauses-container"><div v-for="c in filteredFlatClauses" :key="c.id" class="full-clause-card"><div class="card-side"><span>{{ c.title }}</span><button @click="selectClause(c)" class="btn-jump-edit">編輯</button></div><div class="card-main"><div class="card-content" v-html="parseContentWithLinks(c.content)" @click="handleContentClick"></div><LawNotePreview v-if="c.notes" :notes="c.notes" class="card-note-preview" /></div></div></div>
       </div>
     </div>
-    <div v-if="floatingReference" class="floating-modal-overlay" @click.self="floatingReference = null"><div class="floating-modal"><div class="float-header"><h4>{{ floatingReference.displayTitle }}</h4><button @click="floatingReference = null">✕</button></div><div class="float-body"><p class="float-content-text">{{ floatingReference.content }}</p><LawNotePreview v-if="floatingReference.notes" :notes="floatingReference.notes" :legacy-rich="floatingReference.legacyRichNotes" class="float-note-preview" /><button v-if="floatingReference.canJump" @click="selectClause(floatingReference); floatingReference = null" class="btn-jump-main">進入本條 ➔</button></div></div></div>
+    <div v-if="floatingReference" class="floating-modal-overlay" @click.self="floatingReference = null"><div class="floating-modal"><div class="float-header"><h4>{{ floatingReference.displayTitle }}</h4><button @click="floatingReference = null">✕</button></div><div class="float-body"><LawReaderSizeControls /><p class="float-content-text">{{ floatingReference.content }}</p><LawNotePreview v-if="floatingReference.notes" :notes="floatingReference.notes" :legacy-rich="floatingReference.legacyRichNotes" class="float-note-preview" /><button v-if="floatingReference.canJump" @click="selectClause(floatingReference); floatingReference = null" class="btn-jump-main">進入本條 ➔</button></div></div></div>
   </div>
 </template>
 
