@@ -1,6 +1,6 @@
 <script setup>
 import LawNotesEditor from '~/components/admin/LawNotesEditor.vue';
-import { displayLawNotes } from '~/utils/lawNotes';
+import LawNotePreview from '~/components/admin/LawNotePreview.vue';
 import { ref, computed, onMounted } from 'vue';
 import Papa from 'papaparse';
 
@@ -243,7 +243,7 @@ const handleContentClick = (e) => {
       }
     }
 
-    if (target) floatingReference.value = { ...target, displayTitle, canJump: (targetLawName === CONFIG.pageTitle) };
+    if (target) floatingReference.value = { ...target, displayTitle, canJump: (targetLawName === CONFIG.pageTitle), legacyRichNotes: targetLawName === '刑法' };
     else alert(`無法定位：${targetLawName} 第 ${convertedNum} 條`);
   } 
 };
@@ -374,7 +374,7 @@ const clearAll = async () => { if (!confirm('確定清空？')) return; await su
           <div class="clauses-container">
             <div v-for="c in chapterClauses" :key="c.id" class="full-clause-card">
               <div class="card-side"><span class="card-num" :style="{color: CONFIG.primaryColor}">{{ c.title }}</span><button @click="selectClause(c)" class="btn-jump-edit">📝 進入本條</button></div>
-              <div class="card-main"><div class="card-content" v-html="parseContentWithLinks(c.content)" @click="handleContentClick"></div><div v-if="c.notes" class="card-note-preview">{{ displayLawNotes(c.notes) }}</div></div>
+              <div class="card-main"><div class="card-content" v-html="parseContentWithLinks(c.content)" @click="handleContentClick"></div><LawNotePreview v-if="c.notes" :notes="c.notes" class="card-note-preview" /></div>
             </div>
           </div>
         </div>
@@ -385,7 +385,7 @@ const clearAll = async () => { if (!confirm('確定清空？')) return; await su
         <div class="clauses-container">
           <div v-for="c in filteredFlatClauses" :key="c.id" class="full-clause-card">
             <div class="card-side"><span class="card-num" :style="{color: CONFIG.primaryColor}">{{ c.title }}</span><button @click="selectClause(c)" class="btn-jump-edit">📝 進入本條</button></div>
-            <div class="card-main"><div class="card-content" v-html="parseContentWithLinks(c.content)" @click="handleContentClick"></div><div v-if="c.notes" class="card-note-preview">{{ displayLawNotes(c.notes) }}</div></div>
+            <div class="card-main"><div class="card-content" v-html="parseContentWithLinks(c.content)" @click="handleContentClick"></div><LawNotePreview v-if="c.notes" :notes="c.notes" class="card-note-preview" /></div>
           </div>
         </div>
       </div>
@@ -397,7 +397,7 @@ const clearAll = async () => { if (!confirm('確定清空？')) return; await su
         <div class="float-header" :style="{ background: CONFIG.primaryColor }"><h4>{{ floatingReference.displayTitle }}</h4><button @click="floatingReference = null">✕</button></div>
         <div class="float-body">
           <p class="float-content-text">{{ floatingReference.content }}</p>
-          <div v-if="floatingReference.notes" class="float-note-preview">{{ displayLawNotes(floatingReference.notes) }}</div>
+          <LawNotePreview v-if="floatingReference.notes" :notes="floatingReference.notes" :legacy-rich="floatingReference.legacyRichNotes" class="float-note-preview" />
           <button v-if="floatingReference.canJump" @click="selectClause(floatingReference); floatingReference = null" class="btn-jump-main" :style="{ background: CONFIG.primaryColor }">詳細內容與編輯 ➔</button>
           <button v-else @click="floatingReference = null" class="btn-jump-main" style="background: #94a3b8">關閉視窗</button>
         </div>

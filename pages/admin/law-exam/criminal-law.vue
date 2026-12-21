@@ -1,7 +1,8 @@
 <script setup>
-import { ref, computed, onMounted, nextTick } from 'vue';
+import { ref, computed, onMounted } from 'vue';
 import Papa from 'papaparse';
-import { displayLawNotes } from '~/utils/lawNotes';
+import LawNotesEditor from '~/components/admin/LawNotesEditor.vue';
+import LawNotePreview from '~/components/admin/LawNotePreview.vue';
 
 // 🌟 引入全站共用的法律清單
 import { LAW_TABLE_MAP } from '~/utils/lawMap';
@@ -46,7 +47,6 @@ const newUrlLabel = ref('');
 const newUrlLink = ref('');
 
 // 🌟 新增：用來管理單一法條的「複數實務見解與筆記」
-const currentClauseNotes = ref(['']);
 
 const cssVars = computed(() => ({
   '--primary': CONFIG.primaryColor,
@@ -60,32 +60,6 @@ const uniqueLawNames = computed(() => {
   names.delete(CONFIG.pageTitle); 
   return Array.from(names).sort();
 });
-
-// 解析資料庫中可能為舊版純文字，或新版 JSON 陣列的筆記
-const parseNotes = (notesData) => {
-  if (!notesData) return [''];
-  try {
-    const parsed = JSON.parse(notesData);
-    return Array.isArray(parsed) ? parsed : [notesData];
-  } catch (e) {
-    return [notesData]; // 舊版純文字相容
-  }
-};
-
-// 用於「全覽」與「章節」模式中顯示富文本筆記
-const displayNotes = (notesRaw) => {
-  if (!notesRaw) return '';
-  try {
-    const parsed = JSON.parse(notesRaw);
-    if (Array.isArray(parsed)) {
-      const valid = parsed.filter(n => n.trim() !== '');
-      if (valid.length === 0) return '';
-      // 複數筆記之間用虛線隔開
-      return valid.join('<hr style="border-top:1px dashed #cbd5e1; margin: 15px 0;">');
-    }
-  } catch (e) {}
-  return notesRaw; 
-};
 
 const fetchData = async () => {
   isLoading.value = true;
@@ -187,69 +161,21 @@ const goBackToChapter = () => {
 
 const selectClause = (clause) => { 
   selectedClause.value = clause; 
-  // 🌟 將資料庫內的文字解析成筆記陣列
-  currentClauseNotes.value = parseNotes(clause.notes);
   viewMode.value = 'single'; 
   showSavedToast.value = false; 
   showSidebar.value = false; 
-  window.scrollTo({ top: 0, behavior: 'smooth' }); 
-  
-  // DOM 渲染後將文字填入 contenteditable
-  nextTick(() => {
-    currentClauseNotes.value.forEach((note, index) => {
-      const el = document.getElementById('clause-note-' + index);
-      if (el) el.innerHTML = note || '';
-    });
-  });
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 };
 
 const saveManual = async (clause) => { 
   if (!clause) return; 
   isSaving.value = true; 
-  
-  // 🌟 從 DOM 中把富文本格式的筆記抓出來存成陣列
-  const updatedNotes = currentClauseNotes.value.map((_, index) => {
-    const el = document.getElementById('clause-note-' + index);
-    return el ? el.innerHTML : '';
-  });
-  currentClauseNotes.value = updatedNotes;
-  const notesToSave = JSON.stringify(updatedNotes);
   showSavedToast.value = false;
-  const { error } = await supabase.from(CONFIG.tableName).update({ notes: notesToSave, urls: clause.urls }).eq('id', clause.id);
+  const { error } = await supabase.from(CONFIG.tableName).update({ notes: clause.notes, urls: clause.urls }).eq('id', clause.id);
   isSaving.value = false;
   if (error) return alert('儲存失敗：' + error.message);
-  clause.notes = notesToSave;
   showSavedToast.value = true; 
   setTimeout(() => { showSavedToast.value = false; }, 2500); 
-};
-
-// 🌟 筆記新增與刪除區塊
-const addClauseNote = async () => {
-  currentClauseNotes.value = currentClauseNotes.value.map((_, index) => {
-    const el = document.getElementById('clause-note-' + index);
-    return el ? el.innerHTML : '';
-  });
-  currentClauseNotes.value.push('');
-  await nextTick();
-  currentClauseNotes.value.forEach((note, index) => {
-    const el = document.getElementById('clause-note-' + index);
-    if (el) el.innerHTML = note || '';
-  });
-};
-
-const removeClauseNote = async (index) => {
-  if (!confirm('確定要刪除此實務見解區塊嗎？')) return;
-  currentClauseNotes.value = currentClauseNotes.value.map((_, i) => {
-    const el = document.getElementById('clause-note-' + i);
-    return el ? el.innerHTML : '';
-  });
-  currentClauseNotes.value.splice(index, 1);
-  if (currentClauseNotes.value.length === 0) currentClauseNotes.value.push('');
-  await nextTick();
-  currentClauseNotes.value.forEach((note, i) => {
-    const el = document.getElementById('clause-note-' + i);
-    if (el) el.innerHTML = note || '';
-  });
 };
 
 const addNewUrl = async (clause) => { if (!newUrlLabel.value || !newUrlLink.value) return; if (!clause.urls) clause.urls = []; let link = newUrlLink.value; if (!link.startsWith('http')) link = 'https://' + link; clause.urls.push({ label: newUrlLabel.value, url: link }); newUrlLabel.value = ''; newUrlLink.value = ''; await saveManual(clause); };
@@ -439,15 +365,7 @@ const clearAll = async () => { if (!confirm('確定清空？')) return; await su
               <div class="save-actions"><span v-if="showSavedToast" class="save-success-tag">✅ 已儲存</span><button @click="saveManual(selectedClause)" class="btn-save-manual" :disabled="isSaving">💾 儲存全部筆記</button></div>
             </div>
             
-            <!-- 🌟 複數且支援網頁格式的實務見解區塊 -->
-            <div v-for="(note, index) in currentClauseNotes" :key="index" class="personal-note-wrapper">
-              <div class="note-header">
-                <span class="note-badge">實務見解 / 筆記 {{ index + 1 }}</span>
-                <button @click.prevent="removeClauseNote(index)" class="btn-remove-note">🗑️ 刪除</button>
-              </div>
-              <div :id="'clause-note-' + index" contenteditable="true" class="rich-textarea input-field personal-bg" placeholder="在此貼上實務見解，支援保留網頁原本格式與排版..."></div>
-            </div>
-            <button @click.prevent="addClauseNote" class="btn-add-note">➕ 新增筆記區塊</button>
+            <LawNotesEditor :key="selectedClause.id" v-model="selectedClause.notes" legacy-rich />
 
             <!-- 關聯網址區塊不變 -->
             <div class="urls-manager" style="margin-top: 25px;">
@@ -468,7 +386,7 @@ const clearAll = async () => { if (!confirm('確定清空？')) return; await su
           <div class="clauses-container">
             <div v-for="c in chapterClauses" :key="c.id" class="full-clause-card">
               <div class="card-side"><span class="card-num" :style="{color: CONFIG.primaryColor}">{{ c.title }}</span><button @click="selectClause(c)" class="btn-jump-edit">📝 進入本條</button></div>
-              <div class="card-main"><div class="card-content" v-html="parseContentWithLinks(c.content)" @click="handleContentClick"></div><div v-if="c.notes && displayNotes(c.notes)" class="card-note-preview" v-html="displayNotes(c.notes)"></div></div>
+              <div class="card-main"><div class="card-content" v-html="parseContentWithLinks(c.content)" @click="handleContentClick"></div><LawNotePreview v-if="c.notes" :notes="c.notes" class="card-note-preview" legacy-rich /></div>
             </div>
           </div>
         </div>
@@ -479,7 +397,7 @@ const clearAll = async () => { if (!confirm('確定清空？')) return; await su
         <div class="clauses-container">
           <div v-for="c in filteredFlatClauses" :key="c.id" class="full-clause-card">
             <div class="card-side"><span class="card-num" :style="{color: CONFIG.primaryColor}">{{ c.title }}</span><button @click="selectClause(c)" class="btn-jump-edit">📝 進入本條</button></div>
-            <div class="card-main"><div class="card-content" v-html="parseContentWithLinks(c.content)" @click="handleContentClick"></div><div v-if="c.notes && displayNotes(c.notes)" class="card-note-preview" v-html="displayNotes(c.notes)"></div></div>
+            <div class="card-main"><div class="card-content" v-html="parseContentWithLinks(c.content)" @click="handleContentClick"></div><LawNotePreview v-if="c.notes" :notes="c.notes" class="card-note-preview" legacy-rich /></div>
           </div>
         </div>
       </div>
@@ -491,10 +409,7 @@ const clearAll = async () => { if (!confirm('確定清空？')) return; await su
         <div class="float-header" :style="{ background: CONFIG.primaryColor }"><h4>{{ floatingReference.displayTitle }}</h4><button @click="floatingReference = null">✕</button></div>
         <div class="float-body">
           <p class="float-content-text">{{ floatingReference.content }}</p>
-          <template v-if="floatingReference.notes">
-            <div v-if="floatingReference.canJump && displayNotes(floatingReference.notes)" class="float-note-preview" v-html="displayNotes(floatingReference.notes)"></div>
-            <div v-else-if="!floatingReference.canJump" class="float-note-preview">{{ displayLawNotes(floatingReference.notes) }}</div>
-          </template>
+          <LawNotePreview v-if="floatingReference.notes" :notes="floatingReference.notes" :legacy-rich="floatingReference.canJump" class="float-note-preview" />
           <button v-if="floatingReference.canJump" @click="selectClause(floatingReference); floatingReference = null" class="btn-jump-main" :style="{ background: CONFIG.primaryColor }">詳細內容與編輯 ➔</button>
           <button v-else @click="floatingReference = null" class="btn-jump-main" style="background: #94a3b8">關閉視窗</button>
         </div>
@@ -583,18 +498,6 @@ const clearAll = async () => { if (!confirm('確定清空？')) return; await su
 .save-success-tag { font-size: 13px; color: #10b981; font-weight: bold; animation: fadeIn 0.2s; }
 .btn-save-manual { background: #10b981; color: white; border: none; padding: 8px 16px; border-radius: 8px; font-weight: bold; cursor: pointer; transition: 0.2s;}
 .btn-save-manual:hover { background: #059669; transform: translateY(-1px); }
-
-/* 🌟 富文本區塊樣式 */
-.rich-textarea { min-height: 150px; overflow-y: auto; padding: 15px; border: 1px solid #e2e8f0; border-radius: 12px; font-family: inherit; font-size: 15px; line-height: 1.6; outline: none; background: #fffbeb; white-space: pre-wrap; word-break: break-word;}
-.rich-textarea:empty:before { content: attr(placeholder); color: #94a3b8; pointer-events: none; }
-.personal-note-wrapper { margin-bottom: 20px; background: #f8fafc; padding: 15px; border-radius: 12px; border: 1px solid #e2e8f0;}
-.note-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
-.note-badge { background: var(--primary); color: white; padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: bold; }
-.btn-remove-note { background: #fee2e2; color: #ef4444; border: 1px solid #fca5a5; padding: 4px 10px; border-radius: 6px; cursor: pointer; font-size: 12px; font-weight: bold; transition: 0.2s;}
-.btn-remove-note:hover { background: #fecaca; }
-.personal-bg { background: var(--bg-light); border-color: #fda4af; min-height: 150px;}
-.btn-add-note { display: block; width: 100%; padding: 12px; background: var(--bg-light); color: var(--primary); border: 2px dashed #fda4af; border-radius: 10px; font-weight: bold; font-size: 15px; cursor: pointer; transition: 0.2s; margin-bottom: 20px;}
-.btn-add-note:hover { background: var(--bg-active); }
 
 .url-section-title { font-size: 16px; color: #475569; margin: 0 0 15px 0; border-top: 1px solid #f1f5f9; padding-top: 20px;}
 .url-card { display: flex; justify-content: space-between; align-items: center; background: #f8fafc; padding: 10px 15px; border-radius: 8px; border: 1px solid #e2e8f0; margin-bottom: 8px;}
