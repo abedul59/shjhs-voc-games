@@ -13,6 +13,6 @@ const entries = computed(() => readLawNotes(props.notes, props.legacyRich));
 </template>
 
 <style scoped>
-.law-note-preview { min-width: 0; overflow: auto; }
+.law-note-preview { min-width: 0; }
 .law-note-preview > div + div { border-top: 1px dashed #cbd5e1; margin-top: 12px; padding-top: 12px; }
 </style>

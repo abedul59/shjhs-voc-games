@@ -74,7 +74,7 @@ function removeNote(index) {
       <div class="law-note-heading">
         <span :id="`${inputId(entry)}-label`" @click="focusNote(entry)">筆記 {{ index + 1 }}</span>
         <button
-          v-if="entries.length > 1 || entry.text"
+          v-if="entries.length > 1 || entry.html"
           type="button"
           class="remove-note"
           :aria-label="`移除筆記 ${index + 1}`"
@@ -100,21 +100,15 @@ function removeNote(index) {
 </template>
 
 <style scoped>
-.law-notes-editor { display: grid; gap: 14px; margin-bottom: 20px; }
+.law-notes-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-bottom: 20px; }
 .law-note { min-width: 0; }
-.law-note-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; min-height: 32px; }
+.law-note-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; min-height: 2.75rem; }
 .law-note-heading span { color: #334155; font-size: 14px; font-weight: 700; }
-.law-note-input { display: block; box-sizing: border-box; width: 100%; min-height: 9rem; overflow: auto; padding: 12px 14px; border: 1px solid #d9e1eb; border-radius: 10px; background: #fffbeb; color: #1e293b; font: inherit; font-size: 15px; line-height: 1.6; resize: vertical; }
+.law-note-input { display: block; box-sizing: border-box; width: 100%; min-height: 9rem; overflow: auto; padding: 12px 14px; border: 1px solid #d9e1eb; border-radius: 10px; background: #fffbeb; color: #1e293b; font: inherit; font-size: 1rem; line-height: 1.75; resize: vertical; }
 .law-note-input:empty::before { content: attr(data-placeholder); color: #64748b; pointer-events: none; }
-.add-note, .remove-note { border-radius: 7px; padding: 6px 12px; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+.add-note, .remove-note { min-block-size: 2.75rem; border-radius: 7px; padding: 6px 12px; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
 .add-note { justify-self: start; color: #3730a3; background: #eef2ff; border: 1px solid #c7d2fe; }
 .remove-note { color: #9f1239; background: #fff1f2; border: 1px solid #fecdd3; }
 </style>
 
-<style>
-.law-note-content { white-space: pre-wrap; overflow-wrap: anywhere; }
-.law-note-content :is(ol, ul) { padding-inline-start: 2em; }
-.law-note-content table { border-collapse: collapse; max-width: 100%; }
-.law-note-content :is(th, td) { border: 1px solid #cbd5e1; padding: 0.3em 0.55em; }
-.law-note-content a { text-decoration: underline; }
-</style>
+<style src="../../assets/css/law-reader.css"></style>
