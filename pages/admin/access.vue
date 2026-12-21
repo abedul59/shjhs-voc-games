@@ -1,4 +1,5 @@
 <script setup>
+import { readSentenceOrderSettings, sentenceOrderFields, SENTENCE_ORDER_SETTINGS_PREFIX, validSentenceOrderSettings, writeSentenceOrderSettings } from '~/lib/sentence-order';
 import { MAX_BRICK_PENALTY_SECONDS, readSentenceBlockSettings, writeSentenceBlockSettings, SENTENCE_BLOCK_SETTINGS_PREFIX } from '~/lib/sentence-block-settings';
 import { KEEP_GAME_CHOICE_ORDER } from '~/lib/game-choice-order';
 definePageMeta({ middleware: 'auth' });
@@ -44,8 +45,9 @@ const shuffleGameOptions = computed({
   }
 });
 const sentenceBlockModes = [{ id: 'classic', label: '經典 4×4' }, { id: 'adaptive', label: '單字魔法書' }, { id: 'bricks', label: '消去三磚' }];
+const sentenceOrderSettings = ref(readSentenceOrderSettings([]));
 const sentenceBlockSettings = ref(readSentenceBlockSettings([]));
-const visibleLockedUnits = computed(() => settings.value.locked_units.filter(item => !String(item).startsWith('@vocabulary-catalog:') && !String(item).startsWith('@grammar-version-menu:') && item !== GRADE7_SCHOOL_ID_ONLY && item !== KEEP_GAME_CHOICE_ORDER && !String(item).startsWith(SENTENCE_BLOCK_SETTINGS_PREFIX)));
+const visibleLockedUnits = computed(() => settings.value.locked_units.filter(item => !String(item).startsWith('@vocabulary-catalog:') && !String(item).startsWith('@grammar-version-menu:') && item !== GRADE7_SCHOOL_ID_ONLY && item !== KEEP_GAME_CHOICE_ORDER && !String(item).startsWith(SENTENCE_BLOCK_SETTINGS_PREFIX) && !String(item).startsWith(SENTENCE_ORDER_SETTINGS_PREFIX)));
 const selVer = ref(''); const selVol = ref(''); const selUnit = ref('');
 
 const gamesList = GAME_ACCESS_CATALOG;
@@ -240,6 +242,7 @@ onMounted(async () => {
       : { error: true };
     studentNumberSchemaAvailable.value = hasSetting && !schoolIdError;
     settings.value.disabled_games = s.disabled_games || []; settings.value.locked_units = s.locked_units || [];
+    sentenceOrderSettings.value = readSentenceOrderSettings(s.locked_units);
     sentenceBlockSettings.value = readSentenceBlockSettings(s.locked_units, s.match_penalty_points ?? 5);
     settings.value.restrict_play_time = s.restrict_play_time || false; settings.value.allow_play_days = s.allow_play_days || [1,2,3,4,5];
     settings.value.allow_play_start = s.allow_play_start ? s.allow_play_start.substring(0,5) : '08:00'; settings.value.allow_play_end = s.allow_play_end ? s.allow_play_end.substring(0,5) : '17:00';
@@ -285,6 +288,12 @@ const saveSettings = async () => {
     isSaving.value = false;
     return;
   }
+  if (!validSentenceOrderSettings(sentenceOrderSettings.value)) {
+    alert('單字例句排列組合的評分欄位須為標示範圍內的整數。');
+    isSaving.value = false;
+    return;
+  }
+  settings.value.locked_units = writeSentenceOrderSettings(settings.value.locked_units, sentenceOrderSettings.value);
   settings.value.locked_units = writeSentenceBlockSettings(settings.value.locked_units, sentenceBlockSettings.value);
   settings.value.locked_units = writeVocabularyCatalog(settings.value.locked_units, vocabularyCatalog.value);
   if (!settings.value.student_number_login_enabled) grade7SchoolOnlyDraft.value = false;
@@ -492,6 +501,16 @@ const saveStudentAccess = async () => {
             <label><input v-model="sentenceBlockSettings[mode.id].speak" type="checkbox"> 配對成功朗讀例句</label>
           </fieldset>
           <p>修改後請儲存全域設定。</p>
+        </div>
+        <div class="admin-card">
+          <h3>單字例句排列組合</h3>
+          <fieldset>
+            <legend>每題評分</legend>
+            <label v-for="field in sentenceOrderFields" :key="field.key">{{ field.label }}
+              <input v-model.number="sentenceOrderSettings[field.key]" type="number" :min="field.min" :max="field.max" step="1">
+            </label>
+          </fieldset>
+          <p>超過滿分秒數即開始扣分。中文提示每題只扣一次，總分取各題平均。修改後請儲存全域設定。</p>
         </div>
         <div class="admin-card">
           <h3>選擇題選項順序</h3>

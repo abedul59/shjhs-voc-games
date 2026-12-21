@@ -31,6 +31,7 @@ watch(selectedVolume, (val) => { if (typeof window !== 'undefined') localStorage
 watch(selectedUnit, (val) => { if (typeof window !== 'undefined') localStorage.setItem('shjhs_selectedUnit', val || ''); });
 
 const gameDict = {
+  sentenceOrder: { name: '🔤 單字例句排列組合', path: '/game-sentence-order', class: '' },
   classMoles: { name: '🐹 全班打地鼠', path: '/class-moles', class: '' },
   classSpell: { name: '✦ 全班解咒', path: '/class-spell', class: '' },
   sentenceBlocks: { name: '🧩 方塊消消樂 改', path: '/game-sentence-blocks', class: '' },

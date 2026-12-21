@@ -140,6 +140,14 @@ const deleteAllFiltered = async () => {
   }
 };
 
+const answerLabels = ['A', 'B', 'C', 'D'];
+const answerLetter = value => answerLabels[Number(value) - 1] || '';
+const parseGrammarAnswer = value => {
+  const match = String(value ?? '').normalize('NFKC').trim().toUpperCase().match(/^\(?\s*([A-D1-4])\s*\)?$/);
+  if (!match) return null;
+  return answerLabels.includes(match[1]) ? answerLabels.indexOf(match[1]) + 1 : Number(match[1]);
+};
+
 // 🌟 匯出 CSV 功能
 const handleExportCsv = () => {
   // 可以選擇匯出「全部」或「目前篩選」，這裡預設匯出「全部」，若要改為篩選結果請將 questions 改為 filteredQuestions
@@ -152,11 +160,11 @@ const handleExportCsv = () => {
     "冊數": q.volume,
     "單元": q.unit,
     "題目": q.question_text,
-    "選項1": q.option_1,
-    "選項2": q.option_2,
-    "選項3": q.option_3,
-    "選項4": q.option_4,
-    "答案": q.answer
+    "選項(A)": q.option_1,
+    "選項(B)": q.option_2,
+    "選項(C)": q.option_3,
+    "選項(D)": q.option_4,
+    "答案": answerLetter(q.answer)
   }));
 
   // 使用 PapaParse 轉回 CSV，自動處理引號包覆，避免逗號切斷
@@ -184,8 +192,8 @@ const handleImportCsv = (event) => {
       const formatted = results.data.map(row => ({
         version: row['版本'], volume: row['冊數'], unit: row['單元'],
         question_text: row['題目'], 
-        option_1: row['選項1'], option_2: row['選項2'], option_3: row['選項3'], option_4: row['選項4'],
-        answer: parseInt(row['答案'])
+        option_1: row['選項(A)'] ?? row['選項A'] ?? row['選項1'], option_2: row['選項(B)'] ?? row['選項B'] ?? row['選項2'], option_3: row['選項(C)'] ?? row['選項C'] ?? row['選項3'], option_4: row['選項(D)'] ?? row['選項D'] ?? row['選項4'],
+        answer: parseGrammarAnswer(row['答案'])
       })).filter(r => isJuniorGrammarVersion(r.version, r.volume) && r.question_text && r.answer);
 
       if (formatted.length > 0) {
@@ -309,12 +317,12 @@ const deleteQ = async (id) => {
             <td class="badge-cell"><span class="badge">{{ q.version }} {{ q.volume }}-{{ q.unit }}</span></td>
             <td class="q-cell">{{ q.question_text }}</td>
             <td class="opt-cell">
-              <div :class="{'correct-opt': q.answer === 1}">(1) {{ q.option_1 }}</div>
-              <div :class="{'correct-opt': q.answer === 2}">(2) {{ q.option_2 }}</div>
-              <div :class="{'correct-opt': q.answer === 3}">(3) {{ q.option_3 }}</div>
-              <div :class="{'correct-opt': q.answer === 4}">(4) {{ q.option_4 }}</div>
+              <div :class="{'correct-opt': q.answer === 1}">(A) {{ q.option_1 }}</div>
+              <div :class="{'correct-opt': q.answer === 2}">(B) {{ q.option_2 }}</div>
+              <div :class="{'correct-opt': q.answer === 3}">(C) {{ q.option_3 }}</div>
+              <div :class="{'correct-opt': q.answer === 4}">(D) {{ q.option_4 }}</div>
             </td>
-            <td class="ans-cell">{{ q.answer }}</td>
+            <td class="ans-cell">{{ answerLetter(q.answer) || '—' }}</td>
             <td class="action-cell">
               <button @click="openEdit(q)" class="edit-btn" title="編輯">✏️</button>
               <button @click="deleteQ(q.id)" class="del-btn" title="刪除單題">🗑️</button>
@@ -341,15 +349,15 @@ const deleteQ = async (id) => {
         </div>
 
         <div class="opt-grid">
-          <div class="form-group"><label>選項 1</label><input v-model="editingQ.option_1" class="retro-input"></div>
-          <div class="form-group"><label>選項 2</label><input v-model="editingQ.option_2" class="retro-input"></div>
-          <div class="form-group"><label>選項 3</label><input v-model="editingQ.option_3" class="retro-input"></div>
-          <div class="form-group"><label>選項 4</label><input v-model="editingQ.option_4" class="retro-input"></div>
+          <div class="form-group"><label>選項 (A)</label><input v-model="editingQ.option_1" class="retro-input"></div>
+          <div class="form-group"><label>選項 (B)</label><input v-model="editingQ.option_2" class="retro-input"></div>
+          <div class="form-group"><label>選項 (C)</label><input v-model="editingQ.option_3" class="retro-input"></div>
+          <div class="form-group"><label>選項 (D)</label><input v-model="editingQ.option_4" class="retro-input"></div>
         </div>
         
         <div class="form-group ans-group">
-          <label>正確答案 (1-4)：</label>
-          <input type="number" v-model="editingQ.answer" class="retro-input ans-input" min="1" max="4">
+          <label for="grammar-answer">正確答案</label>
+          <select id="grammar-answer" v-model.number="editingQ.answer" class="retro-input ans-input"><option v-for="(label,index) in answerLabels" :key="label" :value="index + 1">({{ label }})</option></select>
         </div>
 
         <div class="modal-actions">
