@@ -872,14 +872,21 @@ onUnmounted(() => {
 .vocabulary-book.sentence-playing {
   --sentence-size: clamp(1rem, 1.55vw, 1.2rem);
   --board-gap: 8px;
-  max-width: 1100px;
   grid-template-columns: clamp(128px, 14vw, 152px) minmax(0, 1fr);
+}
+
+@media (min-width: 701px) {
+  .vocabulary-book.sentence-playing {
+    --sentence-size: clamp(1.0625rem, 1.55vw, 1.375rem);
+    max-width: clamp(1100px, 90vw, 1320px);
+    padding-block-start: clamp(10px, 3.5dvh, 34px);
+  }
 }
 
 .vocabulary-book .adaptive-board .card-group { padding: clamp(.65rem, 1.25vw, .95rem); }
 
 .sentence-mode.vocabulary-book .adaptive-board .card-grid {
-  grid-auto-rows: minmax(clamp(52px, 8dvh, 68px), 1fr);
+  grid-auto-rows: minmax(clamp(52px, 15dvh, 144px), 1fr);
 }
 
 .sentence-mode.vocabulary-book .adaptive-board .card:is(.zh-card, .en-card) {
