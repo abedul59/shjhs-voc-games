@@ -2,6 +2,7 @@
 definePageMeta({ middleware: 'auth' });
 import { ref, onMounted, computed } from 'vue';
 import { rankDuels } from '~/lib/monopoly-duel';
+import { BLOCK_MODE_FILTERS, blockModeLabel, isBlockGame, matchesBlockMode } from '~/lib/block-match-report';
 import { loadVocabularyMenu } from '~/lib/vocabulary-menu';
 import { vocabularyVersionLabel } from '~/lib/vocabulary-version-names';
 
@@ -20,6 +21,7 @@ const classesList = ref([]);
 
 const selectedGameType = ref('單字方塊消消樂'); 
 const identityMode = ref('student'); 
+const selectedBlockMode = ref('');
 const selectedClass = ref('ALL');
 const { options: specialClasses, load: loadSpecialClasses, members: specialClassMembers } =
   useSpecialClassOptions(() => authCookie.value?.classes || [], () => isAdminCookie.value === 'superadmin' || isAdminCookie.value === true || authCookie.value?.classes?.includes('ALL'));
@@ -107,6 +109,7 @@ const fetchLeaderboard = async () => {
 
   if (data) {
     const filteredData = data.filter(r => {
+      if (isBlockGame(selectedGameType.value) && !matchesBlockMode(r, selectedBlockMode.value)) return false;
       const isAnonRecord = r.student_id.startsWith('anon_');
       if (identityMode.value === 'student' && !isInSelectedClass(studentsMap.value[r.student_id])) return false;
       return identityMode.value === 'student' ? !isAnonRecord : isAnonRecord;
@@ -316,6 +319,9 @@ const changeClassFilter = async () => {
             <option value="ALL">🌟 全校排名</option>
             <option v-for="c in classesList" :key="c" :value="c">班級：{{ c }}</option><option v-for="group in specialClasses" :key="group.value" :value="group.value">{{ group.label }}</option>
         </select>
+        <select v-if="isBlockGame(selectedGameType)" v-model="selectedBlockMode" @change="fetchLeaderboard" class="retro-input" aria-label="遊戲模式">
+          <option v-for="mode in BLOCK_MODE_FILTERS" :key="mode.value" :value="mode.value">{{ mode.label }}</option>
+        </select>
         <template v-if="!['動詞變化大師', '動詞對戰大師', ...verbMonopolyTypes].includes(selectedGameType)">
           <select v-model="selectedVersion" @change="onVersionChange" class="retro-input"><option value="" disabled>版本...</option><option v-for="v in availableVersions" :key="v" :value="v">{{ vocabularyVersionLabel(v) }}</option></select>
           <select v-model="selectedVolume" @change="onVolumeChange" class="retro-input" :disabled="!selectedVersion"><option value="" disabled>冊數...</option><option v-for="vol in availableVolumes" :key="vol" :value="vol">{{ vol }}</option></select>
@@ -353,6 +359,7 @@ const changeClassFilter = async () => {
           </details>
           <div style="margin-top: 5px;">
             <span class="attempt-badge" v-if="!pvpGames.includes(selectedGameType) && selectedGameType !== '單字俄羅斯方塊'">第 {{ record.attempt_number || 1 }} 次</span>
+            <span class="mode-badge" v-if="isBlockGame(selectedGameType)">{{ blockModeLabel(record) }}</span>
             <span class="mode-badge" v-if="selectedGameType === '動詞變化大師'">🎯 {{ record.unit_played === '動詞變化總表' ? '經典模式' : record.unit_played }}</span>
           </div>
         </div>

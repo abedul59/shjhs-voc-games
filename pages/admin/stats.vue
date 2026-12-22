@@ -2,6 +2,7 @@
 definePageMeta({ middleware: 'auth' });
 import { ref, onMounted, computed } from 'vue';
 import { isEnglishVocabularyStat } from '~/lib/english-word-stat';
+import { BLOCK_MODE_FILTERS, isBlockGame, matchesBlockMode } from '~/lib/block-match-report';
 import { loadVocabularyMenu } from '~/lib/vocabulary-menu';
 import { vocabularyVersionLabel } from '~/lib/vocabulary-version-names';
 
@@ -19,6 +20,7 @@ const studentsMap = ref({});
 const classesList = ref([]);
 
 const selectedGameType = ref('單字方塊消消樂'); 
+const selectedBlockMode = ref('');
 const selectedClass = ref('ALL');
 const { options: specialClasses, load: loadSpecialClasses, members: specialClassMembers } =
   useSpecialClassOptions(() => authCookie.value?.classes || [], () => isAdminCookie.value === 'superadmin' || isAdminCookie.value === true || authCookie.value?.classes?.includes('ALL'));
@@ -105,6 +107,7 @@ const fetchStats = async () => {
 
   if (data) {
     const filteredData = data.filter(r => {
+      if (isBlockGame(selectedGameType.value) && !matchesBlockMode(r, selectedBlockMode.value)) return false;
       if (r.student_id.startsWith('anon_')) return false; 
       if (!isInSelectedClass(studentsMap.value[r.student_id])) return false;
       return true;
@@ -249,6 +252,9 @@ const changeClassFilter = async () => {
         <select v-model="selectedClass" @change="changeClassFilter" class="retro-input class-select">
             <option value="ALL">🌟 全校資料 (實名)</option>
             <option v-for="c in classesList" :key="c" :value="c">班級：{{ c }}</option><option v-for="group in specialClasses" :key="group.value" :value="group.value">{{ group.label }}</option>
+        </select>
+        <select v-if="isBlockGame(selectedGameType)" v-model="selectedBlockMode" @change="fetchStats" class="retro-input" aria-label="遊戲模式">
+          <option v-for="mode in BLOCK_MODE_FILTERS" :key="mode.value" :value="mode.value">{{ mode.label }}</option>
         </select>
         <template v-if="!verbMonopolyTypes.includes(selectedGameType)">
           <select v-model="selectedVersion" @change="onVersionChange" class="retro-input"><option value="" disabled>版本...</option><option v-for="v in availableVersions" :key="v" :value="v">{{ vocabularyVersionLabel(v) }}</option></select>

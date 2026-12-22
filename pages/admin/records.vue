@@ -1,11 +1,17 @@
 <script setup>
-import { ref, onMounted, computed } from 'vue';
+import { ref, onMounted, computed, watch } from 'vue';
 import Papa from 'papaparse';
+import BlockRecordReport from '~/components/admin/BlockRecordReport.vue';
+import { VOCABULARY_BLOCK_GAME, blockDateBounds, blockModeLabel, dateInputValue, filterBlockRecords, isBlockGame, loadAllPages } from '~/lib/block-match-report';
 
 definePageMeta({ middleware: 'auth' });
 const supabase = useSupabaseClient();
 const records = ref([]);
-const isLoading = ref(true);
+const isLoadingAll = ref(true);
+const isAdminCookie = useCookie('isAdmin');
+const authCookie = useCookie('teacher_auth');
+const { options: specialClasses, load: loadSpecialClasses, members: specialClassMembers } =
+  useSpecialClassOptions(() => authCookie.value?.classes || [], () => isAdminCookie.value === 'superadmin' || isAdminCookie.value === true || authCookie.value?.classes?.includes('ALL'));
 
 const selectedGameType = ref('單字方塊消消樂'); 
 const verbMonopolyTypes = ['動詞變化大富翁（八年級）', '動詞變化大富翁（九年級）'];
@@ -56,47 +62,121 @@ const formatIntervals = (jsonObj) => {
     .sort((a, b) => b.time - a.time);
 };
 
-const fetchRecords = async () => {
-  isLoading.value = true;
+const studentMap = ref({});
+const decorateRecord = record => {
+  const stu = studentMap.value[record.student_id] || {};
+  const isAnon = record.student_id.startsWith('anon_');
+  return {
+    ...record,
+    student_row_id: stu.id,
+    real_name: isAnon ? `匿名 (${record.student_id.split('_')[1]?.substring(0,4)})` : (stu.real_name || '未知'),
+    class_name: isAnon ? '無' : (stu.class_name || '未知'),
+    seat_number: isAnon ? '-' : (stu.seat_number || '-'),
+    school: isAnon ? '無' : (stu.school || '未知'),
+    school_student_id: isAnon ? '' : (stu.school_student_id || ''),
+    short_device: parseDevice(record.device_info),
+    formatted_datetime: formatDateTime(record.played_at),
+    speaking_details: parseSpeakingDetails(record.correct_words),
+    isAnonRecord: isAnon
+  };
+};
+
+const fetchAllRecords = async () => {
+  isLoadingAll.value = true;
   const { data: gameData } = await supabase.from('game_records').select('*').order('played_at', { ascending: false }).limit(10000);
-  let { data: studentData, error: studentError } = await supabase.from('students').select('student_id, school_student_id, real_name, class_name, seat_number, school').limit(10000);
+  let { data: studentData, error: studentError } = await supabase.from('students').select('id, student_id, school_student_id, real_name, class_name, seat_number, school').limit(10000);
   if (studentError) {
     // 舊資料庫尚未增設正式學號欄位時，仍可檢視既有遊戲紀錄。
-    ({ data: studentData } = await supabase.from('students').select('student_id, real_name, class_name, seat_number, school').limit(10000));
+    ({ data: studentData } = await supabase.from('students').select('id, student_id, real_name, class_name, seat_number, school').limit(10000));
   }
 
   if (gameData && studentData) {
-    const studentMap = {};
-    studentData.forEach(stu => studentMap[stu.student_id] = stu);
-    records.value = gameData.map(record => {
-      const stu = studentMap[record.student_id] || {};
-      const isAnon = record.student_id.startsWith('anon_');
-      return {
-        ...record,
-        real_name: isAnon ? `匿名 (${record.student_id.split('_')[1]?.substring(0,4)})` : (stu.real_name || '未知'),
-        class_name: isAnon ? '無' : (stu.class_name || '未知'),
-        seat_number: isAnon ? '-' : (stu.seat_number || '-'),
-        school: isAnon ? '無' : (stu.school || '未知'),
-        school_student_id: isAnon ? '' : (stu.school_student_id || ''),
-        short_device: parseDevice(record.device_info),
-        formatted_datetime: formatDateTime(record.played_at),
-        speaking_details: parseSpeakingDetails(record.correct_words),
-        isAnonRecord: isAnon
-      };
-    });
+    studentMap.value = Object.fromEntries(studentData.map(stu => [stu.student_id, stu]));
+    records.value = gameData.map(decorateRecord);
   }
-  isLoading.value = false;
+  isLoadingAll.value = false;
 };
 
-onMounted(fetchRecords);
+// 兩款方塊消消樂各自完整讀取，不受上方跨遊戲筆數上限影響。
+const PAGE_ROWS = 200;
+const rawBlockRecords = ref([]);
+const isLoadingBlocks = ref(false);
+const blockError = ref('');
+const classError = ref('');
+const visibleRows = ref(PAGE_ROWS);
+const blockFilters = ref({ mode: '', className: 'ALL', version: '', volume: '', unit: '', from: dateInputValue(29), to: '', sort: 'newest' });
+const specialMemberIds = ref(new Set());
+const showingBlocks = computed(() => isBlockGame(selectedGameType.value));
+const isLoading = computed(() => isLoadingAll.value || (showingBlocks.value && isLoadingBlocks.value));
+let blockRequest = 0;
+
+const fetchBlockRecords = async () => {
+  const request = ++blockRequest;
+  const isCurrent = () => request === blockRequest;
+  rawBlockRecords.value = [];
+  blockError.value = '';
+  if (!showingBlocks.value) { isLoadingBlocks.value = false; return; }
+  isLoadingBlocks.value = true;
+  const gameType = selectedGameType.value;
+  const { start, end } = blockDateBounds(blockFilters.value.from, blockFilters.value.to);
+  try {
+    const rows = await loadAllPages(() => {
+      let query = supabase.from('game_records').select('*');
+      query = gameType === VOCABULARY_BLOCK_GAME
+        ? query.or('game_type.eq.單字方塊消消樂,game_type.is.null') : query.eq('game_type', gameType);
+      if (start) query = query.gte('played_at', start);
+      if (end) query = query.lt('played_at', end);
+      return query.order('played_at', { ascending: false }).order('id', { ascending: false });
+    }, isCurrent);
+    if (isCurrent()) rawBlockRecords.value = rows;
+  } catch (error) {
+    console.error('方塊消消樂紀錄讀取失敗', error);
+    if (isCurrent()) blockError.value = '紀錄讀取失敗，請重新整理或縮小日期範圍。';
+  } finally {
+    if (isCurrent()) isLoadingBlocks.value = false;
+  }
+};
+
+const fetchRecords = () => Promise.all([fetchAllRecords(), fetchBlockRecords()]);
+const identityBlockRecords = computed(() => rawBlockRecords.value.map(decorateRecord)
+  .filter(record => record.isAnonRecord === (identityMode.value === 'anon')));
+const classOptions = computed(() => [
+  ...[...new Set(Object.values(studentMap.value).map(student => student.class_name).filter(Boolean))].sort()
+    .map(name => ({ value: name, label: name })),
+  ...specialClasses.value
+]);
+const isInBlockClass = record => {
+  const key = blockFilters.value.className;
+  if (key === 'ALL' || identityMode.value === 'anon') return true;
+  return key.startsWith('SPECIAL:') ? specialMemberIds.value.has(record.student_row_id) : record.class_name === key;
+};
+
+watch([selectedGameType, () => blockFilters.value.from, () => blockFilters.value.to], fetchBlockRecords);
+watch(selectedGameType, () => { blockFilters.value = { ...blockFilters.value, version: '', volume: '', unit: '' }; });
+watch([selectedGameType, identityMode, blockFilters], () => { visibleRows.value = PAGE_ROWS; });
+watch(() => blockFilters.value.className, async key => {
+  specialMemberIds.value = new Set();
+  classError.value = '';
+  if (!key.startsWith('SPECIAL:')) return;
+  try {
+    const ids = await specialClassMembers(key);
+    if (key === blockFilters.value.className) specialMemberIds.value = new Set(ids);
+  } catch (error) {
+    if (key === blockFilters.value.className) classError.value = error.message || '讀取特殊班級失敗。';
+  }
+});
+
+onMounted(() => { fetchRecords(); loadSpecialClasses(); });
 
 const filteredRecords = computed(() => {
+  if (showingBlocks.value) return filterBlockRecords(identityBlockRecords.value, blockFilters.value, isInBlockClass);
   return records.value.filter(r => {
     const type = r.game_type || '單字方塊消消樂';
     const identityMatch = identityMode.value === 'student' ? !r.isAnonRecord : r.isAnonRecord;
     return type === selectedGameType.value && identityMatch;
   });
 });
+const displayedRecords = computed(() => showingBlocks.value ? filteredRecords.value.slice(0, visibleRows.value) : filteredRecords.value);
 
 const openStudentHistory = (studentId) => {
   const history = filteredRecords.value.filter(r => r.student_id === studentId);
@@ -135,7 +215,7 @@ const exportToCSV = () => {
   const exportData = filteredRecords.value.map(r => {
     const row = {
       '測驗時間': r.formatted_datetime, '學校': r.school, '班級': r.class_name, '座號': r.seat_number, '正式學號': r.school_student_id, '遊戲紀錄識別碼': r.student_id, '姓名': r.real_name,
-      '遊戲模式': r.game_type || '單字方塊消消樂', '教科書版本': r.version, '冊數': r.volume, '單元(課)': r.unit_played,
+      '遊戲模式': r.game_type || '單字方塊消消樂', ...(showingBlocks.value ? { '玩法': blockModeLabel(r) } : {}), '教科書版本': r.version, '冊數': r.volume, '單元(課)': r.unit_played,
       '總分': r.score, '滿分': r.speaking_details?.totalMaxScore || '', '耗時(秒)': r.time_taken_seconds, '錯漏字數': r.mistakes,
       '錯漏字': r.wrong_words || '無', '熟練單字(對)': r.speaking_details ? '' : (r.correct_words || '無'),
       'IP位址': r.ip_address || '無紀錄', '設備ID與資訊': r.device_info || '無紀錄'
@@ -256,13 +336,15 @@ const exportToCSV = () => {
     <p v-if="selectedGameType === '單字鐵路旅遊高手'">🚂 每局結束儲存經營分與逐題對錯單字；點學生姓名可查看明細並匯出 CSV。</p>
     <p v-if="selectedGameType === '英語口說學霸'">🗣️ 每句滿分 100 分、每字平均配分；後台分別顯示三句得分、辨識文字、正確字數、漏字與多餘字，亦可匯出 CSV。</p>
     <p v-if="verbMonopolyTypes.includes(selectedGameType)">🏘️ 分數為本局結算現金；點學生姓名可查看每局對錯動詞，也可匯出 CSV。</p>
+    <BlockRecordReport v-if="showingBlocks" v-model:filters="blockFilters" :records="identityBlockRecords" :filtered-records="filteredRecords" :classes="classOptions" :loading="isLoading" />
+    <p v-if="showingBlocks && (blockError || classError)" class="block-error" role="alert">{{ blockError || classError }}</p>
     <div class="table-container retro-element">
       <p v-if="isLoading" class="loading-msg">⏳ 讀取中...</p>
       <table v-else class="retro-table">
         <thead><tr><th>時間</th><th>班級</th><th>姓名</th><th>進度 (版本/冊數/單元)</th><th>成績</th><th>設備</th><th>操作</th></tr></thead>
         <tbody>
           <tr v-if="filteredRecords.length === 0"><td colspan="7" class="empty-msg">沒有符合的紀錄。</td></tr>
-          <tr v-for="record in filteredRecords" :key="record.id">
+          <tr v-for="record in displayedRecords" :key="record.id">
             <td class="time-col">{{ record.formatted_datetime }}</td>
             <td>{{ record.class_name }}</td>
             <td><button class="student-name-link" @click="openStudentHistory(record.student_id)">🔍 <strong>{{ record.real_name }}</strong></button></td>
@@ -270,6 +352,7 @@ const exportToCSV = () => {
               <span v-if="record.version" class="tag">{{ record.version }}</span>
               <span class="tag volume-tag" v-if="record.volume">{{ record.volume }}</span>
               <br><strong>{{ record.unit_played }}</strong>
+              <span v-if="showingBlocks" class="tag mode-tag">{{ blockModeLabel(record) }}</span>
             </td>
             <td>
               <span class="score-text">{{ record.score }}分</span> ({{ record.time_taken_seconds }}s)
@@ -289,6 +372,7 @@ const exportToCSV = () => {
           </tr>
         </tbody>
       </table>
+      <button v-if="!isLoading && displayedRecords.length < filteredRecords.length" type="button" class="retro-btn more-btn" @click="visibleRows += PAGE_ROWS">顯示更多（{{ displayedRecords.length }}／{{ filteredRecords.length }} 筆）</button>
     </div>
 
     <div v-if="showStudentModal && selectedStudent" class="modal-overlay">
@@ -299,7 +383,7 @@ const exportToCSV = () => {
           <div class="history-list">
             <div class="history-item" v-for="item in selectedStudent.history" :key="item.id">
               <div class="hi-header">
-                <strong>{{ verbMonopolyTypes.includes(item.game_type) ? item.unit_played : `${item.version} - ${item.volume || '未記錄冊數'} - ${item.unit_played}` }}</strong>
+                <strong>{{ verbMonopolyTypes.includes(item.game_type) ? item.unit_played : `${item.version} - ${item.volume || '未記錄冊數'} - ${item.unit_played}` }}<span v-if="showingBlocks">｜{{ blockModeLabel(item) }}</span></strong>
                 <span>{{ item.formatted_datetime }}</span>
               </div>
               <div class="hi-body"><span class="hi-score">{{ item.score }} 分</span><span class="hi-details">花費 {{ item.time_taken_seconds }} 秒 | 錯 {{ item.mistakes }} 次</span></div>
@@ -370,6 +454,9 @@ const exportToCSV = () => {
 .mistake-text { color: var(--danger-color); font-weight: bold; }
 .tag { background: var(--info-bg); padding: 2px 6px; border: 1px solid var(--border-color); border-radius: 4px; font-size: 0.8rem; font-weight: bold; margin-right: 4px; }
 .volume-tag { background: var(--success-bg); color: var(--success-color); border-color: var(--success-color); }
+.mode-tag { margin-left: 6px; }
+.more-btn { display: block; margin: 15px auto; }
+.block-error { color: var(--danger-color); font-weight: bold; }
 .action-btn { background: none; border: none; font-size: 1.3rem; cursor: pointer; }
 
 .student-name-link { background: var(--info-bg); border: var(--border-width) solid var(--border-color); border-radius: 6px; padding: 4px 8px; cursor: pointer; font-weight: bold; color: var(--text-main); transition: all 0.2s; }
