@@ -35,7 +35,8 @@ function flyAnswer() {
   flyingBrick = document.createElement('span');
   flyingBrick.className = 'flying-answer-brick';
   flyingBrick.textContent = props.question.gap.answer;
-  Object.assign(flyingBrick.style, { left: `${from.left}px`, top: `${from.top}px`, width: `${from.width}px`, height: `${from.height}px` });
+  const sourceFont = getComputedStyle(source);
+  Object.assign(flyingBrick.style, { left: `${from.left}px`, top: `${from.top}px`, width: `${from.width}px`, height: `${from.height}px`, fontSize: sourceFont.fontSize, fontFamily: sourceFont.fontFamily });
   document.body.append(flyingBrick);
   emit('launch');
   const x = to.left - from.left + (to.width - from.width) / 2;
@@ -74,7 +75,7 @@ onUnmounted(() => {
 <template>
   <li class="brick-question" :class="{ solved }">
     <div class="brick-prompt">
-      <p class="brick-sentence"><b>{{ number }}.</b> {{ question.gap.before }}<span ref="gap" class="brick-gap" :class="{ joined: solved }">{{ solved ? question.gap.answer : '＿＿＿' }}</span>{{ question.gap.after }}</p>
+      <p class="brick-sentence"><b>{{ number }}.</b> {{ question.gap.before }}<span ref="gap" class="brick-gap" :class="{ joined: solved }">{{ solved ? question.gap.answer : '_____' }}</span>{{ question.gap.after }}</p>
       <p class="brick-status" role="status">{{ message }}</p>
     </div>
     <div class="brick-options">
@@ -83,7 +84,7 @@ onUnmounted(() => {
           type="button" class="brick-option retro-element"
           :class="{ shattered: removed.has(index), departed: option.correct && (flying || solved) }"
           :disabled="removed.has(index) || flying || solved" @click="choose(option, index)">
-          <b>({{ 'ABCD'[index] }})</b> {{ option.text }}
+          <b>({{ 'ABCD'[index] }})</b><span>{{ option.text }}</span>
         </button>
         <span v-if="removed.has(index)" class="brick-fragments" aria-hidden="true">
           <i v-for="piece in 6" :key="piece" :style="{ '--angle': `${piece * 60}deg` }"></i>
@@ -96,7 +97,7 @@ onUnmounted(() => {
 <style scoped>
 .brick-question {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 46fr) minmax(0, 54fr);
   align-items: center;
   gap: clamp(4px, 1vw, 12px);
   padding: 4px clamp(4px, 1vw, 12px);
@@ -105,13 +106,15 @@ onUnmounted(() => {
   border-radius: 8px;
 }
 .brick-prompt { min-width: 0; }
-.brick-sentence { margin: 0; font-size: clamp(1rem, 1.45vw, 1.35rem); line-height: 1.25; white-space: pre-wrap; overflow-wrap: anywhere; }
+.brick-sentence { margin: 0; font: 650 var(--sentence-size, 1rem) / var(--sentence-line-height, 1.32) var(--sentence-font, system-ui); white-space: pre-wrap; overflow-wrap: anywhere; }
 .brick-sentence b { margin-right: .25rem; }
 .brick-gap { display: inline-block; min-width: 3.5ch; padding-inline: .2em; color: var(--primary-color); text-align: center; }
 .brick-gap.joined { color: var(--success-color); font-weight: 800; animation: merge-in 420ms ease-out; }
 .brick-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
 .brick-slot { display: grid; position: relative; min-width: 0; }
-.brick-option { min-width: 0; min-height: clamp(38px, calc((100dvh - 230px) / 8), 76px); padding: 3px; font-size: clamp(.86rem, 1.2vw, 1.12rem); border: 2px solid var(--border-color, #333); border-radius: 6px; background: var(--btn-primary-bg, #cfe4ff); color: var(--text-main, #20242a); cursor: pointer; overflow-wrap: anywhere; line-height: 1.1; }
+.brick-option { display: flex; align-items: center; justify-content: center; gap: .25em; min-width: 0; min-height: 44px; padding: 4px 6px; font: 750 var(--sentence-size, 1rem) / var(--sentence-line-height, 1.32) var(--sentence-font, system-ui); border: 2px solid var(--border-color, #333); border-radius: 6px; background: var(--btn-primary-bg, #cfe4ff); color: var(--text-main, #20242a); cursor: pointer; overflow-wrap: anywhere; }
+.brick-option b { flex: none; }
+.brick-option span { min-width: 0; }
 .brick-option.departed { visibility: hidden; }
 .brick-option.shattered { opacity: 0; animation: collapse-brick 250ms ease-out; }
 .brick-fragments { position: absolute; inset: 0; pointer-events: none; }
@@ -120,7 +123,7 @@ onUnmounted(() => {
   background: #f5a623; border: 1px solid #814207; opacity: 0;
   animation: scatter-brick 420ms ease-out;
 }
-.brick-status { margin: 2px 0 0; font-size: .75rem; line-height: 1.1; }
+.brick-status { margin: 2px 0 0; font-size: .875rem; line-height: 1.25; }
 .brick-status:empty { margin: 0; }
 @keyframes collapse-brick {
   from { opacity: 1; transform: scale(1.06); }
@@ -135,11 +138,9 @@ onUnmounted(() => {
   40% { transform: scale(1.15); }
   100% { transform: scale(1); box-shadow: 0 0 0 transparent; }
 }
-@media (max-width: 680px) {
-  .brick-question { padding-block: 3px; }
-  .brick-sentence { font-size: .9rem; }
-  .brick-options { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; }
-  .brick-option { min-height: 32px; font-size: .8rem; }
+@media (max-width: 700px) {
+  .brick-question { grid-template-columns: minmax(0, 1fr); gap: .45rem; padding: .5rem; }
+  .brick-options { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .35rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   .brick-option.shattered, .brick-fragments i, .brick-gap.joined { animation: none; }
