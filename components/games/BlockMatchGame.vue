@@ -5,6 +5,7 @@ import { ref, onMounted, onUnmounted, computed } from 'vue';
 import { readSentenceBlockSettings } from '~/lib/sentence-block-settings';
 import { useGameOptionOrder } from '~/composables/useGameOptionOrder';
 import { vocabularyBlockPairs, vocabularyBrickQuestions } from '~/lib/vocabulary-block-pairs';
+import { insertBlockRecord } from '~/lib/block-match-report';
 import SentenceBrickQuestion from './SentenceBrickQuestion.vue';
 import { SENTENCE_BLOCK_PAIRS, sentenceBlockPairs, sentenceBrickOptions } from '~/lib/sentence-block-pairs';
 
@@ -344,7 +345,7 @@ const finishGame = async () => {
 
       // 🌟 已移除舊版會引發崩潰的背景音樂切換程式碼
       // 🌟 統一使用 time_taken_seconds，避免資料庫欄位報錯
-      const { error } = await supabase.from('game_records').insert([{
+      const { error } = await insertBlockRecord(record => supabase.from('game_records').insert([record]), {
           student_id: currentStudent.value.id,
           version: route.query.version,
           volume: route.query.volume,
@@ -355,8 +356,9 @@ const finishGame = async () => {
           correct_words: Array.from(correctWords.value).join(','),
           wrong_words: Array.from(wrongWords.value).join(','),
           word_intervals: JSON.stringify(intervalsObj),
-          game_type: gameType
-      }]);
+          game_type: gameType,
+          play_mode: layout.value
+      });
 
       if (error) {
           console.error("寫入成績失敗：", error);
