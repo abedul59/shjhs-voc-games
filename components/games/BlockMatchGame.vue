@@ -386,7 +386,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="game-container" :class="{ 'sentence-mode': !classicVocabulary, 'sentence-playing': !classicVocabulary && layout && !isGameFinished, 'adaptive-mode': adaptive, 'brick-mode': brickMode && !isGameFinished }">
+  <div class="game-container" :class="{ 'sentence-mode': !classicVocabulary, 'sentence-playing': !classicVocabulary && layout && !isGameFinished, 'adaptive-mode': adaptive, 'vocabulary-book': adaptive && !sentenceMode, 'brick-mode': brickMode && !isGameFinished }">
     <section v-if="!layout" class="layout-picker retro-element">
       <h1>{{ sentenceMode ? gameType : "方塊消消樂" }}</h1>
       <h2>選擇遊戲模式</h2>
@@ -867,5 +867,33 @@ onUnmounted(() => {
 
 @media (max-height: 480px) and (max-width: 700px) {
   .adaptive-board .words { position: static; }
+}
+
+.vocabulary-book.sentence-playing {
+  --sentence-size: clamp(1rem, 1.55vw, 1.2rem);
+  --board-gap: 8px;
+  max-width: 1100px;
+  grid-template-columns: clamp(128px, 14vw, 152px) minmax(0, 1fr);
+}
+
+.vocabulary-book .adaptive-board .card-group { padding: clamp(.65rem, 1.25vw, .95rem); }
+
+.sentence-mode.vocabulary-book .adaptive-board .card-grid {
+  grid-auto-rows: minmax(clamp(52px, 8dvh, 68px), 1fr);
+}
+
+.sentence-mode.vocabulary-book .adaptive-board .card:is(.zh-card, .en-card) {
+  justify-content: center;
+  padding: .45rem .6rem;
+  text-align: center;
+}
+
+@media (max-width: 700px) {
+  .vocabulary-book.sentence-playing { grid-template-columns: minmax(0, 1fr); }
+
+  .sentence-mode.vocabulary-book .adaptive-board :is(.sentences, .words) .card-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: minmax(44px, auto);
+  }
 }
 </style>
