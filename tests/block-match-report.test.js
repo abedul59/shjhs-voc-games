@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { blockDateBounds, blockModeLabel, dateInputValue, filterBlockRecords, insertBlockRecord, loadAllPages, summarizeBlockRecords } from '../lib/block-match-report.js';
+import { blockDateBounds, blockModeLabel, dateInputValue, filterBlockRecords, insertBlockRecord, loadAllPages, summarizeBlockModes, summarizeBlockRecords } from '../lib/block-match-report.js';
 
 const records = [
   { student_id: 'a', play_mode: 'classic', score: 80, time_taken_seconds: 40, version: 'V', volume: 'B1', unit_played: 'U1', wrong_words: 'apple,pear,蘋果', played_at: '2026-12-01T00:00:00Z' },
@@ -27,6 +27,13 @@ test('統計摘要每局每字只計一次且略過中文', () => {
     wrongWords: [{ word: 'apple', rounds: 2 }, { word: 'pear', rounds: 1 }]
   });
   assert.equal(summarizeBlockRecords([]).averageScore, null);
+});
+
+test('三種模式分開統計，沒有舊成績時不列未記錄模式', () => {
+  assert.deepEqual(summarizeBlockModes(records).map(m => [m.label, m.rounds, m.averageScore]),
+    [['全部模式', 3, 90], ['經典配對', 1, 80], ['單字魔法書', 0, null], ['消去三磚', 1, 100], ['未記錄模式', 1, 90]]);
+  assert.equal(summarizeBlockModes(records.slice(0, 2)).length, 4);
+  assert.deepEqual(summarizeBlockModes([records[1]], 'bricks').map(m => m.label), ['消去三磚']);
 });
 
 test('日期範圍包含結束日整天', () => {

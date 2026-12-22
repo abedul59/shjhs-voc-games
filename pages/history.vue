@@ -1,10 +1,14 @@
 <script setup>
 import { ref, onMounted, computed } from 'vue';
+import { BLOCK_MODE_FILTERS, blockModeLabel, isBlockGame, matchesBlockMode } from '~/lib/block-match-report';
 
 const supabase = useSupabaseClient();
 const studentCookie = useCookie('currentStudent');
 const historyRecords = ref([]);
 const isLoading = ref(true);
+const selectedBlockMode = ref('');
+const shownRecords = computed(() => isBlockGame(selectedGameType.value)
+  ? historyRecords.value.filter(record => matchesBlockMode(record, selectedBlockMode.value)) : historyRecords.value);
 
 const route = useRoute();
 const verbMonopolyTypes = ['動詞變化大富翁（八年級）', '動詞變化大富翁（九年級）'];
@@ -144,6 +148,9 @@ const pvpTotalEscapes = computed(() => historyRecords.value.filter(r => getBattl
         <button class="type-btn" :class="{ active: selectedGameType === 'AR實境單字狙擊手' }" @click="selectedGameType = 'AR實境單字狙擊手'; fetchHistory()">🔫 狙擊手</button>
         <button class="type-btn" :class="{ active: selectedGameType === '單字地圖 GO' }" @click="selectedGameType = '單字地圖 GO'; fetchHistory()">🌍 地圖GO</button>        
       </div>
+      <div v-if="isBlockGame(selectedGameType)" class="mode-tabs" role="group" aria-label="遊戲模式">
+        <button v-for="mode in BLOCK_MODE_FILTERS" :key="mode.value" type="button" class="type-btn" :class="{ active: selectedBlockMode === mode.value }" :aria-pressed="selectedBlockMode === mode.value" @click="selectedBlockMode = mode.value">{{ mode.label }}</button>
+      </div>
     </div>
 
     <div v-if="pvpGames.includes(selectedGameType) && historyRecords.length > 0" class="pvp-summary-box retro-element">
@@ -158,11 +165,12 @@ const pvpTotalEscapes = computed(() => historyRecords.value.filter(r => getBattl
 
     <p v-if="isLoading" class="loading-msg">⏳ 紀錄讀取中...</p>
     <div v-else-if="historyRecords.length === 0" class="empty-msg retro-element">目前還沒有「{{ selectedGameType }}」的紀錄喔！趕快去挑戰吧！</div>
+    <div v-else-if="shownRecords.length === 0" class="empty-msg retro-element">這個模式還沒有紀錄。</div>
 
     <div class="history-list" v-else>
-      <div class="history-card retro-element" v-for="item in historyRecords" :key="item.id">
+      <div class="history-card retro-element" v-for="item in shownRecords" :key="item.id">
         <div class="card-header">
-          <span class="unit-badge">{{ verbMonopolyTypes.includes(item.game_type) ? item.unit_played : `${item.version} ${item.volume} - ${item.unit_played}` }}</span>
+          <span class="unit-badge">{{ verbMonopolyTypes.includes(item.game_type) ? item.unit_played : `${item.version} ${item.volume} - ${item.unit_played}` }}<template v-if="isBlockGame(selectedGameType)">｜{{ blockModeLabel(item) }}</template></span>
           <span class="time-text">{{ formatDateTime(item.played_at) }}</span>
         </div>
         <div class="card-body">
@@ -232,6 +240,7 @@ const pvpTotalEscapes = computed(() => historyRecords.value.filter(r => getBattl
 
 .filter-box { background: var(--tab-bg); border: var(--border-width) solid var(--border-color); border-radius: var(--radius-element); padding: 15px; margin-bottom: 25px; box-shadow: var(--shadow-btn); }
 .game-type-tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+.mode-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--border-color); }
 .type-btn { flex: 1; min-width: 18%; padding: 10px 5px; font-size: 0.9rem; font-weight: 900; border: var(--border-width) solid var(--border-color); border-radius: var(--radius-element); cursor: pointer; box-shadow: var(--shadow-btn); background: var(--box-bg); color: var(--text-main); transition: all 0.2s; }
 .type-btn.active { background: var(--tab-active-bg); color: var(--tab-active-text); transform: var(--transform-active); box-shadow: var(--shadow-btn-active); }
 

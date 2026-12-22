@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue';
-import { BLOCK_MODE_FILTERS, BLOCK_RECORD_SORTS, dateInputValue, summarizeBlockRecords } from '~/lib/block-match-report';
+import { BLOCK_MODE_FILTERS, BLOCK_RECORD_SORTS, dateInputValue, summarizeBlockModes } from '~/lib/block-match-report';
 import { vocabularyVersionLabel } from '~/lib/vocabulary-version-names';
 
 const props = defineProps({
@@ -17,7 +17,7 @@ const versions = computed(() => values(props.records, 'version'));
 const volumes = computed(() => values(props.records.filter(record => record.version === filters.value.version), 'volume'));
 const units = computed(() => values(props.records.filter(record => record.version === filters.value.version
   && record.volume === filters.value.volume), 'unit_played'));
-const summary = computed(() => summarizeBlockRecords(props.filteredRecords));
+const summaries = computed(() => summarizeBlockModes(props.filteredRecords, filters.value.mode));
 
 const set = changes => { filters.value = { ...filters.value, ...changes }; };
 const setRange = days => set({ from: days ? dateInputValue(days - 1) : '', to: '' });
@@ -73,17 +73,20 @@ const setRange = days => set({ from: days ? dateInputValue(days - 1) : '', to: '
       </div>
     </div>
 
-    <div v-if="!loading" class="summary">
-      <dl>
-        <div><dt>遊玩人數</dt><dd>{{ summary.players }}</dd></div>
-        <div><dt>局數</dt><dd>{{ summary.rounds }}</dd></div>
-        <div><dt>平均分數</dt><dd>{{ summary.averageScore ?? '－' }}</dd></div>
-        <div><dt>平均耗時</dt><dd>{{ summary.averageSeconds == null ? '－' : `${summary.averageSeconds} 秒` }}</dd></div>
-      </dl>
-      <p><strong>最常錯的單字：</strong>
-        <span v-for="item in summary.wrongWords" :key="item.word" class="word">{{ item.word }}（{{ item.rounds }} 局）</span>
-        <span v-if="!summary.wrongWords.length">無</span>
-      </p>
+    <div v-if="!loading" class="summaries">
+      <article v-for="summary in summaries" :key="summary.value" class="summary">
+        <h3>{{ summary.label }}</h3>
+        <dl>
+          <div><dt>遊玩人數</dt><dd>{{ summary.players }}</dd></div>
+          <div><dt>局數</dt><dd>{{ summary.rounds }}</dd></div>
+          <div><dt>平均分數</dt><dd>{{ summary.averageScore ?? '－' }}</dd></div>
+          <div><dt>平均耗時</dt><dd>{{ summary.averageSeconds == null ? '－' : `${summary.averageSeconds} 秒` }}</dd></div>
+        </dl>
+        <p><strong>最常錯的單字：</strong>
+          <span v-for="item in summary.wrongWords" :key="item.word" class="word">{{ item.word }}（{{ item.rounds }} 局）</span>
+          <span v-if="!summary.wrongWords.length">無</span>
+        </p>
+      </article>
     </div>
   </section>
 </template>
@@ -96,11 +99,12 @@ const setRange = days => set({ from: days ? dateInputValue(days - 1) : '', to: '
 .filters select:disabled { opacity: .55; }
 .ranges { display: flex; gap: 6px; grid-column: span 2; }
 .ranges button { flex: 1; min-height: 42px; font: inherit; font-weight: bold; white-space: nowrap; cursor: pointer; color: var(--text-main); background: var(--tab-bg); border: var(--border-width) solid var(--border-color); border-radius: 6px; }
-.summary { margin-top: 15px; padding-top: 15px; border-top: 1px dashed var(--border-color); }
-.summary dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin: 0 0 12px; }
-.summary dl > div { padding: 10px; text-align: center; background: var(--tab-bg); border-radius: 6px; }
-.summary dt { font-size: .9rem; }
-.summary dd { margin: 4px 0 0; font-size: 1.4rem; font-weight: 900; }
-.summary p { margin: 0; line-height: 1.8; }
+.summaries { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-top: 15px; padding-top: 15px; border-top: 1px dashed var(--border-color); }
+.summary { min-width: 0; padding: 12px; background: var(--tab-bg); border-radius: 6px; }
+.summary h3 { margin: 0 0 8px; font-size: 1.05rem; }
+.summary dl { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 10px; }
+.summary dt { font-size: .85rem; }
+.summary dd { margin: 2px 0 0; font-size: 1.2rem; font-weight: 900; }
+.summary p { margin: 0; line-height: 1.7; overflow-wrap: anywhere; }
 .word { display: inline-block; margin-right: 10px; }
 </style>

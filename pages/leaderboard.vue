@@ -1,5 +1,6 @@
 <script setup>
 import { ref, onMounted, computed } from 'vue';
+import { BLOCK_MODE_FILTERS, blockModeLabel, isBlockGame, matchesBlockMode } from '~/lib/block-match-report';
 import { rankDuels } from '~/lib/monopoly-duel';
 import { readVocabularyCatalog, visibleVocabularyVersion } from '~/lib/vocabulary-catalog';
 import { loadVocabularyMenu } from '~/lib/vocabulary-menu';
@@ -15,6 +16,7 @@ const route = useRoute();
 const verbMonopolyTypes = ['動詞變化大富翁（八年級）', '動詞變化大富翁（九年級）'];
 const fromMonopoly = ['單字大富翁', '單字開心農場', '單字異世界悠閒農莊', '單字鍊金工房', '單字城市建造家', '單字模擬動物園', '單字小朋友下樓梯', '單字馬戲團', '單字Candy Crush', '單字地鐵跑酷', '單字便利商店', '單字西洋棋', '單字圍棋', '單字象棋', '單字鐵路旅遊高手', '單字大富翁（雙人）', '單字皮卡丘排球（雙人）', '單字憤怒鳥（雙人）', ...verbMonopolyTypes].includes(route.query.game);
 const selectedGameType = ref(fromMonopoly ? route.query.game : '單字方塊消消樂');
+const selectedBlockMode = ref('');
 const identityMode = ref('student'); 
 const selectedVersion = ref(fromMonopoly && typeof route.query.version === 'string' ? route.query.version : '');
 const selectedVolume = ref(fromMonopoly && typeof route.query.volume === 'string' ? route.query.volume : '');
@@ -72,6 +74,7 @@ const fetchLeaderboard = async () => {
 
   if (data) {
     const filteredData = data.filter(r => {
+      if (isBlockGame(selectedGameType.value) && !matchesBlockMode(r, selectedBlockMode.value)) return false;
       const isAnonRecord = r.student_id.startsWith('anon_');
       return identityMode.value === 'student' ? !isAnonRecord : isAnonRecord;
     });
@@ -205,6 +208,7 @@ const getPlayerName = (id) => {
         <button class="type-btn" :class="{ active: selectedGameType === '單字鐵路旅遊高手' }" @click="selectedGameType = '單字鐵路旅遊高手'; fetchLeaderboard()">🚂 鐵路旅遊</button>
         <button v-for="(type, index) in verbMonopolyTypes" :key="type" class="type-btn" :class="{ active: selectedGameType === type }" @click="selectedGameType = type; fetchLeaderboard()">🏘️ 動詞大富翁（{{ index === 0 ? '八' : '九' }}）</button>
         <button class="type-btn" :class="{ active: selectedGameType === '單字方塊消消樂' }" @click="selectedGameType = '單字方塊消消樂'; fetchLeaderboard()">🟦 方塊</button>
+        <button class="type-btn" :class="{ active: selectedGameType === '方塊消消樂 改' }" @click="selectedGameType = '方塊消消樂 改'; fetchLeaderboard()">🧩 方塊消消樂 改</button>
         <button class="type-btn" :class="{ active: selectedGameType === '單字神移動' }" @click="selectedGameType = '單字神移動'; fetchLeaderboard()">🔠 移動</button>
         <button class="type-btn" :class="{ active: selectedGameType === '單字選選樂' }" @click="selectedGameType = '單字選選樂'; fetchLeaderboard()">✅ 選擇</button>
         <button class="type-btn" :class="{ active: selectedGameType === '單字填一填' }" @click="selectedGameType = '單字填一填'; fetchLeaderboard()">⌨️ 填空</button>
@@ -258,6 +262,10 @@ const getPlayerName = (id) => {
         <button v-if="selectedGameType === '單字大富翁（雙人）'" class="sub-btn" :class="{ active: pvpSortMode === 'score' }" @click="pvpSortMode = 'score'; fetchLeaderboard()">💰 現金分數榜</button>
       </div>
 
+      <div v-if="isBlockGame(selectedGameType)" class="sub-tabs" role="group" aria-label="遊戲模式">
+        <button v-for="mode in BLOCK_MODE_FILTERS" :key="mode.value" type="button" class="sub-btn" :class="{ 'active t-mode': selectedBlockMode === mode.value }" :aria-pressed="selectedBlockMode === mode.value" @click="selectedBlockMode = mode.value; fetchLeaderboard()">{{ mode.label }}</button>
+      </div>
+
       <div v-if="selectedGameType === '單字俄羅斯方塊'" class="sub-tabs">
         <button class="sub-btn w-mode" :class="{ 'active': tetrisSortMode === 'word' }" @click="tetrisSortMode = 'word'; fetchLeaderboard()">🎯 單字神射手</button>
         <button class="sub-btn t-mode" :class="{ 'active': tetrisSortMode === 'tetris' }" @click="tetrisSortMode = 'tetris'; fetchLeaderboard()">🧱 方塊消除王</button>
@@ -307,6 +315,7 @@ const getPlayerName = (id) => {
           </details>
           <div style="margin-top: 5px;">
             <span class="attempt-badge" v-if="!pvpGames.includes(selectedGameType) && selectedGameType !== '單字俄羅斯方塊'">第 {{ record.attempt_number || 1 }} 次</span>
+            <span class="mode-badge" v-if="isBlockGame(selectedGameType)">{{ blockModeLabel(record) }}</span>
             <span class="mode-badge" v-if="selectedGameType === '動詞變化大師'">🎯 {{ record.unit_played === '動詞變化總表' ? '經典模式' : record.unit_played }}</span>
           </div>
         </div>
