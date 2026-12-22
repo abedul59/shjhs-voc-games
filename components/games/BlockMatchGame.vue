@@ -3,31 +3,47 @@ import { resolveVocabularyUnits, resolveVocabularyVolumes } from '~/lib/vocabula
 import { prepareEnglishUtterance } from '~/utils/englishSpeech';
 import { ref, onMounted, onUnmounted, computed } from 'vue';
 import { readSentenceBlockSettings } from '~/lib/sentence-block-settings';
+import { useGameOptionOrder } from '~/composables/useGameOptionOrder';
+import { vocabularyBlockPairs, vocabularyBrickQuestions } from '~/lib/vocabulary-block-pairs';
 import SentenceBrickQuestion from './SentenceBrickQuestion.vue';
 import { SENTENCE_BLOCK_PAIRS, sentenceBlockPairs, sentenceBrickOptions } from '~/lib/sentence-block-pairs';
 
 const props = defineProps({ sentenceMode: Boolean });
 const gameType = props.sentenceMode ? '方塊消消樂 改' : '單字方塊消消樂';
 const layout = ref('');
+const classicVocabulary = computed(() => !props.sentenceMode && layout.value === 'classic');
+const arrangeOptions = useGameOptionOrder();
 const brickMode = computed(() => layout.value === 'bricks');
 const brickQuestions = ref([]);
 const roundKey = ref(0);
 const roundAdaptivePairs = ref(SENTENCE_BLOCK_PAIRS);
 const compactScreen = ref(false);
-const loadingBoard = ref(props.sentenceMode);
+const loadingBoard = ref(true);
 const mobilePairs = 6;
 const adaptive = computed(() => layout.value === 'adaptive');
-const adaptivePairCount = computed(() => compactScreen.value ? mobilePairs : SENTENCE_BLOCK_PAIRS);
-const pairCount = computed(() => Math.min(adaptive.value ? roundAdaptivePairs.value : gameConfig.value.match_card_count, allVocabs.value.length));
+const adaptiveTarget = computed(() => compactScreen.value ? mobilePairs : SENTENCE_BLOCK_PAIRS);
+const adaptiveVocabs = computed(() => props.sentenceMode ? allVocabs.value : vocabularyBlockPairs(allVocabs.value));
+const adaptivePairCount = computed(() => props.sentenceMode ? adaptiveTarget.value : Math.min(adaptiveTarget.value, adaptiveVocabs.value.length));
+const vocabularyBricks = computed(() => props.sentenceMode ? [] : vocabularyBrickQuestions(allVocabs.value, arrangeOptions, SENTENCE_BLOCK_PAIRS));
+const availableModes = computed(() => ({
+  classic: props.sentenceMode ? allVocabs.value.length >= SENTENCE_BLOCK_PAIRS : allVocabs.value.length > 0,
+  adaptive: props.sentenceMode ? allVocabs.value.length >= adaptivePairCount.value : adaptivePairCount.value > 0,
+  bricks: props.sentenceMode ? allVocabs.value.length >= SENTENCE_BLOCK_PAIRS : vocabularyBricks.value.length > 0
+}));
+const pairCount = computed(() => {
+  if (brickMode.value) return brickQuestions.value.length;
+  if (adaptive.value) return roundAdaptivePairs.value;
+  return Math.min(gameConfig.value.match_card_count, allVocabs.value.length);
+});
 const cardGroups = computed(() => {
   const entries = cards.value.map((card, index) => ({ card, index }));
   if (!adaptive.value) return [{ id: 'mixed', entries }];
   return [
-    { id: 'sentences', label: '例句頁', entries: entries.filter(({ card }) => card.type === 'zh') },
-    { id: 'words', label: '單字頁', entries: entries.filter(({ card }) => card.type === 'en') }
+    { id: 'sentences', label: props.sentenceMode ? '例句頁' : '中文頁', entries: entries.filter(({ card }) => card.type === 'zh') },
+    { id: 'words', label: props.sentenceMode ? '單字頁' : '英文頁', entries: entries.filter(({ card }) => card.type === 'en') }
   ];
 });
-const selectedSentence = computed(() => firstSelection.value?.card.type === 'zh' ? firstSelection.value.card.text : '');
+const selectedPrompt = computed(() => firstSelection.value?.card.type === 'zh' ? firstSelection.value.card.text : '');
 let compactMedia;
 const updateCompactScreen = event => { compactScreen.value = event.matches; };
 const checkingPair = ref(false);
@@ -54,7 +70,9 @@ const correctWords = ref(new Set());
 const wrongWords = ref(new Set());
 
 const wordStats = ref({});
-const modeSettings = ref(readSentenceBlockSettings([]));
+const defaultModeSettings = readSentenceBlockSettings([]);
+const modeSettings = ref(defaultModeSettings);
+const brickSettings = computed(() => props.sentenceMode ? modeSettings.value.bricks : defaultModeSettings.bricks);
 const gameConfig = ref({ match_card_count: SENTENCE_BLOCK_PAIRS, match_penalty_points: 5 });
 
 // 🌟 動態網格樣式：根據總牌數決定欄數，確保排版盡可能接近正方形
@@ -122,11 +140,9 @@ const shuffleArray = (array) => {
 
 onMounted(async () => {
   currentStudent.value = studentCookie.value;
-  if (props.sentenceMode) {
-    compactMedia = window.matchMedia('(max-width: 700px)');
-    updateCompactScreen(compactMedia);
-    compactMedia.addEventListener('change', updateCompactScreen);
-  }
+  compactMedia = window.matchMedia('(max-width: 700px)');
+  updateCompactScreen(compactMedia);
+  compactMedia.addEventListener('change', updateCompactScreen);
 
   const { version, volume, unit } = route.query;
   if (!version || !volume || !unit) {
@@ -166,7 +182,6 @@ onMounted(async () => {
     if (data && data.length > 0) {
       const shuffled = shuffleArray([...data]);
       allVocabs.value = props.sentenceMode ? sentenceBlockPairs(shuffled) : shuffled;
-      if (!props.sentenceMode) startRound();
     } else {
       errorMsg.value = '⚠️ 找不到該單元的單字！';
     }
@@ -179,11 +194,11 @@ onMounted(async () => {
 });
 
 const chooseLayout = mode => {
-  const required = mode === 'adaptive' ? adaptivePairCount.value : SENTENCE_BLOCK_PAIRS;
-  if (loadingBoard.value || allVocabs.value.length < required) return;
-  roundAdaptivePairs.value = required;
+  if (loadingBoard.value || !availableModes.value[mode]) return;
+  roundAdaptivePairs.value = adaptivePairCount.value;
   layout.value = mode;
   startRound();
+  window.scrollTo(0, 0);
 };
 
 const startRound = () => {
@@ -192,24 +207,35 @@ const startRound = () => {
   correctWords.value.clear();
   wrongWords.value.clear();
   wordStats.value = Object.create(null);
-  allVocabs.value = shuffleArray([...allVocabs.value]);
+  const roundVocabs = shuffleArray([...allVocabs.value]);
 
-  const numPairs = pairCount.value;
-  const selectedVocabs = allVocabs.value.slice(0, numPairs);
   roundKey.value++;
-  const initialCards = [];
+  brickQuestions.value = [];
+  cards.value = [];
 
-  selectedVocabs.forEach(vocab => {
-    wordStats.value[vocab.en_us] = { totalTime: 0, count: 0, startTime: null };
-
-    initialCards.push({ id: vocab.id + '-en', text: vocab.en_us, pairId: vocab.id, type: 'en', isSelected: false, isMatched: false, vocab: vocab });
-    initialCards.push({ id: vocab.id + '-zh', text: props.sentenceMode ? vocab.prompt : vocab.zh_tw, pairId: vocab.id, type: 'zh', isSelected: false, isMatched: false, vocab: vocab });
-  });
-
-  cards.value = shuffleArray(initialCards);
-  brickQuestions.value = brickMode.value ? selectedVocabs.map(vocab => ({
-    ...vocab, options: sentenceBrickOptions(vocab, allVocabs.value, items => shuffleArray([...items]))
-  })) : [];
+  if (brickMode.value) {
+    if (props.sentenceMode) {
+      brickQuestions.value = roundVocabs.slice(0, SENTENCE_BLOCK_PAIRS).map(vocab => ({
+        ...vocab, options: sentenceBrickOptions(vocab, allVocabs.value, items => shuffleArray([...items]))
+      }));
+    } else {
+      const questions = vocabularyBrickQuestions(roundVocabs, arrangeOptions, SENTENCE_BLOCK_PAIRS);
+      brickQuestions.value = questions.length >= vocabularyBricks.value.length
+        ? questions
+        : shuffleArray([...vocabularyBricks.value]);
+    }
+  } else {
+    const selectedVocabs = adaptive.value
+      ? shuffleArray([...adaptiveVocabs.value]).slice(0, roundAdaptivePairs.value)
+      : roundVocabs.slice(0, pairCount.value);
+    const initialCards = [];
+    for (const vocab of selectedVocabs) {
+      wordStats.value[vocab.en_us] = { totalTime: 0, count: 0, startTime: null };
+      initialCards.push({ id: vocab.id + '-en', text: vocab.en_us, pairId: vocab.id, type: 'en', isSelected: false, isMatched: false, vocab });
+      initialCards.push({ id: vocab.id + '-zh', text: props.sentenceMode ? vocab.prompt : vocab.zh_tw, pairId: vocab.id, type: 'zh', isSelected: false, isMatched: false, vocab });
+    }
+    cards.value = shuffleArray(initialCards);
+  }
 
   score.value = 100;
   matchedPairs.value = 0;
@@ -286,7 +312,7 @@ const flipCard = (index) => {
 
 const brickMistake = question => {
   sfx.error();
-  const { penalty, penaltySeconds } = modeSettings.value.bricks;
+  const { penalty, penaltySeconds } = brickSettings.value;
   score.value = Math.max(0, score.value - penalty);
   timeSpent.value += penaltySeconds;
   wrongWords.value.add(question.en_us);
@@ -296,7 +322,7 @@ const brickSolved = (question, seconds) => {
   sfx.merge();
   correctWords.value.add(question.en_us);
   wordStats.value[question.en_us] = { totalTime: seconds, count: 1 };
-  if (modeSettings.value.bricks.speak) speakWord(question.sentence);
+  if (brickSettings.value.speak) speakWord(props.sentenceMode ? question.sentence : question.en_us);
   matchedPairs.value++;
   if (matchedPairs.value === pairCount.value) finishGame();
 };
@@ -339,8 +365,8 @@ const finishGame = async () => {
 };
 
 const restartGame = () => {
-  if (props.sentenceMode) startRound();
-  else window.location.reload();
+  startRound();
+  window.scrollTo(0, 0);
 };
 
 const chooseAnotherMode = () => {
@@ -360,28 +386,31 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="game-container" :class="{ 'sentence-mode': sentenceMode, 'sentence-playing': sentenceMode && layout && !isGameFinished, 'adaptive-mode': adaptive, 'brick-mode': brickMode && !isGameFinished }">
-    <section v-if="sentenceMode && !layout" class="layout-picker retro-element">
-      <h1>方塊消消樂 改</h1>
+  <div class="game-container" :class="{ 'sentence-mode': !classicVocabulary, 'sentence-playing': !classicVocabulary && layout && !isGameFinished, 'adaptive-mode': adaptive, 'brick-mode': brickMode && !isGameFinished }">
+    <section v-if="!layout" class="layout-picker retro-element">
+      <h1>{{ sentenceMode ? gameType : "方塊消消樂" }}</h1>
       <h2>選擇遊戲模式</h2>
-      <p v-if="loadingBoard" role="status">正在讀取例句…</p>
-      <p v-else-if="!errorMsg">此範圍有 {{ allVocabs.length }} 組可配對的例句。</p>
+      <p v-if="loadingBoard" role="status">正在讀取{{ sentenceMode ? "例句" : "單字" }}…</p>
+      <p v-else-if="!errorMsg">此範圍有 {{ allVocabs.length }} 組{{ sentenceMode ? "可配對的例句" : "單字" }}。</p>
       <div class="layout-options">
-        <button type="button" class="retro-btn" :disabled="loadingBoard || allVocabs.length < SENTENCE_BLOCK_PAIRS" @click="chooseLayout('classic')">
-          <strong>經典 4×4</strong><span>8 組配對。例句與單字混排，小螢幕會調整欄數。</span>
+        <button type="button" class="retro-btn" :disabled="loadingBoard || !availableModes.classic" @click="chooseLayout('classic')">
+          <strong>{{ sentenceMode ? '經典 4×4' : '經典配對' }}</strong>
+          <span>{{ sentenceMode ? '8 組配對。例句與單字混排，小螢幕會調整欄數。' : '延續原本玩法，找出同一組英文單字與中文意思。' }}</span>
         </button>
-        <button type="button" class="retro-btn magic-book-option" :disabled="loadingBoard || allVocabs.length < adaptivePairCount" @click="chooseLayout('adaptive')">
-          <strong>單字魔法書</strong><span>{{ adaptivePairCount }} 組配對。選一句例句，再找出能填入空格的單字。</span>
+        <button type="button" class="retro-btn magic-book-option" :disabled="loadingBoard || !availableModes.adaptive" @click="chooseLayout('adaptive')">
+          <strong>單字魔法書</strong>
+          <span>{{ sentenceMode ? adaptivePairCount + ' 組配對。選一句例句，再找出能填入空格的單字。' : '從中文頁與英文頁選取配對。' }}</span>
         </button>
-        <button type="button" class="retro-btn" :disabled="loadingBoard || allVocabs.length < SENTENCE_BLOCK_PAIRS" @click="chooseLayout('bricks')">
-          <strong>消去三磚</strong><span>8 題，每題消去三個錯誤選項。</span>
+        <button type="button" class="retro-btn" :disabled="loadingBoard || !availableModes.bricks" @click="chooseLayout('bricks')">
+          <strong>消去三磚</strong>
+          <span>{{ sentenceMode ? '8 題，每題消去三個錯誤選項。' : '看英文單字，消去三個錯誤的中文選項。' }}</span>
         </button>
       </div>
-      <p v-if="!loadingBoard && !errorMsg && allVocabs.length < SENTENCE_BLOCK_PAIRS">題庫不足的版面會停用。可回首頁選更大的教材範圍。</p>
+      <p v-if="!loadingBoard && !errorMsg && (!availableModes.classic || !availableModes.adaptive || !availableModes.bricks)">{{ !sentenceMode && !availableModes.bricks ? '消去三磚需要能組成四個不同中文選項的單字。可回首頁選更大的教材範圍。' : '題庫不足的版面會停用。可回首頁選更大的教材範圍。' }}</p>
       <NuxtLink to="/" class="retro-btn back-btn">返回首頁</NuxtLink>
     </section>
-    <aside v-if="sentenceMode && layout && !isGameFinished" class="play-rail retro-element" aria-label="遊戲狀態">
-      <h1>{{ adaptive ? '單字魔法書' : '方塊消消樂 改' }}</h1>
+    <aside v-if="!classicVocabulary && layout && !isGameFinished" class="play-rail retro-element" aria-label="遊戲狀態">
+      <h1>{{ adaptive ? '單字魔法書' : sentenceMode ? gameType : '方塊消消樂' }}</h1>
       <dl class="rail-stats">
         <div><dt>分數</dt><dd class="score">{{ score }}</dd></div>
         <div><dt>耗時</dt><dd class="time">{{ timeSpent }} 秒</dd></div>
@@ -389,7 +418,7 @@ onUnmounted(() => {
       </dl>
       <NuxtLink to="/" class="retro-btn back-btn">放棄挑戰</NuxtLink>
     </aside>
-    <div v-if="!sentenceMode" class="header-bar retro-element">
+    <div v-if="classicVocabulary && !isGameFinished" class="header-bar retro-element">
       <div class="stats">
         <span class="stat-item score">💯 分數: {{ score }}</span>
         <span class="stat-item time">⏳ 耗時: {{ timeSpent }}s</span>
@@ -402,7 +431,7 @@ onUnmounted(() => {
 
     <section v-if="brickMode && !isGameFinished" class="brick-board" aria-label="消去三磚">
       <p class="brick-instructions"><strong>消去三磚</strong>　點掉每題的三個錯誤選項，正確磚塊會飛入空格。
-        <span class="brick-penalties">誤點正確選項：扣 {{ modeSettings.bricks.penalty }} 分、加 {{ modeSettings.bricks.penaltySeconds }} 秒。</span>
+        <span class="brick-penalties">誤點正確選項：扣 {{ brickSettings.penalty }} 分、加 {{ brickSettings.penaltySeconds }} 秒。</span>
       </p>
       <ol :key="roundKey" class="brick-questions" aria-label="題目">
         <SentenceBrickQuestion v-for="(question, index) in brickQuestions" :key="question.id"
@@ -411,11 +440,11 @@ onUnmounted(() => {
       </ol>
     </section>
 
-    <div v-if="!brickMode && !isGameFinished && (!sentenceMode || layout)" class="card-grid-wrapper" :class="{ 'adaptive-board': adaptive }">
+    <div v-if="!brickMode && !isGameFinished && layout" class="card-grid-wrapper" :class="{ 'adaptive-board': adaptive }">
       <section v-for="group in cardGroups" :key="group.id" :class="['card-group', group.id]">
         <h2 v-if="group.label">{{ group.label }}</h2>
-        <p v-if="group.id === 'words' && selectedSentence" class="selected-sentence" aria-live="polite">{{ selectedSentence.replaceAll('＿＿＿', '_____') }}</p>
-        <div class="card-grid" :style="sentenceMode ? null : gridStyle">
+        <p v-if="group.id === 'words' && selectedPrompt" class="selected-sentence" aria-live="polite">{{ selectedPrompt.replaceAll('＿＿＿', '_____') }}</p>
+        <div class="card-grid" :style="classicVocabulary ? gridStyle : null">
           <button
             v-for="{ card, index } in group.entries"
             :key="card.id"
@@ -440,10 +469,10 @@ onUnmounted(() => {
       </div>
 
       <div class="end-actions">
-        <button @click="restartGame" class="retro-btn restart-btn">{{ sentenceMode ? '同單元同模式再玩一次' : '🔄 同單元再玩一次' }}</button>
-        <button v-if="sentenceMode" type="button" class="retro-btn home-btn" @click="chooseAnotherMode">同單元換另一個模式</button>
-        <NuxtLink :to="sentenceMode ? { path: '/', query: { game: 'sentenceBlocks' } } : '/'" class="retro-btn end-secondary">{{ sentenceMode ? '回首頁選另一單元' : '🏠 回到首頁' }}</NuxtLink>
-        <NuxtLink v-if="sentenceMode && currentStudent && !currentStudent.isAnon" :to="{ path: '/history', query: { game: gameType } }" class="retro-btn end-secondary">我的紀錄</NuxtLink>
+        <button @click="restartGame" class="retro-btn restart-btn">同單元同模式再玩一次</button>
+        <button type="button" class="retro-btn home-btn" @click="chooseAnotherMode">同單元換另一個模式</button>
+        <NuxtLink :to="sentenceMode ? { path: '/', query: { game: 'sentenceBlocks' } } : '/'" class="retro-btn end-secondary">回首頁選另一單元</NuxtLink>
+        <NuxtLink v-if="currentStudent && !currentStudent.isAnon" :to="{ path: '/history', query: { game: gameType } }" class="retro-btn end-secondary">我的紀錄</NuxtLink>
       </div>
     </div>
   </div>
