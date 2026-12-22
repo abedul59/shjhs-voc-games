@@ -59,7 +59,6 @@ const gameConfig = ref({ match_card_count: SENTENCE_BLOCK_PAIRS, match_penalty_p
 
 // 🌟 動態網格樣式：根據總牌數決定欄數，確保排版盡可能接近正方形
 const gridStyle = computed(() => {
-  if (props.sentenceMode) return { gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' };
   const totalCards = gameConfig.value.match_card_count * 2;
   let cols = 4;
   if (totalCards === 12) cols = 3;      // 3x4 或 4x3
@@ -369,7 +368,7 @@ onUnmounted(() => {
       <p v-else-if="!errorMsg">此範圍有 {{ allVocabs.length }} 組可配對的例句。</p>
       <div class="layout-options">
         <button type="button" class="retro-btn" :disabled="loadingBoard || allVocabs.length < SENTENCE_BLOCK_PAIRS" @click="chooseLayout('classic')">
-          <strong>經典 4×4</strong><span>8 組配對。例句與單字混排在同一張棋盤。</span>
+          <strong>經典 4×4</strong><span>8 組配對。例句與單字混排，小螢幕會調整欄數。</span>
         </button>
         <button type="button" class="retro-btn magic-book-option" :disabled="loadingBoard || allVocabs.length < adaptivePairCount" @click="chooseLayout('adaptive')">
           <strong>單字魔法書</strong><span>{{ adaptivePairCount }} 組配對。選一句例句，再找出能填入空格的單字。</span>
@@ -402,7 +401,7 @@ onUnmounted(() => {
     <p v-if="errorMsg" class="error-msg">{{ errorMsg }}</p>
 
     <section v-if="brickMode && !isGameFinished" class="brick-board" aria-label="消去三磚">
-      <p class="brick-instructions"><strong>消去三磚</strong>　點掉右邊三個錯誤選項，正確磚塊會飛入左邊的空格。
+      <p class="brick-instructions"><strong>消去三磚</strong>　點掉每題的三個錯誤選項，正確磚塊會飛入空格。
         <span class="brick-penalties">誤點正確選項：扣 {{ modeSettings.bricks.penalty }} 分、加 {{ modeSettings.bricks.penaltySeconds }} 秒。</span>
       </p>
       <ol :key="roundKey" class="brick-questions" aria-label="題目">
@@ -416,7 +415,7 @@ onUnmounted(() => {
       <section v-for="group in cardGroups" :key="group.id" :class="['card-group', group.id]">
         <h2 v-if="group.label">{{ group.label }}</h2>
         <p v-if="group.id === 'words' && selectedSentence" class="selected-sentence" aria-live="polite">{{ selectedSentence.replaceAll('＿＿＿', '_____') }}</p>
-        <div class="card-grid" :style="adaptive ? null : gridStyle">
+        <div class="card-grid" :style="sentenceMode ? null : gridStyle">
           <button
             v-for="{ card, index } in group.entries"
             :key="card.id"
@@ -427,7 +426,7 @@ onUnmounted(() => {
             :aria-pressed="card.isSelected"
             @click="flipCard(index)"
           >
-            <span>{{ adaptive ? card.text.replaceAll('＿＿＿', '_____') : card.text }}</span>
+            <span>{{ sentenceMode ? card.text.replaceAll('＿＿＿', '_____') : card.text }}</span>
           </button>
         </div>
       </section>
@@ -599,11 +598,36 @@ onUnmounted(() => {
   .stats { justify-content: space-between; font-size: 1rem; }
   .card-grid { gap: 8px; }
 }
-.sentence-mode .card-grid { max-width: 840px; gap: clamp(4px, 1.2vw, 12px); }
-.sentence-mode .card { min-width: 0; padding: clamp(3px, 1vw, 10px); }
-.sentence-mode .card span { max-height: 100%; overflow: auto; overflow-wrap: anywhere; }
-.sentence-mode .card.zh-card { font-family: system-ui, sans-serif; font-weight: 650; color: var(--danger-color); font-size: clamp(.7rem, 1.5vw, 1.05rem); line-height: 1.23; }
-.sentence-mode .card.en-card { font-size: clamp(.75rem, 2vw, 1.3rem); }
+/* Share one text scale across all three sentence games. */
+.sentence-mode {
+  --sentence-size: clamp(1.125rem, min(1.55vw, 2.9dvh), 1.625rem);
+  --sentence-line-height: 1.32;
+  --sentence-font: system-ui, sans-serif;
+  --board-gap: clamp(6px, .9vw, 14px);
+  box-sizing: border-box;
+  font-family: var(--sentence-font);
+}
+
+.sentence-mode .card-grid {
+  max-width: none;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--board-gap);
+}
+
+.sentence-mode .card:is(.zh-card, .en-card) {
+  min-width: 0;
+  aspect-ratio: auto;
+  padding: clamp(6px, 1vw, 16px);
+  font: 650 var(--sentence-size) / var(--sentence-line-height) var(--sentence-font);
+}
+
+.sentence-mode .card.en-card { font-weight: 800; }
+.sentence-mode .card span { max-width: 100%; overflow-wrap: anywhere; }
+.sentence-mode .card:focus-visible { outline: 3px solid var(--primary-color, #2456a6); outline-offset: 1px; }
+
+.sentence-playing:not(.adaptive-mode) .card-grid {
+  grid-auto-rows: minmax(clamp(96px, calc((100dvh - 6 * var(--board-gap)) / 4), 236px), 1fr);
+}
 
 .card-group.mixed { display: contents; }
 .sentence-mode:not(.sentence-playing) { max-width: 1140px; }
@@ -644,7 +668,6 @@ onUnmounted(() => {
   box-shadow: inset 0 0 0 3px #d8ae6345;
 }
 .layout-options .magic-book-option strong::before { content: '✦'; margin-inline-end: .45em; color: #f6cf7e; }
-.adaptive-mode { max-width: 1150px; }
 .adaptive-mode .play-rail {
   color: #fff2d1;
   background: #30213b;
@@ -654,11 +677,15 @@ onUnmounted(() => {
 .adaptive-mode .play-rail dd { color: #ffdf9b; }
 .adaptive-mode .play-rail .back-btn { color: #fff2d1; background: #61364b; text-decoration: none; }
 .sentence-playing {
-  max-width: 1320px;
+  width: 100%;
+  max-width: none;
+  min-height: 100dvh;
   display: grid;
-  grid-template-columns: clamp(118px, 14vw, 176px) minmax(0, 1fr);
-  gap: clamp(8px, 2vw, 24px);
+  grid-template-columns: clamp(136px, 12vw, 206px) minmax(0, 1fr);
+  gap: clamp(10px, 1.5vw, 24px);
+  align-content: start;
   align-items: start;
+  padding: var(--board-gap);
 }
 .play-rail {
   position: sticky;
@@ -710,7 +737,6 @@ onUnmounted(() => {
   border-color: #896334;
   box-shadow: 0 2px 0 var(--book-spine);
 }
-.adaptive-board .en-card { font-family: Georgia, serif; }
 .adaptive-board .card:hover:not(:disabled), .adaptive-board .card:focus-visible {
   outline: 2px solid #79527f;
   outline-offset: 2px;
@@ -722,44 +748,95 @@ onUnmounted(() => {
   box-shadow: 0 0 12px #b8793966;
 }
 
-.adaptive-board .card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.adaptive-board .card { aspect-ratio: auto; min-height: 52px; padding: .7rem; }
-.adaptive-board .zh-card { min-height: 72px; text-align: left; justify-content: flex-start; font-size: 1rem; line-height: 1.45; }
-.adaptive-board .card span { max-height: none; overflow: visible; }
+.adaptive-board .card-group {
+  display: grid;
+  grid-template-rows: auto 1fr;
+}
+
+.sentence-mode .adaptive-board .card-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: minmax(clamp(94px, calc((100dvh - 124px) / 4), 205px), 1fr);
+}
+
+.adaptive-board .card.zh-card { text-align: left; justify-content: flex-start; }
 .selected-sentence { display: none; }
-@media (min-width: 701px) {
-  .adaptive-board { --book-card-height: clamp(112px, 11vw, 155px); }
-  .adaptive-board .card-grid { grid-auto-rows: var(--book-card-height); }
-  .adaptive-board .card { min-height: 0; height: 100%; }
-  .adaptive-board .card span { max-height: 100%; overflow: auto; }
-}
-@media (max-width: 700px) {
-  .sentence-playing { grid-template-columns: clamp(62px, 17vw, 92px) minmax(0, 1fr); padding-inline: 8px; gap: 8px; }
-  .play-rail { padding: .45rem .3rem; }
-  .play-rail h1, .play-rail .back-btn { font-size: .75rem; }
-  .play-rail .back-btn { padding: .25rem; }
-  .rail-stats { font-size: .8rem; margin-bottom: .65rem; }
-  .rail-stats dt { font-size: .7rem; }
-  .adaptive-board { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 4px 4px 7px; border-radius: 8px 16px 9px 8px; }
-  .adaptive-board .sentences { border-radius: 4px 12px 0 0; box-shadow: inset 7px 0 8px -8px #0007; }
-  .adaptive-board .sentences .card-grid { grid-template-columns: minmax(0, 1fr); }
-  .adaptive-board .words { position: sticky; bottom: 0; z-index: 2; background: var(--book-paper); border-top: 1px solid var(--book-spine); border-radius: 0 0 6px 4px; padding: .5rem .5rem max(.5rem, env(safe-area-inset-bottom)); box-shadow: 0 -5px 10px #0002; }
-  .adaptive-board .words h2 { font-size: 1rem; margin: 0 0 .4rem; }
-  .adaptive-board .words .card-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .adaptive-board .words .card { min-height: 44px; padding: .35rem; }
-  .selected-sentence { display: block; margin: 0 0 .4rem; overflow-wrap: anywhere; font-size: .9rem; }
-}
-.brick-mode.sentence-playing { max-width: 1600px; }
 .brick-board { min-width: 0; }
 .brick-penalties { display: inline-block; font-weight: 700; }
-.brick-instructions { margin: 0 0 8px; font-size: clamp(.88rem, 1.4vw, 1.1rem); line-height: 1.35; }
-.brick-questions { list-style: none; margin: 0; padding: 0; display: grid; gap: clamp(4px, .8vh, 10px); }
-@media (max-width: 680px) {
-  .brick-mode.sentence-playing { grid-template-columns: minmax(0, 1fr); gap: 4px; padding-top: 5px; }
-  .brick-questions { gap: 4px; }
-  .brick-mode .play-rail { position: static; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; }
-  .brick-mode .play-rail h1, .brick-mode .rail-stats { margin: 0; }
-  .brick-mode .rail-stats { display: flex; gap: 6px; }
-  .brick-mode .rail-stats > div { display: flex; align-items: baseline; gap: 3px; font-size: .75rem; }
+.brick-instructions { margin: 0 0 .65rem; font-size: clamp(.95rem, 1.3vw, 1.15rem); line-height: 1.4; }
+.brick-questions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: clamp(4px, .75dvh, 10px);
+  min-height: calc(100dvh - 82px - 2 * var(--board-gap));
+  grid-auto-rows: minmax(0, auto);
+}
+
+@media (max-width: 700px) {
+  .sentence-mode {
+    --sentence-size: clamp(1rem, 3.5vw, 1.2rem);
+    --board-gap: 7px;
+  }
+
+  .sentence-playing {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--board-gap);
+    padding-bottom: max(.75rem, env(safe-area-inset-bottom));
+  }
+
+  .play-rail {
+    position: static;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: .4rem .65rem;
+    padding: .5rem .65rem;
+  }
+
+  .play-rail h1 { margin: 0; font-size: 1rem; }
+  .rail-stats { display: flex; flex-wrap: wrap; gap: .25rem .65rem; margin: 0; }
+  .rail-stats > div { display: flex; align-items: baseline; gap: .25rem; }
+  .rail-stats dd { margin: 0; }
+  .play-rail .back-btn { display: grid; place-items: center; min-height: 44px; box-sizing: border-box; font-size: .875rem; }
+
+  .sentence-playing:not(.adaptive-mode) .card-grid { grid-auto-rows: minmax(80px, auto); }
+
+  .adaptive-board {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    padding: 4px 4px 7px;
+    border-radius: 8px 16px 9px 8px;
+  }
+
+  .adaptive-board .card-group { display: block; }
+  .adaptive-board .sentences { border-radius: 4px 12px 0 0; box-shadow: inset 7px 0 8px -8px #0007; }
+  .sentence-mode .adaptive-board .sentences .card-grid { grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(50px, auto); }
+
+  .adaptive-board .words {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    background: var(--book-paper);
+    border-top: 1px solid var(--book-spine);
+    border-radius: 0 0 6px 4px;
+    padding: .5rem .5rem max(.5rem, env(safe-area-inset-bottom));
+    box-shadow: 0 -5px 10px #0002;
+  }
+
+  .adaptive-board .words h2 { font-size: 1rem; margin: 0 0 .4rem; }
+  .sentence-mode .adaptive-board .words .card-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: minmax(44px, auto); }
+  .selected-sentence { display: block; margin: 0 0 .4rem; overflow-wrap: anywhere; font-size: var(--sentence-size); }
+
+  .brick-questions { min-height: 0; gap: 8px; }
+}
+
+@media (max-width: 520px) {
+  .sentence-playing:not(.adaptive-mode) .card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-height: 480px) and (max-width: 700px) {
+  .adaptive-board .words { position: static; }
 }
 </style>
