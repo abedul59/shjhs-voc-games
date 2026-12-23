@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { displayLawNotes, readLawNotes, sanitizeLawNote, writeLawNotes } from '../utils/lawNotes.js';
+import { displayLawNotes, pastedLawNoteHtml, readLawNotes, sanitizeLawNote, writeLawNotes } from '../utils/lawNotes.js';
 
 test('plain and older criminal-law notes retain their original interpretation', () => {
   const plain = '首段 <b>字面文字</b>\n次段';
@@ -28,4 +28,23 @@ test('stored rich notes are filtered before being rendered', () => {
   assert.match(rendered, /<p style="color:red">/);
   assert.match(rendered, /href="https:\/\/example.com"/);
   assert.doesNotMatch(rendered, /position|javascript:|script/);
+});
+
+test('pasted Markdown source becomes real tables and formatting', () => {
+  const source = '### 比較\n| 規範類型 | 是否支付償金 |\n| --- | --- |\n| **人工過水權（通過排水權）** | 低地所有人**不得妨阻**（例如築牆）。<br>**「有償」**的補償 |\n\n1. 甲\n2. 乙';
+  const html = pastedLawNoteHtml('', source);
+  assert.match(html, /<h3>比較<\/h3>/);
+  assert.match(html, /<th>規範類型<\/th>/);
+  assert.match(html, /<td><strong>人工過水權（通過排水權）<\/strong><\/td>/);
+  assert.match(html, /<strong>不得妨阻<\/strong>（例如築牆）。<br \/><strong>「有償」<\/strong>的補償/);
+  assert.match(html, /<ol><li>甲<\/li><li>乙<\/li><\/ol>/);
+  assert.doesNotMatch(html, /\*\*|---|\n/);
+  assert.equal(pastedLawNoteHtml(`<div>${source.replaceAll('\n', '<br>')}</div>`, source), html);
+});
+
+test('pasted web formatting and ordinary legal text are left alone', () => {
+  const table = '<table><tbody><tr><td>要件</td></tr></tbody></table>';
+  assert.equal(pastedLawNoteHtml(table, '**要件**'), table);
+  assert.equal(pastedLawNoteHtml('', '第 1~3 條\n1. 甲 < 乙'), '第 1~3 條<br />1. 甲 &lt; 乙');
+  assert.match(pastedLawNoteHtml('', '**參照**第 1~3 條、5~7 條\n    縮排<script>x</script>'), /1~3 條、5~7 條<br \/>\s*縮排&lt;script&gt;x&lt;\/script&gt;/);
 });

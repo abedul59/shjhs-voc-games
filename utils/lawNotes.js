@@ -1,5 +1,6 @@
 import sanitizeHtml from 'sanitize-html';
 import { decodeHTML } from 'entities';
+import { Marked } from 'marked';
 
 const PLAIN_NOTES_PREFIX = 'law-notes:v1\n';
 const RICH_NOTES_PREFIX = 'law-notes:v2\n';
@@ -55,6 +56,48 @@ export function sanitizeLawNote(html) {
 export function plainLawNoteHtml(text) {
   return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
     .replace(/\r\n?|\n/g, '<br />');
+}
+
+const markdown = new Marked({
+  gfm: true,
+  breaks: true,
+  tokenizer: {
+    // 中文標點緊鄰 ** 時，標準 Markdown 不視為粗體，因此直接配對成對的 **。
+    emStrong(src) {
+      const match = /^\*\*(?=\S)([^\n]*?\S)\*\*(?!\*)/.exec(src);
+      return match ? { type: 'strong', raw: match[0], text: match[1], tokens: this.lexer.inlineTokens(match[1]) } : false;
+    },
+    // 縮排段落、底線分隔與「1~3 條」都是一般文字，不套用程式碼、標題或刪除線。
+    code() {},
+    lheading() {},
+    del(src) { return src.startsWith('~~') ? false : undefined; }
+  },
+  renderer: {
+    html({ text }) { return /^<br\s*\/?>$/i.test(text.trim()) ? '<br />' : plainLawNoteHtml(text); }
+  }
+});
+
+export function looksLikeMarkdown(text) {
+  return /^\s*\|?\s*:?-{3,}:?\s*\|[\s|:-]*$/m.test(text)
+    || /\*\*(?=\S)[^\n]*?\S\*\*/.test(text)
+    || /^ {0,3}(?:#{1,6}\s+\S|```)/m.test(text)
+    || /\[[^\]\n]+\]\(https?:\/\/[^)\s]+\)/.test(text)
+    || (text.match(/^\s*[-*+]\s+\S/gm) || []).length > 1;
+}
+
+export function markdownLawNoteHtml(text) {
+  const html = markdown.parse(text.replace(/\r\n?/g, '\n'));
+  // 筆記以 pre-wrap 顯示，移除標籤間的排版換行，只保留程式碼區塊內的換行。
+  return sanitizeLawNote(html.split(/(<pre>[\s\S]*?<\/pre>)/)
+    .map(part => part.startsWith('<pre>') ? part : part.replace(/\n/g, '')).join(''));
+}
+
+// 有實際排版的網頁內容優先；只有 Markdown 原始碼時（例如 AI 的複製按鈕）轉成格式。
+export function pastedLawNoteHtml(rich, plain) {
+  const formatted = rich ? sanitizeLawNote(rich) : '';
+  if (/<(?:table|ul|ol|h[1-6]|strong|b)\b/i.test(formatted)) return formatted;
+  if (looksLikeMarkdown(plain)) return markdownLawNoteHtml(plain);
+  return formatted || plainLawNoteHtml(plain);
 }
 
 function parseNoteList(value) {
