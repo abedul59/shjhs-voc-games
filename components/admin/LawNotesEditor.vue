@@ -1,6 +1,6 @@
 <script setup>
 import { nextTick, ref, useId, watch } from 'vue';
-import { plainLawNoteHtml, readLawNotes, sanitizeLawNote, writeLawNotes } from '~/utils/lawNotes';
+import { pastedLawNoteHtml, readLawNotes, sanitizeLawNote, writeLawNotes } from '~/utils/lawNotes';
 
 const props = defineProps({ legacyRich: Boolean });
 const notes = defineModel({ type: String });
@@ -30,9 +30,7 @@ function pasteNote(event, entry) {
   const clipboard = event.clipboardData;
   if (!clipboard) return;
   const editor = event.currentTarget;
-  const rich = clipboard.getData('text/html');
-  const plain = clipboard.getData('text/plain');
-  const html = rich ? sanitizeLawNote(rich) || plainLawNoteHtml(plain) : plainLawNoteHtml(plain);
+  const html = pastedLawNoteHtml(clipboard.getData('text/html'), clipboard.getData('text/plain'));
   if (!html) return;
 
   // Native insertion preserves the browser's undo history.
