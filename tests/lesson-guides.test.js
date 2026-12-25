@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { cCppLessons } from '../lib/c-cpp-course.js';
 import { applyLessonGuides } from '../lib/lesson-guides/apply.js';
+import { goLessons } from '../lib/go-course.js';
 import { cCppGuides } from '../lib/lesson-guides/c-cpp/index.js';
+import { goGuides } from '../lib/lesson-guides/go/index.js';
 
-const courses = [['C／C++', cCppLessons, cCppGuides]];
+const courses = [['C／C++', cCppLessons, cCppGuides], ['Go', goLessons, goGuides]];
 const flat = (text) => text.replace(/\s+/g, ' ').trim();
 
 for (const [name, original, guides] of courses) {
