@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { cCppLessons } from '../lib/c-cpp-course.js';
+import { applyLessonGuides } from '../lib/lesson-guides/apply.js';
+import { cCppGuides } from '../lib/lesson-guides/c-cpp/index.js';
+
+const courses = [['C／C++', cCppLessons, cCppGuides]];
+const flat = (text) => text.replace(/\s+/g, ' ').trim();
+
+for (const [name, original, guides] of courses) {
+  const lessons = applyLessonGuides(original, guides);
+
+  test(`${name}：每一課都套用專屬教材，且 id 與順序不變`, () => {
+    assert.deepEqual(lessons.map((l) => [l.id, l.order, l.stage]), original.map((l) => [l.id, l.order, l.stage]));
+    lessons.forEach((lesson, index) => assert.notEqual(lesson, original[index], `${lesson.id} 沒有專屬教材`));
+    const ids = new Set(original.map((l) => l.id));
+    Object.keys(guides).forEach((id) => assert.ok(ids.has(id), `${id} 對不到課程`));
+  });
+
+  test(`${name}：解答能通過檢查，起始碼不能直接通過`, () => {
+    for (const { id, challenge } of lessons) {
+      const passes = (code) => challenge.required.every((token) => flat(code).includes(flat(token)));
+      assert.ok(passes(challenge.solution), `${id} 解答未通過`);
+      assert.ok(!passes(challenge.starter), `${id} 起始碼直接通過`);
+      assert.match(challenge.starter, /TODO/, `${id} 起始碼沒有 TODO`);
+    }
+  });
+
+  test(`${name}：測驗題目不重複，答案沒有集中在同一選項`, () => {
+    assert.equal(new Set(lessons.map((l) => l.quiz.question)).size, lessons.length);
+    const counts = [0, 0, 0, 0];
+    for (const { id, quiz } of lessons) {
+      assert.equal(new Set(quiz.choices).size, 4, id);
+      counts[quiz.answer] += 1;
+    }
+    assert.ok(Math.max(...counts) <= lessons.length * 0.45 && Math.min(...counts) >= lessons.length * 0.1, counts.join('/'));
+  });
+}
