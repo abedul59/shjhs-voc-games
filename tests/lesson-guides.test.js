@@ -4,11 +4,18 @@ import { cCppLessons } from '../lib/c-cpp-course.js';
 import { applyLessonGuides } from '../lib/lesson-guides/apply.js';
 import { goLessons } from '../lib/go-course.js';
 import { rustLessons } from '../lib/rust-course.js';
+import { pythonMojoLessons } from '../lib/python-mojo-course.js';
 import { cCppGuides } from '../lib/lesson-guides/c-cpp/index.js';
 import { goGuides } from '../lib/lesson-guides/go/index.js';
 import { rustGuides } from '../lib/lesson-guides/rust/index.js';
+import { pythonMojoGuides } from '../lib/lesson-guides/python-mojo/index.js';
 
-const courses = [['C／C++', cCppLessons, cCppGuides], ['Go', goLessons, goGuides], ['Rust', rustLessons, rustGuides]];
+const courses = [
+  ['C／C++', cCppLessons, cCppGuides],
+  ['Go', goLessons, goGuides],
+  ['Rust', rustLessons, rustGuides],
+  ['Python／Mojo', pythonMojoLessons, pythonMojoGuides]
+];
 const flat = (text) => text.replace(/\s+/g, ' ').trim();
 
 for (const [name, original, guides] of courses) {
