@@ -83,6 +83,11 @@ const deleteCourse = async (id, subject) => {
       <p>個人專屬題庫與法典學習系統</p>
     </div>
 
+    <NuxtLink to="/admin/law-exam/custom-note" class="custom-note-entry">
+      <span class="custom-note-icon">📒</span>
+      <span><strong>個人讀書筆記專區</strong><small>不限科目與講數，支援 JSON、CSV、Markdown 匯入</small></span>
+    </NuxtLink>
+
     <div class="cards-grid">
       <NuxtLink to="/admin/law-exam/practice" class="dash-card practice-card">
         <div class="icon">🎯</div><h2>開始刷題練習</h2>
@@ -285,6 +290,12 @@ const deleteCourse = async (id, subject) => {
 /* 舊有樣式不變 */
 .dashboard-container { font-family: sans-serif; max-width: 1100px; margin: 0 auto; padding: 40px 20px; }
 .header { text-align: center; margin-bottom: 40px; }
+.custom-note-entry { display: flex; align-items: center; gap: 18px; margin-bottom: 25px; padding: 20px 24px; border-radius: 16px; background: linear-gradient(135deg, #1d4ed8, #3b82f6); color: white; text-decoration: none; box-shadow: 0 4px 10px rgba(37,99,235,0.25); transition: transform 0.2s; }
+.custom-note-entry:hover { transform: translateY(-3px); }
+.custom-note-entry strong, .custom-note-entry small { display: block; }
+.custom-note-entry strong { font-size: 20px; }
+.custom-note-entry small { margin-top: 5px; font-size: 14px; opacity: 0.9; }
+.custom-note-icon { font-size: 40px; }
 .rust-card { background: linear-gradient(135deg, #1f2428, #9a3412) !important; color: white !important; border-color: #fb923c !important; }
 .go-card { background: linear-gradient(135deg, #10252e, #087e8b) !important; color: white !important; border-color: #22d3ee !important; }
 .nuxt-card { background: linear-gradient(135deg, #17132b, #075e54) !important; color: white !important; border-color: #34d399 !important; }
