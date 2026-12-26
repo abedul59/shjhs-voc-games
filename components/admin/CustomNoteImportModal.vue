@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { customNoteRows, decodeNoteFile, findDuplicateTopics, parseCustomNotes } from '~/utils/customNoteImport';
+import { customNoteRows, decodeNoteFile, parseCustomNotes, planNoteImport, questionBankRows } from '~/utils/customNoteImport';
+import { questionStem } from '~/utils/customNoteQuiz';
 
 const props = defineProps({ targetSubject: { type: String, default: '' } });
 const emit = defineEmits(['close', 'imported']);
@@ -13,7 +14,9 @@ const newSubject = ref('');
 const filename = ref('');
 const notes = ref([]);
 const selected = ref([]);
-const duplicates = ref([]);
+const existingNotes = ref([]);
+const mode = ref('overwrite');
+const syncBank = ref(false);
 const warnings = ref([]);
 const errorMessage = ref('');
 const isChecking = ref(false);
@@ -23,10 +26,14 @@ const isReady = ref(false);
 const targetName = computed(() => (target.value === NEW_SUBJECT ? newSubject.value.trim() : target.value));
 const isNewTarget = computed(() => !subjects.value.includes(targetName.value));
 const selectedCount = computed(() => selected.value.filter(Boolean).length);
+const plan = computed(() => planNoteImport(notes.value, existingNotes.value, mode.value));
+const duplicateCount = computed(() => plan.value.filter(item => item.duplicate).length);
+const quizCount = computed(() => notes.value.reduce((total, note) => total + note.quiz_questions.length, 0));
+const selectedQuizCount = computed(() => notes.value.reduce((total, note, index) => total + (selected.value[index] ? note.quiz_questions.length : 0), 0));
 const canImport = computed(() => isReady.value && targetName.value && selectedCount.value && !isImporting.value);
 const allSelected = computed({
-  get: () => selected.value.length > 0 && selected.value.every(Boolean),
-  set: value => { selected.value = notes.value.map(() => value); }
+  get: () => selectedCount.value > 0 && plan.value.every((item, index) => item.action === 'skip' || selected.value[index]),
+  set: value => { selected.value = plan.value.map(item => value && item.action !== 'skip'); }
 });
 
 async function loadSubjects() {
@@ -64,28 +71,59 @@ async function readFile(event) {
   }
 }
 
-// 目標科目改變時重新比對，並把可能重複與非講次的項目預設為不勾選。
+// 預設勾選：非講次、檔案內重複與要略過的講次除外。
+function resetSelection() {
+  selected.value = notes.value.map((note, index) => !note.optional && !plan.value[index].repeated && plan.value[index].action !== 'skip');
+}
+watch(mode, resetSelection);
+
+// 目標科目改變時重新比對既有講次。
 let checkId = 0;
 async function checkDuplicates() {
   const id = ++checkId;
   isReady.value = false;
   if (!notes.value.length) return;
-  let topics = [];
+  let current = [];
   if (!isNewTarget.value) {
     isChecking.value = true;
-    const { data, error } = await supabase.from('custom_notes').select('topic').eq('subject', targetName.value);
+    const { data, error } = await supabase.from('custom_notes').select('id, topic').eq('subject', targetName.value).order('created_at');
     if (id !== checkId) return;
     isChecking.value = false;
     if (error) { errorMessage.value = '無法比對現有筆記：' + error.message; return; }
-    topics = data.map(note => note.topic);
+    current = data;
   }
   isChecking.value = false;
   errorMessage.value = '';
-  duplicates.value = findDuplicateTopics(notes.value, topics);
-  selected.value = notes.value.map((note, index) => !note.optional && !duplicates.value[index]);
+  existingNotes.value = current;
+  resetSelection();
   isReady.value = true;
 }
 watch(() => (isNewTarget.value ? '' : targetName.value), checkDuplicates);
+
+// 逐頁讀取，避免總題庫超過單次查詢上限時漏掉已存在的題目。
+async function bankQuestionTexts() {
+  const texts = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase.from('law_exam_questions').select('question_text').order('id').range(from, from + 999);
+    if (error) throw error;
+    texts.push(...data.map(item => item.question_text));
+    if (data.length < 1000) return texts;
+  }
+}
+
+async function syncQuestions(chosen, subject) {
+  try {
+    const all = chosen.reduce((total, note) => total + note.quiz_questions.length, 0);
+    const rows = questionBankRows(chosen, subject, await bankQuestionTexts());
+    if (rows.length) {
+      const { error } = await supabase.from('law_exam_questions').insert(rows);
+      if (error) throw error;
+    }
+    return `總題庫新增 ${rows.length} 題${all > rows.length ? `，略過已存在的 ${all - rows.length} 題` : ''}。`;
+  } catch (error) {
+    return `⚠️ 筆記已匯入，但寫入總題庫失敗：${error.message}\n再匯入一次並勾選同步即可補上，不會產生重複講次。`;
+  }
+}
 
 async function importNotes() {
   if (!canImport.value) return;
@@ -105,11 +143,22 @@ async function importNotes() {
       subjects.value.push(subject);
       target.value = subject;
     }
-    const rows = customNoteRows(notes.value.filter((_, index) => selected.value[index]), subject);
-    // 一次寫入：失敗時整批都不會留下。
-    const { error } = await supabase.from('custom_notes').insert(rows);
+    const items = notes.value.map((note, index) => ({ note, id: plan.value[index].id })).filter((_, index) => selected.value[index]);
+    let existingRows = [];
+    if (items.some(item => item.id)) {
+      const { data, error } = await supabase.from('custom_notes').select('*').eq('subject', subject);
+      if (error) throw new Error('讀取既有筆記失敗：' + error.message);
+      existingRows = data;
+    }
+    const rows = customNoteRows(items, subject, existingRows, () => crypto.randomUUID());
+    // 新增與更新在同一次寫入完成：失敗時整批都不會變動。
+    const { error } = await supabase.from('custom_notes').upsert(rows, { onConflict: 'id' });
     if (error) throw new Error('匯入失敗，沒有寫入任何筆記：' + error.message);
-    alert(`✅ 已匯入 ${rows.length} 篇筆記到「${subject}」。`);
+    const kept = new Set(existingRows.map(row => row.id));
+    const updated = rows.filter(row => kept.has(row.id)).length;
+    const messages = [`✅ 「${subject}」新增 ${rows.length - updated} 講、更新 ${updated} 講，共 ${selectedQuizCount.value} 題隨堂測驗。`];
+    if (syncBank.value && selectedQuizCount.value) messages.push(await syncQuestions(items.map(item => item.note), subject));
+    alert(messages.join('\n'));
     emit('imported', subject);
   } catch (error) {
     errorMessage.value = error.message;
@@ -152,24 +201,45 @@ async function importNotes() {
             </div>
           </div>
 
+          <div v-if="duplicateCount" class="option-row">
+            <label for="import-mode">有 {{ duplicateCount }} 講與既有標題相同</label>
+            <select id="import-mode" v-model="mode" :disabled="isImporting">
+              <option value="overwrite">覆蓋更新同標題講次</option>
+              <option value="skip">略過，不匯入</option>
+              <option value="add">另外新增一份</option>
+            </select>
+            <small v-if="mode === 'overwrite'">只更新檔案裡有內容的欄位；個人筆記會合併，不會刪掉你原有的區塊。講義或題目若曾自行修改，會換成檔案的版本。</small>
+          </div>
+          <label v-if="quizCount" class="option-row sync-row">
+            <input v-model="syncBank" type="checkbox" :disabled="isImporting" />
+            <span>同步將測驗題目寫入 <code>law_exam_questions</code> 總題庫<small>題目相同者不會重複新增</small></span>
+          </label>
+
+          <p class="summary">共解析出 {{ notes.length }} 講筆記、合計 {{ quizCount }} 題隨堂測驗</p>
           <div class="preview-head">
             <label><input v-model="allSelected" type="checkbox" :disabled="!isReady || isImporting" /> 全選</label>
-            <span>{{ isChecking ? '比對現有筆記中...' : `解析出 ${notes.length} 筆，已選 ${selectedCount} 筆` }}</span>
+            <span>{{ isChecking ? '比對現有筆記中...' : `已選 ${selectedCount} 講、${selectedQuizCount} 題` }}</span>
           </div>
           <ol class="preview-list">
             <li v-for="(note, index) in notes" :key="index">
               <label>
-                <input v-model="selected[index]" type="checkbox" :disabled="!isReady || isImporting" />
+                <input v-model="selected[index]" type="checkbox" :disabled="!isReady || isImporting || plan[index].action === 'skip'" />
                 <span class="preview-text">
                   <strong>{{ index + 1 }}. {{ note.topic }}</strong>
                   <small v-if="note.introduction">{{ note.introduction }}</small>
                   <span class="badges">
-                    <em v-if="duplicates[index]" class="badge duplicate">可能重複</em>
+                    <em class="badge quiz-badge">🎯 {{ note.quiz_questions.length }} 題</em>
+                    <em v-if="plan[index].duplicate" class="badge duplicate">{{ { update: '覆蓋更新', skip: '略過', insert: '另外新增' }[plan[index].action] }}</em>
+                    <em v-if="plan[index].repeated" class="badge duplicate">檔案內重複</em>
                     <em v-if="note.optional" class="badge">非講次</em>
                     <em v-if="note.subject && note.subject !== targetName" class="badge">原科目：{{ note.subject }}</em>
                   </span>
                 </span>
               </label>
+              <details v-if="note.quiz_questions.length">
+                <summary>查看題目</summary>
+                <ol><li v-for="(question, number) in note.quiz_questions" :key="number">{{ questionStem(question) }}</li></ol>
+              </details>
             </li>
           </ol>
         </template>
@@ -178,7 +248,7 @@ async function importNotes() {
       <div class="modal-footer">
         <button class="btn-cancel" :disabled="isImporting" @click="close">取消</button>
         <button class="btn-confirm" :disabled="!canImport" @click="importNotes">
-          {{ isImporting ? '匯入中...' : `確認匯入 ${selectedCount} 筆` }}
+          {{ isImporting ? '匯入中...' : `確認匯入 ${selectedCount} 講` }}
         </button>
       </div>
     </div>
@@ -204,7 +274,7 @@ async function importNotes() {
 .target-row { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-top: 20px; }
 .target-row label { display: block; margin-bottom: 5px; font-size: 13px; font-weight: bold; color: #475569; }
 .target-row select, .target-row input { width: 100%; padding: 10px; border: 1px solid #cbd5e1; border-radius: 8px; box-sizing: border-box; font-size: 15px; background: white; }
-.preview-head { display: flex; justify-content: space-between; gap: 10px; margin: 20px 0 8px; font-size: 14px; font-weight: bold; color: #475569; }
+.preview-head { display: flex; justify-content: space-between; gap: 10px; margin: 10px 0 8px; font-size: 14px; font-weight: bold; color: #475569; }
 .preview-list { list-style: none; margin: 0; padding: 0; border: 1px solid #e2e8f0; border-radius: 10px; }
 .preview-list li + li { border-top: 1px solid #e2e8f0; }
 .preview-list label { display: flex; gap: 12px; padding: 12px; cursor: pointer; }
@@ -213,6 +283,16 @@ async function importNotes() {
 .badges { display: flex; flex-wrap: wrap; gap: 6px; }
 .badge { padding: 2px 8px; border-radius: 6px; background: #e2e8f0; color: #475569; font-size: 12px; font-style: normal; font-weight: bold; }
 .duplicate { background: #ffedd5; color: #c2410c; }
+.quiz-badge { background: #dbeafe; color: #1d4ed8; }
+.option-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 15px; padding: 12px; border: 1px solid #e2e8f0; border-radius: 10px; background: #f8fafc; font-size: 14px; font-weight: bold; color: #475569; }
+.option-row select { padding: 8px; border: 1px solid #cbd5e1; border-radius: 8px; background: white; font-size: 14px; }
+.option-row small { display: block; flex-basis: 100%; color: #64748b; font-weight: normal; }
+.sync-row { flex-wrap: nowrap; cursor: pointer; }
+.summary { margin: 20px 0 0; font-weight: bold; }
+.preview-list details { padding: 0 12px 12px 38px; font-size: 13px; color: #475569; }
+.preview-list summary { color: #2563eb; cursor: pointer; }
+.preview-list details ol { margin: 8px 0 0; padding-left: 22px; line-height: 1.6; overflow-wrap: anywhere; }
+.preview-list details li + li { border-top: none; }
 .btn-cancel, .btn-confirm { padding: 10px 20px; border-radius: 8px; font-weight: bold; font-size: 15px; cursor: pointer; }
 .btn-cancel { background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; }
 .btn-confirm { background: #2563eb; color: white; border: none; }

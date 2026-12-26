@@ -1,4 +1,4 @@
--- 在正式 Supabase 專案的 SQL Editor 執行一次。
+-- 在正式 Supabase 專案的 SQL Editor 執行；尚未建表會一併建立，已建表則只補上缺少的欄位。
 -- 自訂科目讀書筆記專區：與 custom_courses、course_notes 完全獨立。
 -- 可重複執行，不會刪除或改動既有資料。
 begin;
@@ -54,6 +54,18 @@ create policy custom_notes_app_access on public.custom_notes
 grant usage on schema public to anon, authenticated;
 grant select, insert, update, delete
   on public.custom_note_subjects, public.custom_notes to anon, authenticated;
+
+notify pgrst, 'reload schema';
+commit;
+
+-- 自訂科目讀書筆記專區：每講的隨堂測驗題目。需先執行 20261226_custom_notes.sql。
+begin;
+
+alter table public.custom_notes
+  add column if not exists quiz_questions jsonb default '[]'::jsonb;
+
+comment on column public.custom_notes.quiz_questions is
+  '隨堂測驗陣列：exam_year、question_text、opt_a~d、answer、exp_a~d_text、exp_a~d_url。';
 
 notify pgrst, 'reload schema';
 commit;

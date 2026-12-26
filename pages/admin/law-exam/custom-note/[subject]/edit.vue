@@ -1,6 +1,7 @@
 <script setup>
 import { nextTick, onMounted, ref } from 'vue';
 import { CUSTOM_NOTE_LINKS, linkifyText, readPersonalNotes } from '~/utils/customNoteImport';
+import { QUIZ_LETTERS, readQuizQuestions } from '~/utils/customNoteQuiz';
 import { pastedLawNoteHtml, sanitizeLawNote } from '~/utils/lawNotes';
 
 definePageMeta({ middleware: ['auth', 'law-auth'] });
@@ -28,6 +29,7 @@ const form = ref({
 let nextBlockId = 0;
 const makeBlock = (html = '') => ({ id: nextBlockId++, html });
 const personalBlocks = ref([makeBlock()]);
+const quizItems = ref([]);
 
 onMounted(async () => {
   const [meta, note] = await Promise.all([
@@ -45,6 +47,7 @@ onMounted(async () => {
     for (const key of Object.keys(form.value)) form.value[key] = note.data[key] || '';
     const stored = readPersonalNotes(note.data.personal_notes);
     personalBlocks.value = (stored.length ? stored : ['']).map(makeBlock);
+    quizItems.value = readQuizQuestions(note.data.quiz_questions).map((question, id) => ({ id, question }));
   }
   isLoading.value = false;
   await nextTick();
@@ -120,6 +123,22 @@ function removePersonalNote(block) {
   if (!personalBlocks.value.length) personalBlocks.value.push(makeBlock());
 }
 
+// 完全空白的題目直接略過；其餘題目必須能作答與批改。
+function collectQuiz() {
+  const questions = [];
+  for (const [index, { question }] of quizItems.value.entries()) {
+    const values = Object.fromEntries(Object.entries(question).map(([key, value]) => [key, value.trim()]));
+    if (!Object.values(values).some(Boolean)) continue;
+    const missing = !values.question_text ? '題幹'
+      : QUIZ_LETTERS.filter(letter => values[`opt_${letter}`]).length < 2 ? '至少兩個選項'
+        : !values.answer ? '正確答案'
+          : !values[`opt_${values.answer.toLowerCase()}`] ? '正確答案的選項內容' : '';
+    if (missing) return { error: `隨堂測驗第 ${index + 1} 題缺少${missing}。` };
+    questions.push(values);
+  }
+  return { questions };
+}
+
 async function handleSave() {
   if (isSaving.value) return;
   readEditors();
@@ -129,9 +148,14 @@ async function handleSave() {
     activeTab.value = 'basic';
     return alert('請填寫講次/主題！');
   }
+  const quiz = collectQuiz();
+  if (quiz.error) {
+    activeTab.value = 'quiz';
+    return alert(quiz.error);
+  }
   isSaving.value = true;
   const payload = {
-    ...form.value, topic,
+    ...form.value, topic, quiz_questions: quiz.questions,
     personal_notes: JSON.stringify(personalBlocks.value.map(block => block.html).filter(Boolean))
   };
   const table = supabase.from('custom_notes');
@@ -167,6 +191,7 @@ async function handleSave() {
         <button :class="{ active: activeTab === 'basic' }" @click="switchTab('basic')">⚙️ 基礎與連結</button>
         <button :class="{ active: activeTab === 'ai' }" @click="switchTab('ai')">🤖 AI 匯出內容</button>
         <button :class="{ active: activeTab === 'study' }" @click="switchTab('study')">✍️ 個人筆記區</button>
+        <button :class="{ active: activeTab === 'quiz' }" @click="switchTab('quiz')">🎯 隨堂測驗編輯</button>
       </div>
 
       <section v-show="activeTab === 'basic'" class="tab-content">
@@ -211,6 +236,10 @@ async function handleSave() {
             <div ref="urlsRef" contenteditable="true" aria-label="關聯網址" class="rich-textarea input-field urls-font" placeholder="貼上網址..." @paste="pasteRichText"></div>
           </div>
         </div>
+      </section>
+
+      <section v-show="activeTab === 'quiz'" class="tab-content">
+        <AdminCustomNoteQuizEditor v-model="quizItems" />
       </section>
 
       <div class="tab-actions"><button class="save-btn" :disabled="isSaving" @click="handleSave">{{ isSaving ? '儲存中...' : '💾 儲存' }}</button></div>

@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue';
 import { CUSTOM_NOTE_LINKS, displayNoteHtml, readPersonalNotes, safeNoteUrl } from '~/utils/customNoteImport';
+import { readQuizQuestions } from '~/utils/customNoteQuiz';
 
 definePageMeta({ middleware: ['auth', 'law-auth'] });
 
@@ -14,12 +15,14 @@ const subjectMeta = ref({ icon: '📚', theme_color: '#3b82f6' });
 const isLoading = ref(true);
 const loadError = ref('');
 const activeTab = ref('summary');
-const tabs = [
+const quizQuestions = computed(() => readQuizQuestions(noteData.value?.quiz_questions));
+const tabs = computed(() => [
   { key: 'summary', label: '📝 摘要' },
   { key: 'transcript', label: '📜 逐字稿' },
   { key: 'personal', label: '✍️ 筆記' },
-  { key: 'urls', label: '🔗 網址' }
-];
+  { key: 'urls', label: '🔗 網址' },
+  { key: 'quiz', label: `🎯 隨堂測驗 (${quizQuestions.value.length})` }
+]);
 
 onMounted(async () => {
   const [meta, note] = await Promise.all([
@@ -87,6 +90,10 @@ const openPortal = url => { if (url) window.open(url, '_blank', 'noopener,norefe
             </div>
             <div v-show="activeTab === 'urls'" class="formatted-rich-text urls-font">
               <div v-if="urlsHtml" v-html="urlsHtml"></div><p v-else class="empty-hint">尚未新增</p>
+            </div>
+            <div v-show="activeTab === 'quiz'">
+              <AdminCustomNoteQuiz v-if="quizQuestions.length" :questions="quizQuestions" />
+              <p v-else class="empty-hint">尚未新增題目，可在編輯頁的「隨堂測驗編輯」建立。</p>
             </div>
           </div>
         </main>
