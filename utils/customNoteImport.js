@@ -2,6 +2,7 @@ import Papa from 'papaparse';
 import sanitizeHtml from 'sanitize-html';
 import { decodeHTML } from 'entities';
 import { Marked } from 'marked';
+import { extractMarkdownQuiz, matchQuestionsToLectures, readQuizQuestions } from './customNoteQuiz.js';
 import { looksLikeMarkdown, plainLawNoteHtml, sanitizeLawNote } from './lawNotes.js';
 
 export const CUSTOM_NOTE_LINKS = [
@@ -85,6 +86,7 @@ function toNote(row) {
     transcript: richHtml(row.transcript),
     personal_notes: JSON.stringify(readPersonalNotes(row.personal_notes).map(richHtml)),
     associated_urls: richHtml(row.associated_urls),
+    quiz_questions: readQuizQuestions(row.quiz_questions),
     ...Object.fromEntries(CUSTOM_NOTE_LINKS.map(({ key }) => [key, cell(row[key])]))
   };
 }
@@ -96,6 +98,26 @@ function fromRows(rows, warnings) {
   return notes;
 }
 
+// 把獨立列出的題目配對到講次；講次若已有自己的題目就不再加入。
+function assignQuestions(notes, questions, warnings) {
+  const existing = new Set(notes.flatMap(note => note.quiz_questions.map(question => question.question_text)));
+  const pending = questions.filter(question => !existing.has(question.question_text));
+  if (!pending.length) return;
+  const targets = notes.filter(note => !note.quiz_questions.length);
+  if (!targets.length) {
+    warnings.push(`另有 ${pending.length} 題無法歸入講次（每一講都已有自己的題目），不會匯入。`);
+    return;
+  }
+  matchQuestionsToLectures(pending, targets.map(note => note.topic))
+    .forEach((target, index) => targets[target].quiz_questions.push(pending[index]));
+  warnings.push(`${pending.length} 題測驗沒有標明講次，已依條號、關鍵字與順序自動配對，請展開核對。`);
+}
+
+function checkAnswers(notes, warnings) {
+  const missing = notes.flatMap(note => note.quiz_questions).filter(question => !question.answer).length;
+  if (missing) warnings.push(`有 ${missing} 題沒有單一正確答案，匯入後請到編輯器補上，否則無法批改。`);
+}
+
 function parseJson(text) {
   let data;
   try { data = JSON.parse(text); } catch { throw new Error('JSON 格式不正確，無法解析。'); }
@@ -103,8 +125,7 @@ function parseJson(text) {
   if (!Array.isArray(rows)) throw new Error('JSON 裡找不到 course_notes 陣列。');
   const warnings = [];
   const notes = fromRows(rows, warnings);
-  const questions = data.law_exam_questions;
-  if (Array.isArray(questions) && questions.length) warnings.push(`已略過 ${questions.length} 題測驗題（law_exam_questions），這裡只匯入筆記。`);
+  assignQuestions(notes, readQuizQuestions(data.law_exam_questions), warnings);
   return { notes, warnings };
 }
 
@@ -118,7 +139,12 @@ function parseCsv(text) {
   const warnings = [];
   const damaged = errors.filter(error => error.type !== 'Delimiter');
   if (damaged.length) warnings.push(`CSV 有 ${damaged.length} 處格式異常（例如引號或欄位數不符），請仔細核對預覽。`);
-  return { notes: fromRows(data, warnings), warnings };
+  const notes = fromRows(data, warnings);
+  const broken = data.filter(row => cell(row.topic) && cell(row.quiz_questions) && !readQuizQuestions(row.quiz_questions).length
+    && cell(row.quiz_questions) !== '[]').length;
+  if (broken) warnings.push(`有 ${broken} 講的 quiz_questions 不是有效的 JSON 陣列，題目不會匯入。`);
+  if (!fields.includes('quiz_questions')) warnings.push('這個 CSV 沒有 quiz_questions 欄位，只會匯入講義；更新既有講次時會保留原有題目。');
+  return { notes, warnings };
 }
 
 function splitMarkdown(text) {
@@ -135,7 +161,8 @@ function splitMarkdown(text) {
   return sections;
 }
 
-function sectionNote({ title, lines }) {
+function sectionNote({ level, title, lines: source }) {
+  const { rest: lines, questions } = extractMarkdownQuiz(source, line => plainText(markdown.parseInline(line)));
   const isEdge = line => !line.trim() || /^ {0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line);
   const body = [...lines];
   while (body.length && isEdge(body[0])) body.shift();
@@ -145,7 +172,10 @@ function sectionNote({ title, lines }) {
   while (body.length && /^ {0,3}>/.test(body[0])) quote.push(body.shift().replace(/^ {0,3}> ?/, ''));
   const introduction = quote.join('\n').split(/\n\s*\n/)
     .map(part => plainText(markdown.parse(part))).filter(Boolean).join('\n');
-  return { ...toNote({ topic: title, introduction }), summary: markdownNoteHtml(body.join('\n')) };
+  return {
+    ...toNote({ topic: title, introduction, quiz_questions: questions }),
+    summary: markdownNoteHtml(body.join('\n')), optional: level === 1
+  };
 }
 
 function parseMarkdown(text) {
@@ -155,9 +185,16 @@ function parseMarkdown(text) {
   const warnings = [];
   const hasBody = section => section.lines.some(line => line.trim());
   if (sections.slice(0, first).some(hasBody)) warnings.push('第一個「## 」標題之前的內容不會匯入。');
-  const notes = sections.slice(first)
-    .filter(section => section.level === 2 || hasBody(section))
-    .map(section => ({ ...sectionNote(section), optional: section.level === 1 }));
+  const parsed = sections.slice(first)
+    .filter(section => section.level === 2 || hasBody(section)).map(sectionNote);
+  // 「# 隨堂測驗題庫」這類只有題目的段落不是講次，題目改配對到各講。
+  const isQuizOnly = note => note.quiz_questions.length && !note.summary && !note.introduction
+    && (note.optional || /測驗|題庫|練習題/.test(note.topic));
+  const notes = parsed.filter(note => !isQuizOnly(note));
+  const lectures = notes.filter(note => !note.optional);
+  const separate = parsed.filter(isQuizOnly);
+  if (!lectures.length) return { notes: parsed, warnings };
+  assignQuestions(lectures, separate.flatMap(note => note.quiz_questions), warnings);
   if (notes.some(note => note.optional)) warnings.push('以「# 」開頭的大標題不是講次，已獨立列出並預設不勾選。');
   return { notes, warnings };
 }
@@ -166,7 +203,9 @@ export function parseCustomNotes(filename, text) {
   const extension = filename.split('.').pop().toLowerCase();
   const parser = { json: parseJson, csv: parseCsv, md: parseMarkdown, markdown: parseMarkdown }[extension];
   if (!parser) throw new Error('只支援 .json、.csv 與 .md 檔案。');
-  return parser(text.replace(/^\uFEFF/, ''));
+  const result = parser(text.replace(/^\uFEFF/, ''));
+  checkAnswers(result.notes, result.warnings);
+  return result;
 }
 
 // Excel 在繁體中文 Windows 另存的 CSV 常是 Big5。
@@ -178,24 +217,62 @@ export function decodeNoteFile(buffer) {
   }
 }
 
-const topicKey = topic => topic.replace(/\s+/g, ' ').trim();
+const topicKey = topic => (topic || '').replace(/\s+/g, ' ').trim();
 
-// 傳回每筆是否與目標科目現有主題、或同一檔案中較前面的主題相同。
-export function findDuplicateTopics(notes, existingTopics) {
-  const seen = new Set(existingTopics.map(topicKey));
+/**
+ * 決定每筆筆記的處理方式。existing 需依建立時間排序；同名講次有多份時更新最早的一份。
+ * mode：overwrite 覆蓋更新、skip 略過、add 另存新的一份。
+ */
+export function planNoteImport(notes, existing, mode = 'overwrite') {
+  const current = new Map();
+  for (const { id, topic } of existing) if (!current.has(topicKey(topic))) current.set(topicKey(topic), id);
+  const seen = new Set();
   return notes.map(({ topic }) => {
     const key = topicKey(topic);
-    const duplicate = seen.has(key);
+    const repeated = seen.has(key);
     seen.add(key);
-    return duplicate;
+    // 檔案內第二次出現的標題不可再覆蓋同一講。
+    const id = repeated ? undefined : current.get(key);
+    if (!id || mode === 'add') return { action: 'insert', id: null, duplicate: Boolean(id), repeated };
+    return { action: mode === 'skip' ? 'skip' : 'update', id, duplicate: true, repeated };
   });
 }
 
-// 同一批寫入的預設時間會相同，因此逐筆錯開 1 毫秒以保留檔案順序。
-export function customNoteRows(notes, subject, startedAt = Date.now()) {
-  return notes.map(({ optional, ...note }, index) => ({
-    ...note, subject, created_at: new Date(startedAt + index).toISOString()
-  }));
+function mergePersonalNotes(current, incoming) {
+  const kept = readPersonalNotes(current);
+  const seen = new Set(kept.map(plainText));
+  const added = readPersonalNotes(incoming).filter(note => !seen.has(plainText(note)));
+  return added.length ? JSON.stringify([...kept, ...added]) : current;
+}
+
+const isEmpty = value => !value || value === '[]' || (Array.isArray(value) && !value.length);
+
+/**
+ * 產生可一次 upsert 的完整資料列。更新時只換掉檔案有提供的欄位，空白欄位保留原有內容；
+ * 個人筆記則合併，避免覆蓋使用者自己寫的區塊。
+ * 新筆記逐筆錯開 1 毫秒以保留檔案順序。
+ */
+export function customNoteRows(items, subject, existingRows, newId, startedAt = Date.now()) {
+  const rows = new Map(existingRows.map(row => [row.id, row]));
+  return items.map(({ note: { optional, subject: source, ...note }, id }, index) => {
+    const old = rows.get(id);
+    if (!old) return { ...note, id: newId(), subject, created_at: new Date(startedAt + index).toISOString() };
+    const updated = { ...old, ...Object.fromEntries(Object.entries(note).filter(([, value]) => !isEmpty(value))) };
+    return { ...updated, personal_notes: mergePersonalNotes(old.personal_notes, note.personal_notes) };
+  });
+}
+
+// 同步到總題庫的資料；已存在相同題幹的題目不重複新增。
+export function questionBankRows(notes, subject, existingTexts) {
+  const seen = new Set(existingTexts.map(topicKey));
+  return notes.flatMap(note => note.quiz_questions.map(question => ({
+    ...question, subject, exam_year: question.exam_year || note.topic
+  }))).filter(({ question_text }) => {
+    const key = topicKey(question_text);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 function lectureNumber(topic) {
