@@ -1,10 +1,12 @@
 <script setup>
+import { applyLessonGuides } from '~/lib/lesson-guides/apply';
+import { phpGuides } from '~/lib/lesson-guides/php';
 import { phpLessons, phpStages, createDefaultPhpProgress } from '~/lib/php-course';
 
 definePageMeta({ middleware: ['auth', 'law-auth'] });
 
 const course = {
-  lessons: phpLessons,
+  lessons: applyLessonGuides(phpLessons, phpGuides),
   stages: phpStages,
   createDefault: createDefaultPhpProgress,
   base: '/admin/law-exam/php',
