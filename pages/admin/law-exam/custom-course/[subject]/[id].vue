@@ -55,6 +55,7 @@ const openPortal = (url) => { if (url) window.open(url, '_blank', 'noopener,nore
             <button :class="{ active: activeTab === 'transcript' }" @click="activeTab = 'transcript'">📜 逐字稿</button>
             <button :class="{ active: activeTab === 'personal' }" @click="activeTab = 'personal'">✍️ 筆記</button>
             <button :class="{ active: activeTab === 'urls' }" @click="activeTab = 'urls'">🔗 網址</button>
+            <button :class="{ active: activeTab === 'quiz' }" @click="activeTab = 'quiz'">🎯 測驗</button>
           </div>
           
           <div class="reading-window">
@@ -69,6 +70,7 @@ const openPortal = (url) => { if (url) window.open(url, '_blank', 'noopener,nore
               </div>
             </div>
             <div v-show="activeTab === 'urls'" class="formatted-rich-text urls-font"><div v-html="noteData.associated_urls || '<p class=empty-hint>尚未新增</p>'"></div></div>
+            <AdminCourseNoteQuiz v-show="activeTab === 'quiz'" :subject="noteData.subject" :topic="noteData.topic" />
           </div>
         </main>
         

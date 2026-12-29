@@ -1,5 +1,6 @@
 <script setup>
 import { ref, onMounted } from 'vue';
+import { courseNotePath, updateCustomCourse } from '~/utils/courseNoteImport';
 definePageMeta({ middleware: ['auth', 'law-auth'] });
 
 const route = useRoute();
@@ -10,9 +11,11 @@ const subjectName = route.params.subject; // 自動抓取網址上的科目名�
 const notes = ref([]);
 const courseMeta = ref({ id: null, subject: subjectName, icon: '📚', theme_color: '#3b82f6' }); 
 const isLoading = ref(true);
+const showImport = ref(false);
 
 // 🌟 科目設定面板狀態
 const showSettings = ref(false);
+const isSavingSettings = ref(false);
 const editForm = ref({ subject: '', icon: '', theme_color: '' });
 
 onMounted(async () => {
@@ -23,11 +26,21 @@ onMounted(async () => {
     editForm.value = { ...metaData }; // 預填設定表單
   }
 
-  // 2. 抓取該科目的所有筆記
-  const { data } = await supabase.from('course_notes').select('id, topic, introduction, created_at').eq('subject', subjectName).order('created_at', { ascending: true });
-  if (data) notes.value = data;
+  await fetchNotes();
   isLoading.value = false;
 });
+
+// 2. 抓取該科目的所有筆記
+const fetchNotes = async () => {
+  const { data } = await supabase.from('course_notes').select('id, topic, introduction, created_at').eq('subject', subjectName).order('created_at', { ascending: true });
+  if (data) notes.value = data;
+};
+
+const onImported = async (subject) => {
+  showImport.value = false;
+  if (subject === subjectName) await fetchNotes();
+  else await navigateTo(courseNotePath(subject));
+};
 
 const deleteNote = async (id) => {
   if (!confirm('確定要刪除此筆記嗎？')) return;
@@ -39,31 +52,27 @@ const deleteNote = async (id) => {
 const saveCourseSettings = async () => {
   if (!editForm.value.subject.trim()) return alert('請輸入科目名稱！');
   
-  const newSubject = editForm.value.subject;
+  const newSubject = editForm.value.subject.trim();
   const oldSubject = courseMeta.value.subject;
   
-  // 如果有改名，連帶更新 course_notes，確保筆記不會遺失！
-  if (newSubject !== oldSubject) {
-    await supabase.from('course_notes').update({ subject: newSubject }).eq('subject', oldSubject);
+  // 改名時連帶更新講次與對應的測驗題，確保不會遺失！
+  isSavingSettings.value = true;
+  try {
+    await updateCustomCourse(supabase, courseMeta.value, editForm.value);
+  } catch (error) {
+    return alert(error.message);
+  } finally {
+    isSavingSettings.value = false;
   }
-  
-  // 更新 custom_courses 科目表
-  const { error } = await supabase.from('custom_courses').update({
-    subject: newSubject,
-    icon: editForm.value.icon,
-    theme_color: editForm.value.theme_color
-  }).eq('id', courseMeta.value.id);
-  
-  if (error) return alert('更新失敗：' + error.message);
   
   alert('✅ 科目設定已更新！');
   showSettings.value = false;
   
   // 若改了名字，網址會變更，強制重新導向新網址
   if (newSubject !== oldSubject) {
-    router.replace(`/admin/law-exam/custom-course/${newSubject}`);
+    router.replace(courseNotePath(newSubject));
   } else {
-    courseMeta.value = { ...editForm.value };
+    courseMeta.value = { ...editForm.value, subject: newSubject };
   }
 };
 
@@ -105,12 +114,13 @@ const deleteEntireCourse = async () => {
       </div>
       <div class="settings-actions">
         <button @click="deleteEntireCourse" class="btn-delete-course">🗑️ 刪除整個科目專區</button>
-        <button @click="saveCourseSettings" class="btn-save-course">💾 儲存設定</button>
+        <button @click="saveCourseSettings" class="btn-save-course" :disabled="isSavingSettings">{{ isSavingSettings ? '儲存中...' : '💾 儲存設定' }}</button>
       </div>
     </div>
 
     <div v-if="!showSettings" class="actions-bar">
       <NuxtLink :to="`/admin/law-exam/custom-course/${subjectName}/edit`" class="btn-add-new" style="background: var(--theme);">➕ 新增講次 / 筆記</NuxtLink>
+      <button class="btn-import" @click="showImport = true">📥 匯入筆記</button>
     </div>
 
     <div v-if="isLoading" class="loading-state">資料載入中...</div>
@@ -132,6 +142,8 @@ const deleteEntireCourse = async () => {
         </div>
       </div>
     </div>
+
+    <AdminCourseNoteImportModal v-if="showImport" :target-subject="subjectName" @close="showImport = false" @imported="onImported" />
   </div>
 </template>
 
@@ -184,4 +196,8 @@ const deleteEntireCourse = async () => {
   .settings-actions { flex-direction: column; gap: 15px; }
   .btn-delete-course, .btn-save-course { width: 100%; text-align: center; }
 }
+
+.actions-bar { flex-wrap: wrap; gap: 12px; }
+.btn-import { background: white; color: #334155; border: 2px solid #cbd5e1; padding: 12px 26px; border-radius: 12px; font-size: 16px; font-weight: bold; cursor: pointer; }
+.btn-import:hover { background: #f1f5f9; }
 </style>
