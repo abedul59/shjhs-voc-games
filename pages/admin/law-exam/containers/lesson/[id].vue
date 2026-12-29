@@ -1,10 +1,12 @@
 <script setup>
 import { containerLessons, containerStages, createDefaultContainerProgress } from '~/lib/container-course';
+import { applyLessonGuides } from '~/lib/lesson-guides/apply';
+import { containerGuides } from '~/lib/lesson-guides/container';
 
 definePageMeta({ middleware: ['auth', 'law-auth'] });
 
 const course = {
-  lessons: containerLessons,
+  lessons: applyLessonGuides(containerLessons, containerGuides),
   stages: containerStages,
   createDefault: createDefaultContainerProgress,
   base: '/admin/law-exam/containers',
