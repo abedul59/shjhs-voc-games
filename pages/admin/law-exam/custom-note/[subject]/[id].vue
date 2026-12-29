@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue';
-import { CUSTOM_NOTE_LINKS, displayNoteHtml, readPersonalNotes, safeNoteUrl } from '~/utils/customNoteImport';
+import { displayNoteHtml, readPersonalNotes } from '~/utils/customNoteImport';
+import { urlsWithoutButtons } from '~/utils/noteLinks';
 import { readQuizQuestions } from '~/utils/customNoteQuiz';
 
 definePageMeta({ middleware: ['auth', 'law-auth'] });
@@ -38,10 +39,8 @@ onMounted(async () => {
 
 const summaryHtml = computed(() => displayNoteHtml(noteData.value?.summary));
 const transcriptHtml = computed(() => displayNoteHtml(noteData.value?.transcript));
-const urlsHtml = computed(() => displayNoteHtml(noteData.value?.associated_urls));
+const urlsHtml = computed(() => urlsWithoutButtons(displayNoteHtml(noteData.value?.associated_urls), noteData.value));
 const personalNotes = computed(() => readPersonalNotes(noteData.value?.personal_notes).map(displayNoteHtml).filter(Boolean));
-const portals = computed(() => CUSTOM_NOTE_LINKS.map(link => ({ ...link, url: safeNoteUrl(noteData.value?.[link.key]) })));
-const openPortal = url => { if (url) window.open(url, '_blank', 'noopener,noreferrer'); };
 </script>
 
 <template>
@@ -89,7 +88,7 @@ const openPortal = url => { if (url) window.open(url, '_blank', 'noopener,norefe
               </div>
             </div>
             <div v-show="activeTab === 'urls'" class="formatted-rich-text urls-font">
-              <div v-if="urlsHtml" v-html="urlsHtml"></div><p v-else class="empty-hint">尚未新增</p>
+              <div v-if="urlsHtml" v-html="urlsHtml"></div><p v-else class="empty-hint">{{ noteData.associated_urls ? '連結都已列在資源區' : '尚未新增' }}</p>
             </div>
             <div v-show="activeTab === 'quiz'">
               <AdminCustomNoteQuiz v-if="quizQuestions.length" :questions="quizQuestions" />
@@ -101,11 +100,7 @@ const openPortal = url => { if (url) window.open(url, '_blank', 'noopener,norefe
         <aside class="portal-sidebar">
           <div class="portal-group">
             <h3>🤖 資源</h3>
-            <div class="portal-list">
-              <button v-for="portal in portals" :key="portal.key" class="portal-btn" :disabled="!portal.url" @click="openPortal(portal.url)">
-                <span class="icon">{{ portal.icon }}</span><div class="label"><strong>{{ portal.label }}</strong></div>
-              </button>
-            </div>
+            <AdminNoteLinkButtons :note="noteData" />
           </div>
         </aside>
       </div>
@@ -145,11 +140,6 @@ const openPortal = url => { if (url) window.open(url, '_blank', 'noopener,norefe
 
 .portal-sidebar { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 20px; padding: 20px; position: sticky; top: 20px; }
 .portal-group h3 { margin: 0 0 15px 0; font-size: 18px; border-bottom: 2px solid var(--theme); padding-bottom: 8px;}
-.portal-list { display: flex; flex-direction: column; gap: 8px; }
-.portal-btn { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid #cbd5e1; background: white; border-radius: 10px; cursor: pointer; transition: 0.2s; }
-.portal-btn .icon { font-size: 22px; }
-.portal-btn:hover:not(:disabled) { border-color: var(--theme); box-shadow: 0 4px 6px rgba(0,0,0,0.05); }
-.portal-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
 @media (max-width: 1000px) { .content-layout { grid-template-columns: 1fr; } .portal-sidebar { position: static; } }
 @media (max-width: 600px) { .reading-window { padding: 20px; } }

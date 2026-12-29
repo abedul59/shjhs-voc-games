@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { customNoteStore } from '../utils/customNoteStore.js';
+import { NOTE_LINKS, hasAddedLinks, missingLinkWarnings, noteLinkCount, noteLinkError, urlsWithoutButtons } from '../utils/noteLinks.js';
 import { parseCustomNotes, planNoteImport } from '../utils/customNoteImport.js';
 import {
   COURSE_NOTE_COLUMNS, courseNameError, courseNotePath, courseNoteRows, courseNoteStore, courseQuestionRows,
@@ -26,11 +28,12 @@ function fakeClient(tables, fail = () => null) {
       limit(count) { range = [0, count - 1]; return chain; },
       range(start, end) { range = [start, end]; return chain; },
       single() { one = true; return chain; },
+      maybeSingle() { one = true; return chain; },
       then(resolve) { resolve(run()); }
     };
     const run = () => {
-      const message = fail(table, action, payload);
-      if (message) return { data: null, error: { message } };
+      const message = fail(table, action, payload, columns);
+      if (message) return { data: null, error: message.code ? message : { message } };
       const matched = store.filter(row => filters.every(filter => filter(row)));
       if (action === 'select') {
         const [start, end] = range || [0, 999];
@@ -58,8 +61,8 @@ function fakeClient(tables, fail = () => null) {
 
 const question = (text, extra = {}) => ({ exam_year: '113年', question_text: text, opt_a: '甲', opt_b: '乙', opt_c: '', opt_d: '', answer: 'A', ...extra });
 const file = (...course_notes) => parseCustomNotes('complete.json', JSON.stringify({ course_notes })).notes;
-async function importFile(client, notes, { subject = '法學方法論', mode = 'overwrite', withQuiz = true, isNew = false } = {}) {
-  const store = courseNoteStore(client);
+async function importFile(client, notes, { subject = '法學方法論', mode = 'overwrite', withQuiz = true, isNew = false, makeStore = courseNoteStore } = {}) {
+  const store = makeStore(client);
   const plan = planNoteImport(notes, await store.loadExisting(subject), mode);
   const items = notes.map((note, index) => ({ note, id: plan[index].id })).filter((_, index) => plan[index].action !== 'skip');
   return store.importNotes({ items, subject, isNew, withQuiz });
@@ -202,4 +205,65 @@ test('a failed subject rename is rolled back', async () => {
   const client = fakeClient(courseTables(), (table, action, payload) => (table === 'law_exam_questions' && action === 'update' && payload.subject !== '社會學' ? 'timeout' : null));
   await assert.rejects(updateCustomCourse(client, course, { ...course, subject: '新名' }), /更新失敗：timeout$/);
   assert.deepEqual(client.tables, courseTables());
+});
+
+const ADDED = ['report_link', 'mindmap_link', 'comic_link', 'website_link', 'slides_file_link', 'merged_document_link', 'ebook_link'];
+const drive = key => `https://drive.google.com/file/d/${key}/view?usp=sharing&x=1`;
+const linked = (extra = {}) => ({ topic: '第1講', ...Object.fromEntries(ADDED.map(key => [key, drive(key)])), ...extra });
+const missingColumns = (table, action, payload, columns) => {
+  if (action === 'select' && columns?.includes('report_link')) return { code: '42703', message: 'column does not exist' };
+  if (['upsert', 'insert'].includes(action) && payload.some(row => ADDED.some(key => key in row))) return { code: 'PGRST204', message: 'missing column' };
+  return null;
+};
+const stores = [[courseNoteStore, 'course_notes'], [customNoteStore, 'custom_notes']];
+
+test('the seven new links are imported and blanks keep the stored link', async () => {
+  assert.deepEqual(NOTE_LINKS.filter(link => link.added).map(link => link.key), ADDED);
+  const notes = file(linked());
+  assert.equal(noteLinkCount(notes[0]), 7);
+  for (const [makeStore, table] of stores) {
+    const client = fakeClient({});
+    await importFile(client, notes, { makeStore });
+    for (const key of ADDED) assert.equal(client.tables[table][0][key], drive(key));
+    await importFile(client, file(linked({ report_link: '', ebook_link: 'https://example.com/new' })), { makeStore });
+    assert.equal(client.tables[table].length, 1);
+    assert.equal(client.tables[table][0].report_link, drive('report_link'));
+    assert.equal(client.tables[table][0].ebook_link, 'https://example.com/new');
+  }
+});
+
+test('links that are not http or https are refused', () => {
+  const { notes, warnings } = parseCustomNotes('a.json', JSON.stringify([linked({ report_link: 'javascript:alert(1)', comic_link: 'data:text/html,x', ebook_link: 'book.epub' })]));
+  assert.deepEqual([notes[0].report_link, notes[0].comic_link, notes[0].ebook_link], ['', '', '']);
+  assert.equal(noteLinkCount(notes[0]), 4);
+  assert.match(warnings.join(), /有 3 個資源連結/);
+  assert.match(noteLinkError({ report_link: 'ftp://a', mindmap_link: 'https://a.tw' }), /「報告」/);
+  assert.equal(noteLinkError({ report_link: null, mindmap_link: ' https://a.tw ' }), '');
+});
+
+test('imports still work before the new columns exist', async () => {
+  const urls = ADDED.map(key => `<p><a href="${drive(key).replace('&', '&amp;')}">${key}</a></p>`).join('');
+  const notes = file(linked({ associated_urls: urls, class_video_link: 'https://example.com/v' }));
+  for (const [makeStore, table] of stores) {
+    const client = fakeClient({}, missingColumns);
+    assert.equal(await hasAddedLinks(client, table), false);
+    for (let round = 0; round < 2; round++) assert.match(await importFile(client, notes, { makeStore }), /暫時顯示在「網址」分頁。$/);
+    assert.equal(client.tables[table].length, 1);
+    assert.equal(client.tables[table][0].class_video_link, 'https://example.com/v');
+    assert.match(client.tables[table][0].associated_urls, /report_link/);
+  }
+  assert.match(missingLinkWarnings(file(linked()))[1], /7 個連結沒有列在/);
+  await assert.rejects(hasAddedLinks(fakeClient({}, () => 'timeout'), 'course_notes'), { message: 'timeout' });
+});
+
+test('the URL tab hides only links that already have a button', () => {
+  const url = 'https://drive.google.com/a?x=1&amp;y=2';
+  const note = { report_link: 'https://drive.google.com/a?x=1&y=2', mindmap_link: '' };
+  const other = '<p><a href="https://example.com/b">2. 其他</a></p>';
+  assert.equal(urlsWithoutButtons(`<p><a target="_blank" href="${url}">1. 報告</a></p>${other}`, note), other);
+  assert.equal(urlsWithoutButtons(`<ul><li><strong>📑 報告：</strong><a href="${url}">開啟</a></li></ul>`, note), '');
+  assert.equal(urlsWithoutButtons(`<p>報告：<a href="${url}">x</a><br>心智圖：<a href="https://example.com/m">y</a></p>`, note), '<p>心智圖：<a href="https://example.com/m">y</a></p>');
+  assert.equal(urlsWithoutButtons(`<p>考前請先讀第三節的整理 <a href="${url}">x</a></p>`, note), '<p>考前請先讀第三節的整理 </p>');
+  assert.equal(urlsWithoutButtons(other, note), other);
+  assert.equal(urlsWithoutButtons(null, note), '');
 });

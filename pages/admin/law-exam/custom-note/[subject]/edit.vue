@@ -1,7 +1,8 @@
 <script setup>
 import { nextTick, onMounted, ref } from 'vue';
-import { CUSTOM_NOTE_LINKS, linkifyText, readPersonalNotes } from '~/utils/customNoteImport';
+import { linkifyText, readPersonalNotes } from '~/utils/customNoteImport';
 import { QUIZ_LETTERS, readQuizQuestions } from '~/utils/customNoteQuiz';
+import { emptyNoteLinks, hasAddedLinks, noteLinkError, withoutAddedLinks } from '~/utils/noteLinks';
 import { pastedLawNoteHtml, sanitizeLawNote } from '~/utils/lawNotes';
 
 definePageMeta({ middleware: ['auth', 'law-auth'] });
@@ -21,10 +22,11 @@ const summaryRef = ref(null);
 const transcriptRef = ref(null);
 const urlsRef = ref(null);
 const personalRefs = ref([]);
+const addedLinksReady = ref(false); // 資料庫是否已有報告、心智圖等連結欄位
 const noteId = ref(route.query.id || null);
 const form = ref({
   topic: '', introduction: '', summary: '', transcript: '', associated_urls: '',
-  ...Object.fromEntries(CUSTOM_NOTE_LINKS.map(link => [link.key, '']))
+  ...emptyNoteLinks()
 });
 let nextBlockId = 0;
 const makeBlock = (html = '') => ({ id: nextBlockId++, html });
@@ -32,12 +34,14 @@ const personalBlocks = ref([makeBlock()]);
 const quizItems = ref([]);
 
 onMounted(async () => {
-  const [meta, note] = await Promise.all([
+  const [ready, meta, note] = await Promise.all([
+    hasAddedLinks(supabase, 'custom_notes').catch(() => false),
     supabase.from('custom_note_subjects').select('icon, theme_color').eq('subject', subjectName).maybeSingle(),
     noteId.value
       ? supabase.from('custom_notes').select('*').eq('id', noteId.value).eq('subject', subjectName).maybeSingle()
       : { data: null, error: null }
   ]);
+  addedLinksReady.value = ready;
   const error = meta.error || note.error;
   if (error) loadError.value = '載入失敗：' + error.message;
   else if (!meta.data) loadError.value = `找不到科目「${subjectName}」。`;
@@ -148,6 +152,11 @@ async function handleSave() {
     activeTab.value = 'basic';
     return alert('請填寫講次/主題！');
   }
+  const linkError = noteLinkError(form.value);
+  if (linkError) {
+    activeTab.value = 'basic';
+    return alert(linkError);
+  }
   const quiz = collectQuiz();
   if (quiz.error) {
     activeTab.value = 'quiz';
@@ -155,7 +164,7 @@ async function handleSave() {
   }
   isSaving.value = true;
   const payload = {
-    ...form.value, topic, quiz_questions: quiz.questions,
+    ...(addedLinksReady.value ? form.value : withoutAddedLinks(form.value)), topic, quiz_questions: quiz.questions,
     personal_notes: JSON.stringify(personalBlocks.value.map(block => block.html).filter(Boolean))
   };
   const table = supabase.from('custom_notes');
@@ -202,12 +211,7 @@ async function handleSave() {
         </div>
         <div class="form-section link-grid-section">
           <h3>🤖 資源連結</h3>
-          <div class="link-grid">
-            <div v-for="link in CUSTOM_NOTE_LINKS" :key="link.key" class="form-group">
-              <label :for="link.key">{{ link.icon }} {{ link.label }}</label>
-              <input :id="link.key" v-model.trim="form[link.key]" type="url" class="input-field" placeholder="https://" />
-            </div>
-          </div>
+          <AdminNoteLinkFields :form="form" :added-ready="addedLinksReady" />
         </div>
       </section>
 
@@ -263,7 +267,6 @@ async function handleSave() {
 .form-section h3 { margin: 0 0 20px 0; font-size: 18px; color: #1e293b; border-left: 5px solid var(--theme); padding-left: 12px; }
 
 .link-grid-section { background: #f8fafc; }
-.link-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; }
 .form-group { margin-bottom: 18px; }
 .form-group label { display: block; font-weight: bold; margin-bottom: 8px; font-size: 14px; color: #475569; }
 .input-field { width: 100%; padding: 12px; border: 1px solid #cbd5e1; border-radius: 10px; font-size: 15px; box-sizing: border-box; background: #fff; line-height: 1.6;}
@@ -292,7 +295,7 @@ async function handleSave() {
 .save-btn { background: var(--theme); color: white; border: none; padding: 15px 40px; border-radius: 12px; font-size: 16px; font-weight: bold; cursor: pointer; box-shadow: 0 4px 10px rgba(0,0,0,0.1); }
 .loading-state { text-align: center; padding: 100px; font-weight: bold; color: #94a3b8; font-size: 18px;}
 
-@media (max-width: 768px) { .link-grid { grid-template-columns: 1fr; } .tabs-nav button { flex: 1; text-align: center; padding: 10px;} .tab-actions { justify-content: stretch; } .save-btn { width: 100%; } }
+@media (max-width: 768px) { .tabs-nav button { flex: 1; text-align: center; padding: 10px;} .tab-actions { justify-content: stretch; } .save-btn { width: 100%; } }
 .back-btn { display: inline-block; color: #475569; text-decoration: none; }
 .save-btn:disabled { opacity: 0.6; cursor: not-allowed; }
 .title-wrap { flex-wrap: wrap; }

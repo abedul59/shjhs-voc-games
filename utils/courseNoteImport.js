@@ -1,5 +1,6 @@
-import { CUSTOM_NOTE_LINKS, customNoteRows, safeNoteUrl } from './customNoteImport.js';
+import { customNoteRows } from './customNoteImport.js';
 import { readQuizQuestions } from './customNoteQuiz.js';
+import { NOTE_LINKS, hasAddedLinks, missingLinkWarnings, withoutAddedLinks } from './noteLinks.js';
 
 /** 高空大校外班的固定科目，各有自己的頁面。 */
 export const FIXED_COURSES = ['法學方法論', '政治學'];
@@ -17,7 +18,7 @@ const OTHER_COURSES = [
 
 export const COURSE_NOTE_COLUMNS = [
   'id', 'subject', 'topic', 'introduction', 'summary', 'transcript', 'personal_notes', 'associated_urls',
-  ...CUSTOM_NOTE_LINKS.map(({ key }) => key), 'created_at'
+  ...NOTE_LINKS.map(({ key }) => key), 'created_at'
 ];
 
 const PAGE_SIZE = 1000;
@@ -46,21 +47,13 @@ export function courseNameError(value, customSubjects) {
   return '';
 }
 
-export const unsafeLinkCount = notes => notes
-  .flatMap(note => CUSTOM_NOTE_LINKS.map(({ key }) => note[key]))
-  .filter(link => link && !safeNoteUrl(link)).length;
-
 /**
  * 產生只含 course_notes 既有欄位的資料列。新講次不帶 id，由資料庫產生；
  * 更新時沿用原標題，讓既有測驗題（以標題對應）仍然找得到。
  */
 export function courseNoteRows(items, subject, existingRows, startedAt) {
   const existing = new Map(existingRows.map(row => [row.id, row]));
-  const safeItems = items.map(({ note, id }) => ({
-    id,
-    note: { ...note, ...Object.fromEntries(CUSTOM_NOTE_LINKS.map(({ key }) => [key, safeNoteUrl(note[key]) ? note[key] : ''])) }
-  }));
-  return customNoteRows(safeItems, subject, existingRows, () => undefined, startedAt).map(row => {
+  return customNoteRows(items, subject, existingRows, () => undefined, startedAt).map(row => {
     const topic = existing.get(row.id)?.topic || row.topic;
     return Object.fromEntries(COURSE_NOTE_COLUMNS
       .filter(key => key !== 'id' || row.id !== undefined)
@@ -132,25 +125,27 @@ export function courseNoteStore(client) {
     overwriteHint: '只更新檔案裡有內容的欄位，空白欄位保留原內容；個人筆記會合併，不會刪掉你自己寫的筆記。講義若曾自行修改，會換成檔案的版本。',
     loadSubjects: async () => [...FIXED_COURSES, ...await loadCustom()],
     subjectError: (name, subjects) => courseNameError(name, subjects.filter(subject => !FIXED_COURSES.includes(subject))),
-    extraWarnings(notes) {
-      const count = unsafeLinkCount(notes);
-      return count ? [`有 ${count} 個資源連結不是 http／https 網址，不會匯入。`] : [];
-    },
+    extraWarnings: async notes => (await hasAddedLinks(client, 'course_notes') ? [] : missingLinkWarnings(notes)),
     loadExisting: subject => fetchAllRows(() => client
       .from('course_notes').select('id, topic').eq('subject', subject).order('created_at').order('id')),
     async importNotes({ items, subject, isNew, withQuiz }) {
+      const addedReady = await hasAddedLinks(client, 'course_notes').catch(error => {
+        throw new Error('無法確認連結欄位，沒有匯入任何內容：' + error.message);
+      });
+      // 欄位還沒建立時不讀取也不送出，網站仍可照常匯入。
+      const columns = addedReady ? COURSE_NOTE_COLUMNS : Object.keys(withoutAddedLinks(Object.fromEntries(COURSE_NOTE_COLUMNS.map(key => [key]))));
       let existing = [];
       if (items.some(item => item.id)) {
         try {
           existing = await fetchAllRows(() => client.from('course_notes')
-            .select(COURSE_NOTE_COLUMNS.join(', ')).eq('subject', subject).order('id'));
+            .select(columns.join(', ')).eq('subject', subject).order('id'));
         } catch (error) {
           throw new Error('讀取既有筆記失敗，沒有匯入任何內容：' + error.message);
         }
         const ids = new Set(existing.map(row => row.id));
         if (items.some(item => item.id && !ids.has(item.id))) throw new Error('要覆蓋的講次剛剛已被刪除，請重新選擇檔案再匯入。');
       }
-      const rows = courseNoteRows(items, subject, existing);
+      const rows = courseNoteRows(items, subject, existing).map(row => (addedReady ? row : withoutAddedLinks(row)));
       const courseId = isNew ? await createCourse(client, subject) : null;
       // 一次寫入：失敗時整批都不變動。defaultToNull 關閉後，沒有 id 的新講次才會由資料庫產生 id。
       const { error } = await client.from('course_notes').upsert(rows, { onConflict: 'id', defaultToNull: false });
@@ -160,6 +155,7 @@ export function courseNoteStore(client) {
       }
       const updated = rows.filter(row => row.id !== undefined).length;
       const messages = [`✅ 「${subject}」新增 ${rows.length - updated} 講、更新 ${updated} 講。`];
+      if (!addedReady) messages.push(...missingLinkWarnings(items.map(({ note }) => note)));
       if (withQuiz) {
         const lectures = rows.map(({ topic }, index) => ({ topic, quiz_questions: items[index].note.quiz_questions }));
         messages.push(await addQuestions(client, lectures, subject));

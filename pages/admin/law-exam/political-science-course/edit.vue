@@ -1,18 +1,21 @@
 <script setup>
 import { ref, onMounted, nextTick } from 'vue';
 import { renameLectureQuestions } from '~/utils/courseNoteImport';
+import { emptyNoteLinks, hasAddedLinks, noteLinkError, withoutAddedLinks } from '~/utils/noteLinks';
 definePageMeta({ middleware: ['auth', 'law-auth'] });
 const route = useRoute(); const router = useRouter(); const supabase = useSupabaseClient();
 const isLoading = ref(true); const isSaving = ref(false); const activeTab = ref('basic'); 
 const summaryRef = ref(null); const transcriptRef = ref(null); const urlsRef = ref(null);
 const personalNotesList = ref(['']);
+const addedLinksReady = ref(false); // 資料庫是否已有報告、心智圖等連結欄位
 const savedTopic = ref(''); // 資料庫中的標題，改名時用來找到對應的測驗題
 
 const form = ref({
-  id: null, subject: '政治學', topic: '', introduction: '', class_video_link: '', notebook_audio_link: '', document_link: '', notebook_infographic_link: '', notebook_quiz_link: '', notebook_flashcard_link: '', notebook_overall_link: '', summary: '', transcript: '', personal_notes: '', associated_urls: ''
+  id: null, subject: '政治學', topic: '', introduction: '', ...emptyNoteLinks(), summary: '', transcript: '', personal_notes: '', associated_urls: ''
 });
 
 onMounted(async () => {
+  addedLinksReady.value = await hasAddedLinks(supabase, 'course_notes').catch(() => false);
   const noteId = route.query.id;
   if (noteId) {
     const { data } = await supabase.from('course_notes').select('*').eq('id', noteId).single();
@@ -67,8 +70,10 @@ const handleSave = async () => {
   personalNotesList.value = processedNotes; form.value.personal_notes = JSON.stringify(processedNotes);
   if (urlsRef.value) { form.value.associated_urls = formatRichTextUrls(urlsRef.value.innerHTML, true); }
   if (!form.value.topic.trim()) { alert('請填寫講次/主題！'); return; }
+  const linkError = noteLinkError(form.value);
+  if (linkError) { alert(linkError); return; }
   
-  isSaving.value = true; const payload = { ...form.value }; if (!payload.id) delete payload.id;
+  isSaving.value = true; const payload = addedLinksReady.value ? { ...form.value } : withoutAddedLinks(form.value); if (!payload.id) delete payload.id;
   const { data, error } = await supabase.from('course_notes').upsert([payload], { onConflict: 'id' }).select().single();
   if (error) { alert('儲存失敗：' + error.message); } else {
     form.value.id = data.id;
@@ -115,15 +120,7 @@ const switchTab = async (tabName) => {
         </div>
         <div class="form-section link-grid-section">
           <h3>🤖 資源連結</h3>
-          <div class="link-grid">
-            <div class="form-group"><label>▶️ 影片</label><input v-model="form.class_video_link" class="input-field" /></div>
-            <div class="form-group"><label>🎧 聲音</label><input v-model="form.notebook_audio_link" class="input-field" /></div>
-            <div class="form-group"><label>📄 簡報</label><input v-model="form.document_link" class="input-field" /></div>
-            <div class="form-group"><label>📊 圖表</label><input v-model="form.notebook_infographic_link" class="input-field" /></div>
-            <div class="form-group"><label>📝 測驗</label><input v-model="form.notebook_quiz_link" class="input-field" /></div>
-            <div class="form-group"><label>📇 卡片</label><input v-model="form.notebook_flashcard_link" class="input-field" /></div>
-            <div class="form-group"><label>📁 整體資源</label><input v-model="form.notebook_overall_link" class="input-field" /></div>
-          </div>
+          <AdminNoteLinkFields :form="form" :added-ready="addedLinksReady" />
         </div>
         <div class="tab-actions"><button @click="handleSave" class="save-btn" :disabled="isSaving">💾 儲存</button></div>
       </section>
@@ -168,7 +165,6 @@ const switchTab = async (tabName) => {
 .form-section { background: white; padding: 25px; border-radius: 15px; border: 1px solid #e2e8f0; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05); margin-bottom: 20px; }
 .form-section h3 { margin: 0 0 20px 0; font-size: 18px; color: #1e293b; border-left: 5px solid #8b5cf6; padding-left: 12px; }
 .link-grid-section { background: #f8fafc; }
-.link-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; }
 .form-group { margin-bottom: 18px; }
 .form-group label { display: block; font-weight: bold; margin-bottom: 8px; font-size: 14px; color: #475569; }
 .input-field { width: 100%; padding: 12px; border: 1px solid #cbd5e1; border-radius: 10px; font-size: 15px; box-sizing: border-box; background: #fff; line-height: 1.6;}
@@ -191,5 +187,5 @@ const switchTab = async (tabName) => {
 .tab-actions { display: flex; justify-content: flex-end; padding-bottom: 40px; }
 .save-btn { background: #8b5cf6; color: white; border: none; padding: 15px 40px; border-radius: 12px; font-size: 16px; font-weight: bold; cursor: pointer; box-shadow: 0 4px 10px rgba(139, 92, 246, 0.3); }
 .loading-state { text-align: center; padding: 100px; font-weight: bold; color: #94a3b8; font-size: 18px;}
-@media (max-width: 768px) { .link-grid { grid-template-columns: 1fr; } .tabs-nav button { flex: 1; text-align: center; padding: 10px;} .tab-actions { justify-content: stretch; } .save-btn { width: 100%; } }
+@media (max-width: 768px) { .tabs-nav button { flex: 1; text-align: center; padding: 10px;} .tab-actions { justify-content: stretch; } .save-btn { width: 100%; } }
 </style>
