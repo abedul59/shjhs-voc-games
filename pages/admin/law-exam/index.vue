@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted } from 'vue';
 import { LAND_REGULATION_GROUPS } from '~/utils/landRegulations';
+import { courseNameError, updateCustomCourse } from '~/utils/courseNoteImport';
 definePageMeta({ middleware: ['auth', 'law-auth'] });
 const supabase = useSupabaseClient();
 
@@ -8,6 +9,8 @@ const supabase = useSupabaseClient();
 const customCourses = ref([]);
 const showCourseForm = ref(false);
 const editingId = ref(null);
+const isSavingCourse = ref(false);
+const showImport = ref(false);
 const courseForm = ref({ subject: '', icon: '📖', theme_color: '#3b82f6' });
 
 // 載入自訂科目
@@ -17,6 +20,11 @@ const fetchCustomCourses = async () => {
 };
 
 onMounted(fetchCustomCourses);
+
+const onImported = async () => {
+  showImport.value = false;
+  await fetchCustomCourses();
+};
 
 // 開啟新增表單
 const openAddForm = () => {
@@ -37,24 +45,23 @@ const saveCourse = async () => {
   if (!courseForm.value.subject.trim()) return alert('請輸入科目名稱！');
   
   if (editingId.value) {
-    // ⚠️ 檢查是否有改名，若有改名，連帶更新筆記庫裡面的科目名稱，避免筆記變成孤兒
+    // 改名時連帶更新講次與對應的測驗題，避免變成孤兒
     const oldCourse = customCourses.value.find(c => c.id === editingId.value);
-    if (oldCourse && oldCourse.subject !== courseForm.value.subject) {
-      await supabase.from('course_notes').update({ subject: courseForm.value.subject }).eq('subject', oldCourse.subject);
+    if (!oldCourse) return alert('找不到這個科目，請重新整理頁面。');
+    isSavingCourse.value = true;
+    try {
+      await updateCustomCourse(supabase, oldCourse, courseForm.value);
+    } catch (error) {
+      return alert(error.message);
+    } finally {
+      isSavingCourse.value = false;
     }
-    
-    // 更新科目表
-    const { error } = await supabase.from('custom_courses').update({
-      subject: courseForm.value.subject,
-      icon: courseForm.value.icon,
-      theme_color: courseForm.value.theme_color
-    }).eq('id', editingId.value);
-    
-    if (error) return alert('更新失敗：' + error.message);
     alert('✅ 科目已更新！');
   } else {
     // 新增模式
-    const { error } = await supabase.from('custom_courses').insert([courseForm.value]);
+    const invalid = courseNameError(courseForm.value.subject, customCourses.value.map(c => c.subject));
+    if (invalid) return alert(invalid);
+    const { error } = await supabase.from('custom_courses').insert([{ ...courseForm.value, subject: courseForm.value.subject.trim() }]);
     if (error) {
       if (error.code === '23505') return alert('這個科目名稱已經存在囉！');
       return alert('新增失敗：' + error.message);
@@ -241,11 +248,14 @@ const deleteCourse = async (id, subject) => {
     <hr class="section-divider" />
 
     <!-- 🌟 全新的高空大 法律校外班專區 (全動態) -->
-    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
+    <div class="course-heading">
       <h3 class="section-title" style="margin-bottom: 0;">🏛️ 高空大 法律校外班 <span style="font-size:14px; color:#64748b; font-weight:normal;">(不限科目，自由新增)</span></h3>
-      <button @click="showCourseForm ? (showCourseForm = false) : openAddForm()" class="btn-toggle-add">
-        {{ showCourseForm ? '取消設定' : '➕ 建立新科目' }}
-      </button>
+      <div class="course-heading-actions">
+        <button @click="showImport = true" class="btn-toggle-add">📥 匯入筆記</button>
+        <button @click="showCourseForm ? (showCourseForm = false) : openAddForm()" class="btn-toggle-add">
+          {{ showCourseForm ? '取消設定' : '➕ 建立新科目' }}
+        </button>
+      </div>
     </div>
 
     <!-- ✏️ 動態新增/編輯科目的表單 -->
@@ -255,7 +265,7 @@ const deleteCourse = async (id, subject) => {
         <div><label>科目名稱</label><input v-model="courseForm.subject" placeholder="例如：社會學" class="add-input" /></div>
         <div><label>Emoji 圖示</label><input v-model="courseForm.icon" placeholder="🧑‍🤝‍🧑" class="add-input" /></div>
         <div><label>主題代表色</label><input type="color" v-model="courseForm.theme_color" class="color-picker" /></div>
-        <div style="display: flex; align-items: flex-end;"><button @click="saveCourse" class="btn-confirm-add">{{ editingId ? '💾 儲存變更' : '💾 建立科目' }}</button></div>
+        <div style="display: flex; align-items: flex-end;"><button @click="saveCourse" class="btn-confirm-add" :disabled="isSavingCourse">{{ editingId ? '💾 儲存變更' : '💾 建立科目' }}</button></div>
       </div>
     </div>
 
@@ -283,6 +293,7 @@ const deleteCourse = async (id, subject) => {
       </NuxtLink>
     </div>
 
+    <AdminCourseNoteImportModal v-if="showImport" @close="showImport = false" @imported="onImported" />
   </div>
 </template>
 
@@ -356,6 +367,8 @@ const deleteCourse = async (id, subject) => {
 .tag-violet { background: #8b5cf6; } .violet-theme:hover { border-color: #8b5cf6; background: white;}
 
 /* 🌟 動態新增功能專屬 CSS */
+.course-heading, .course-heading-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.course-heading { justify-content: space-between; margin-bottom: 15px; }
 .btn-toggle-add { background: #1e293b; color: white; border: none; padding: 6px 14px; border-radius: 8px; font-weight: bold; cursor: pointer; transition: 0.2s;}
 .btn-toggle-add:hover { background: #334155; }
 .add-course-panel { background: white; padding: 20px; border-radius: 12px; border: 1px dashed #cbd5e1; margin-bottom: 20px; box-shadow: 0 4px 6px rgba(0,0,0,0.05);}

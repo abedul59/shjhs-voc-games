@@ -1,10 +1,12 @@
 <script setup>
 import { ref, onMounted } from 'vue';
+import { courseNotePath } from '~/utils/courseNoteImport';
 definePageMeta({ middleware: ['auth', 'law-auth'] });
 
 const supabase = useSupabaseClient();
 const notes = ref([]);
 const isLoading = ref(true);
+const showImport = ref(false);
 
 const fetchNotes = async () => {
   isLoading.value = true;
@@ -14,6 +16,12 @@ const fetchNotes = async () => {
 };
 
 onMounted(fetchNotes);
+
+const onImported = async (subject) => {
+  showImport.value = false;
+  if (subject === '政治學') await fetchNotes();
+  else await navigateTo(courseNotePath(subject));
+};
 
 const deleteNote = async (id) => {
   if (!confirm('確定要刪除此筆記嗎？')) return;
@@ -32,6 +40,7 @@ const deleteNote = async (id) => {
 
     <div class="actions-bar">
       <NuxtLink to="/admin/law-exam/political-science-course/edit" class="btn-add-new">➕ 新增講次 / 筆記</NuxtLink>
+      <button class="btn-import" @click="showImport = true">📥 匯入筆記</button>
     </div>
 
     <div v-if="isLoading" class="loading-state">資料載入中...</div>
@@ -53,6 +62,8 @@ const deleteNote = async (id) => {
         </div>
       </div>
     </div>
+
+    <AdminCourseNoteImportModal v-if="showImport" target-subject="政治學" @close="showImport = false" @imported="onImported" />
   </div>
 </template>
 
@@ -80,4 +91,8 @@ const deleteNote = async (id) => {
 .btn-edit { background: #f1f5f9; color: #475569; }
 .loading-state, .empty-state { text-align: center; padding: 60px 20px; color: #94a3b8; }
 .empty-state .icon { font-size: 48px; margin-bottom: 15px; }
+
+.actions-bar { flex-wrap: wrap; gap: 12px; }
+.btn-import { background: white; color: #334155; border: 2px solid #cbd5e1; padding: 12px 26px; border-radius: 12px; font-size: 16px; font-weight: bold; cursor: pointer; }
+.btn-import:hover { background: #f1f5f9; }
 </style>

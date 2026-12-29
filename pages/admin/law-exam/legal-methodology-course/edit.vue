@@ -1,10 +1,12 @@
 <script setup>
 import { ref, onMounted, nextTick } from 'vue';
+import { renameLectureQuestions } from '~/utils/courseNoteImport';
 definePageMeta({ middleware: ['auth', 'law-auth'] });
 const route = useRoute(); const router = useRouter(); const supabase = useSupabaseClient();
 const isLoading = ref(true); const isSaving = ref(false); const activeTab = ref('basic'); 
 const summaryRef = ref(null); const transcriptRef = ref(null); const urlsRef = ref(null);
-const personalNotesList = ref(['']); 
+const personalNotesList = ref(['']);
+const savedTopic = ref(''); // 資料庫中的標題，改名時用來找到對應的測驗題
 
 const form = ref({
   id: null, subject: '法學方法論', topic: '', introduction: '', class_video_link: '', notebook_audio_link: '', document_link: '', notebook_infographic_link: '', notebook_quiz_link: '', notebook_flashcard_link: '', notebook_overall_link: '', summary: '', transcript: '', personal_notes: '', associated_urls: ''
@@ -16,6 +18,7 @@ onMounted(async () => {
     const { data } = await supabase.from('course_notes').select('*').eq('id', noteId).single();
     if (data) {
       form.value = { ...data };
+      savedTopic.value = data.topic;
       if (data.personal_notes) {
         try { const parsed = JSON.parse(data.personal_notes); personalNotesList.value = Array.isArray(parsed) ? parsed : [data.personal_notes]; } 
         catch (e) { personalNotesList.value = [data.personal_notes]; }
@@ -67,7 +70,17 @@ const handleSave = async () => {
   
   isSaving.value = true; const payload = { ...form.value }; if (!payload.id) delete payload.id;
   const { data, error } = await supabase.from('course_notes').upsert([payload], { onConflict: 'id' }).select().single();
-  if (error) { alert('儲存失敗：' + error.message); } else { form.value.id = data.id; alert('✅ 儲存成功！'); syncEditorsToForm(); }
+  if (error) { alert('儲存失敗：' + error.message); } else {
+    form.value.id = data.id;
+    try {
+      await renameLectureQuestions(supabase, data.subject, savedTopic.value, data.topic);
+      savedTopic.value = data.topic;
+      alert('✅ 儲存成功！');
+    } catch (syncError) {
+      alert('⚠️ 筆記已儲存，但測驗題還沒改成新標題：' + syncError.message + '\n請先不要離開這一頁，再按一次「儲存」即可補上。');
+    }
+    syncEditorsToForm();
+  }
   isSaving.value = false;
 };
 

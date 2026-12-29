@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue';
 
+import { fetchAllRows } from '~/utils/courseNoteImport';
 definePageMeta({ middleware: ["auth", "law-auth"] });
 
 const supabase = useSupabaseClient();
@@ -15,7 +16,8 @@ const selectedYear = ref('ALL');
 
 const fetchPractice = async () => {
   isLoading.value = true;
-  const { data } = await supabase.from('law_exam_questions').select('*');
+  // 逐頁讀取，題目超過 1000 題時才不會漏掉。
+  const data = await fetchAllRows(() => supabase.from('law_exam_questions').select('*').order('id')).catch(() => null);
   if (data) {
     const getQNum = (text) => {
       const match = text?.match(/^(\d+)/);
