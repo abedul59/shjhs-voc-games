@@ -1,10 +1,12 @@
 <script setup>
+import { applyLessonGuides } from '~/lib/lesson-guides/apply';
+import { gitGuides } from '~/lib/lesson-guides/git';
 import { gitLessons, gitStages, createDefaultGitProgress } from '~/lib/git-course';
 
 definePageMeta({ middleware: ['auth', 'law-auth'] });
 
 const course = {
-  lessons: gitLessons,
+  lessons: applyLessonGuides(gitLessons, gitGuides),
   stages: gitStages,
   createDefault: createDefaultGitProgress,
   base: '/admin/law-exam/git',
