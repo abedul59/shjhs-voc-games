@@ -1,5 +1,6 @@
 <script setup>
 import { ref, onMounted, computed } from 'vue';
+import { urlsWithoutButtons } from '~/utils/noteLinks';
 definePageMeta({ middleware: ['auth', 'law-auth'] });
 const route = useRoute(); const supabase = useSupabaseClient();
 const noteData = ref(null); const isLoading = ref(true); const activeTab = ref('summary'); 
@@ -25,7 +26,8 @@ const parsedPersonalNotes = computed(() => {
   try { const parsed = JSON.parse(noteData.value.personal_notes); return (Array.isArray(parsed) ? parsed : [noteData.value.personal_notes]).filter(n => n.trim() !== ''); } 
   catch (e) { return noteData.value.personal_notes.trim() ? [noteData.value.personal_notes] : []; }
 });
-const openPortal = (url) => { if (url) window.open(url, '_blank', 'noopener,noreferrer'); };
+// 已有資源按鈕的網址不重複顯示。
+const urlsHtml = computed(() => urlsWithoutButtons(noteData.value?.associated_urls, noteData.value));
 </script>
 
 <template>
@@ -69,7 +71,7 @@ const openPortal = (url) => { if (url) window.open(url, '_blank', 'noopener,nore
                 </div>
               </div>
             </div>
-            <div v-show="activeTab === 'urls'" class="formatted-rich-text urls-font"><div v-html="noteData.associated_urls || '<p class=empty-hint>尚未新增</p>'"></div></div>
+            <div v-show="activeTab === 'urls'" class="formatted-rich-text urls-font"><div v-html="urlsHtml || `<p class=empty-hint>${noteData.associated_urls ? '連結都已列在資源區' : '尚未新增'}</p>`"></div></div>
             <AdminCourseNoteQuiz v-show="activeTab === 'quiz'" :subject="noteData.subject" :topic="noteData.topic" />
           </div>
         </main>
@@ -77,15 +79,7 @@ const openPortal = (url) => { if (url) window.open(url, '_blank', 'noopener,nore
         <aside class="portal-sidebar">
           <div class="portal-group">
             <h3>🤖 資源</h3>
-            <div class="portal-list">
-              <button class="portal-btn" :disabled="!noteData.class_video_link" @click="openPortal(noteData.class_video_link)"><span class="icon">▶️</span><div class="label"><strong>影片</strong></div></button>
-              <button class="portal-btn" :disabled="!noteData.notebook_audio_link" @click="openPortal(noteData.notebook_audio_link)"><span class="icon">🎧</span><div class="label"><strong>聲音</strong></div></button>
-              <button class="portal-btn" :disabled="!noteData.document_link" @click="openPortal(noteData.document_link)"><span class="icon">📄</span><div class="label"><strong>簡報</strong></div></button>
-              <button class="portal-btn" :disabled="!noteData.notebook_infographic_link" @click="openPortal(noteData.notebook_infographic_link)"><span class="icon">📊</span><div class="label"><strong>圖表</strong></div></button>
-              <button class="portal-btn" :disabled="!noteData.notebook_quiz_link" @click="openPortal(noteData.notebook_quiz_link)"><span class="icon">📝</span><div class="label"><strong>測驗</strong></div></button>
-              <button class="portal-btn" :disabled="!noteData.notebook_flashcard_link" @click="openPortal(noteData.notebook_flashcard_link)"><span class="icon">📇</span><div class="label"><strong>學習卡</strong></div></button>
-              <button class="portal-btn" :disabled="!noteData.notebook_overall_link" @click="openPortal(noteData.notebook_overall_link)"><span class="icon">📁</span><div class="label"><strong>整體資源</strong></div></button>
-            </div>
+            <AdminNoteLinkButtons :note="noteData" />
           </div>
         </aside>
       </div>
@@ -125,11 +119,6 @@ const openPortal = (url) => { if (url) window.open(url, '_blank', 'noopener,nore
 
 .portal-sidebar { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 20px; padding: 20px; position: sticky; top: 20px; }
 .portal-group h3 { margin: 0 0 15px 0; font-size: 18px; border-bottom: 2px solid var(--theme); padding-bottom: 8px;}
-.portal-list { display: flex; flex-direction: column; gap: 8px; }
-.portal-btn { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid #cbd5e1; background: white; border-radius: 10px; cursor: pointer; transition: 0.2s; }
-.portal-btn .icon { font-size: 22px; }
-.portal-btn:hover:not(:disabled) { border-color: var(--theme); box-shadow: 0 4px 6px rgba(0,0,0,0.05); }
-.portal-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
 @media (max-width: 1000px) { .content-layout { grid-template-columns: 1fr; } .portal-sidebar { position: static; } }
 @media (max-width: 600px) { .reading-window { padding: 20px; } }

@@ -1,4 +1,5 @@
 import { customNoteRows, questionBankRows } from './customNoteImport.js';
+import { hasAddedLinks, missingLinkWarnings, withoutAddedLinks } from './noteLinks.js';
 
 // 逐頁讀取，避免總題庫超過單次查詢上限時漏掉已存在的題目。
 async function bankQuestionTexts(client) {
@@ -33,6 +34,7 @@ export function customNoteStore(client) {
     quizHint: '題目相同者不會重複新增',
     quizDefault: false,
     overwriteHint: '只更新檔案裡有內容的欄位；個人筆記會合併，不會刪掉你原有的區塊。講義或題目若曾自行修改，會換成檔案的版本。',
+    extraWarnings: async notes => (await hasAddedLinks(client, 'custom_notes') ? [] : missingLinkWarnings(notes)),
     async loadSubjects() {
       const { data, error } = await client.from('custom_note_subjects').select('subject').order('sort_order').order('created_at');
       if (error) throw error;
@@ -44,6 +46,9 @@ export function customNoteStore(client) {
       return data;
     },
     async importNotes({ items, subject, isNew, withQuiz }) {
+      const addedReady = await hasAddedLinks(client, 'custom_notes').catch(error => {
+        throw new Error('無法確認連結欄位，沒有匯入任何內容：' + error.message);
+      });
       if (isNew) {
         const { data: last } = await client.from('custom_note_subjects').select('sort_order').order('sort_order', { ascending: false }).limit(1).maybeSingle();
         const { error } = await client.from('custom_note_subjects').insert({ subject, sort_order: (last?.sort_order ?? -1) + 1 });
@@ -56,7 +61,9 @@ export function customNoteStore(client) {
         if (error) throw new Error('讀取既有筆記失敗：' + error.message);
         existingRows = data;
       }
-      const rows = customNoteRows(items, subject, existingRows, () => crypto.randomUUID());
+      const rows = customNoteRows(items, subject, existingRows, () => crypto.randomUUID())
+        // 欄位還沒建立時不送出，網站仍可照常匯入。
+        .map(row => (addedReady ? row : withoutAddedLinks(row)));
       // 新增與更新在同一次寫入完成：失敗時整批都不會變動。
       const { error } = await client.from('custom_notes').upsert(rows, { onConflict: 'id' });
       if (error) throw new Error('匯入失敗，沒有寫入任何筆記：' + error.message);
@@ -65,6 +72,7 @@ export function customNoteStore(client) {
       const chosen = items.map(item => item.note);
       const quizCount = chosen.reduce((total, note) => total + note.quiz_questions.length, 0);
       const messages = [`✅ 「${subject}」新增 ${rows.length - updated} 講、更新 ${updated} 講，共 ${quizCount} 題隨堂測驗。`];
+      if (!addedReady) messages.push(...missingLinkWarnings(chosen));
       if (withQuiz && quizCount) messages.push(await syncQuestions(client, chosen, subject));
       return messages.join('\n');
     }

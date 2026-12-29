@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { decodeNoteFile, parseCustomNotes, planNoteImport } from '~/utils/customNoteImport';
+import { noteLinkCount } from '~/utils/noteLinks';
 import { questionStem } from '~/utils/customNoteQuiz';
 
 // store：不同專區的資料來源與說明文字，見 customNoteStore 與 courseNoteStore。
@@ -69,7 +70,7 @@ async function readFile(event) {
     target.value = subjects.value.includes(preferred) ? preferred : NEW_SUBJECT;
     newSubject.value = target.value === NEW_SUBJECT ? preferred : '';
     notes.value = parsed.notes;
-    warnings.value = [...parsed.warnings, ...(props.store.extraWarnings?.(parsed.notes) || [])];
+    warnings.value = [...parsed.warnings, ...await props.store.extraWarnings(parsed.notes).catch(() => [])];
     await checkDuplicates();
   } catch (error) {
     errorMessage.value = error.message;
@@ -202,6 +203,7 @@ async function importNotes() {
                   <small v-if="note.introduction">{{ note.introduction }}</small>
                   <span class="badges">
                     <em class="badge quiz-badge">🎯 {{ note.quiz_questions.length }} 題</em>
+                    <em class="badge">🔗 {{ noteLinkCount(note) }} 個連結</em>
                     <em v-if="store.detailed && note.transcript" class="badge">📜 含逐字稿</em>
                     <em v-if="store.detailed && !plan[index].duplicate" class="badge new-badge">新增</em>
                     <em v-if="plan[index].duplicate" class="badge duplicate">{{ { update: '覆蓋更新', skip: '略過', insert: '另外新增' }[plan[index].action] }}</em>

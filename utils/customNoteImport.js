@@ -3,17 +3,10 @@ import sanitizeHtml from 'sanitize-html';
 import { decodeHTML } from 'entities';
 import { Marked } from 'marked';
 import { extractMarkdownQuiz, matchQuestionsToLectures, readQuizQuestions } from './customNoteQuiz.js';
+import { NOTE_LINKS, safeNoteUrl } from './noteLinks.js';
 import { looksLikeMarkdown, plainLawNoteHtml, sanitizeLawNote } from './lawNotes.js';
 
-export const CUSTOM_NOTE_LINKS = [
-  { key: 'class_video_link', icon: '▶️', label: '影片' },
-  { key: 'notebook_audio_link', icon: '🎧', label: '聲音' },
-  { key: 'document_link', icon: '📄', label: '簡報' },
-  { key: 'notebook_infographic_link', icon: '📊', label: '圖表' },
-  { key: 'notebook_quiz_link', icon: '📝', label: '測驗' },
-  { key: 'notebook_flashcard_link', icon: '📇', label: '學習卡' },
-  { key: 'notebook_overall_link', icon: '📁', label: '整體資源' }
-];
+export { safeNoteUrl };
 
 const HTML_TAG = /<\/?[a-z][a-z0-9]*(?:\s[^<>]*)?\/?>/i;
 const URL_IN_TEXT = /https?:\/\/[^\s<>"'，。、；）」』】]+/g;
@@ -38,15 +31,6 @@ export const markdownNoteHtml = text => sanitizeLawNote(markdown.parse(text)).tr
 
 const plainText = html => decodeHTML(sanitizeHtml(html.replace(/<br\s*\/?>/gi, ' '), { allowedTags: [], allowedAttributes: {} })).replace(/\s+/g, ' ').trim();
 const cell = value => (value === null || value === undefined ? '' : String(value).trim());
-
-export function safeNoteUrl(value) {
-  try {
-    const url = new URL(cell(value));
-    return ['http:', 'https:'].includes(url.protocol) ? url.href : '';
-  } catch {
-    return '';
-  }
-}
 
 export const linkifyText = text => plainLawNoteHtml(text)
   .replace(URL_IN_TEXT, url => {
@@ -87,7 +71,7 @@ function toNote(row) {
     personal_notes: JSON.stringify(readPersonalNotes(row.personal_notes).map(richHtml)),
     associated_urls: richHtml(row.associated_urls),
     quiz_questions: readQuizQuestions(row.quiz_questions),
-    ...Object.fromEntries(CUSTOM_NOTE_LINKS.map(({ key }) => [key, cell(row[key])]))
+    ...Object.fromEntries(NOTE_LINKS.map(({ key }) => [key, safeNoteUrl(row[key]) ? cell(row[key]) : '']))
   };
 }
 
@@ -95,6 +79,9 @@ function fromRows(rows, warnings) {
   const notes = rows.filter(row => row && typeof row === 'object' && cell(row.topic)).map(toNote);
   if (rows.length > notes.length) warnings.push(`已略過 ${rows.length - notes.length} 筆沒有主題（topic）的資料。`);
   if (!notes.length) throw new Error('檔案裡沒有可匯入的筆記。');
+  const unsafe = rows.filter(row => row && cell(row.topic)).flatMap(row => NOTE_LINKS.map(({ key }) => cell(row[key])))
+    .filter(link => link && !safeNoteUrl(link)).length;
+  if (unsafe) warnings.push(`有 ${unsafe} 個資源連結不是 http／https 網址，不會匯入。`);
   return notes;
 }
 
