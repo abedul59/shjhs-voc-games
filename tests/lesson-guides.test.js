@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { cCppLessons } from '../lib/c-cpp-course.js';
 import { applyLessonGuides } from '../lib/lesson-guides/apply.js';
+import { gitLessons } from '../lib/git-course.js';
 import { goLessons } from '../lib/go-course.js';
 import { rustLessons } from '../lib/rust-course.js';
 import { phpLessons } from '../lib/php-course.js';
 import { javaKotlinLessons } from '../lib/java-kotlin-course.js';
 import { pythonMojoLessons } from '../lib/python-mojo-course.js';
 import { cCppGuides } from '../lib/lesson-guides/c-cpp/index.js';
+import { gitGuides } from '../lib/lesson-guides/git/index.js';
 import { goGuides } from '../lib/lesson-guides/go/index.js';
 import { rustGuides } from '../lib/lesson-guides/rust/index.js';
 import { phpGuides } from '../lib/lesson-guides/php/index.js';
@@ -20,7 +22,8 @@ const courses = [
   ['Rust', rustLessons, rustGuides],
   ['Python／Mojo', pythonMojoLessons, pythonMojoGuides],
   ['PHP', phpLessons, phpGuides],
-  ['Java／Kotlin', javaKotlinLessons, javaKotlinGuides]
+  ['Java／Kotlin', javaKotlinLessons, javaKotlinGuides],
+  ['Git', gitLessons, gitGuides]
 ];
 const flat = (text) => text.replace(/\s+/g, ' ').trim();
 
