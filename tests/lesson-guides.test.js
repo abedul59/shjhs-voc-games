@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { cCppLessons } from '../lib/c-cpp-course.js';
 import { applyLessonGuides } from '../lib/lesson-guides/apply.js';
@@ -9,6 +10,8 @@ import { rustLessons } from '../lib/rust-course.js';
 import { phpLessons } from '../lib/php-course.js';
 import { javaKotlinLessons } from '../lib/java-kotlin-course.js';
 import { pythonMojoLessons } from '../lib/python-mojo-course.js';
+import { reactLessons } from '../lib/react-course.js';
+import { svelteLessons } from '../lib/svelte-course.js';
 import { cCppGuides } from '../lib/lesson-guides/c-cpp/index.js';
 import { containerGuides } from '../lib/lesson-guides/container/index.js';
 import { gitGuides } from '../lib/lesson-guides/git/index.js';
@@ -17,6 +20,8 @@ import { rustGuides } from '../lib/lesson-guides/rust/index.js';
 import { phpGuides } from '../lib/lesson-guides/php/index.js';
 import { javaKotlinGuides } from '../lib/lesson-guides/java-kotlin/index.js';
 import { pythonMojoGuides } from '../lib/lesson-guides/python-mojo/index.js';
+import { reactGuides } from '../lib/lesson-guides/react/index.js';
+import { svelteGuides } from '../lib/lesson-guides/svelte/index.js';
 
 const courses = [
   ['C／C++', cCppLessons, cCppGuides],
@@ -26,7 +31,9 @@ const courses = [
   ['PHP', phpLessons, phpGuides],
   ['Java／Kotlin', javaKotlinLessons, javaKotlinGuides],
   ['Git', gitLessons, gitGuides],
-  ['Container', containerLessons, containerGuides]
+  ['Container', containerLessons, containerGuides],
+  ['React', reactLessons, reactGuides],
+  ['Svelte', svelteLessons, svelteGuides]
 ];
 const flat = (text) => text.replace(/\s+/g, ' ').trim();
 
@@ -59,3 +66,11 @@ for (const [name, original, guides] of courses) {
     assert.ok(Math.max(...counts) <= lessons.length * 0.45 && Math.min(...counts) >= lessons.length * 0.1, counts.join('/'));
   });
 }
+
+test('教材不含會被建置工具替換的文字，需以 ¤ 斷開', () => {
+  const folder = new URL('../lib/lesson-guides/', import.meta.url);
+  for (const file of readdirSync(folder, { recursive: true }).filter((name) => name.endsWith('.js') && name !== 'code.js')) {
+    const found = readFileSync(new URL(file, folder), 'utf8').match(/typeof (?:window|document|navigator|location|XMLHttpRequest)\b|process\.env\.NODE_ENV|process\.(?:client|server|dev|browser)\b|import\.meta\b/);
+    assert.equal(found?.[0], undefined, `${file} 請改寫 ${found?.[0]}`);
+  }
+});
