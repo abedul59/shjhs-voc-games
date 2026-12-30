@@ -13,6 +13,7 @@ import { pythonMojoLessons } from '../lib/python-mojo-course.js';
 import { reactLessons } from '../lib/react-course.js';
 import { svelteLessons } from '../lib/svelte-course.js';
 import { nuxtLessons } from '../lib/nuxt-course.js';
+import { csharpLessons } from '../lib/csharp-course.js';
 import { cCppGuides } from '../lib/lesson-guides/c-cpp/index.js';
 import { containerGuides } from '../lib/lesson-guides/container/index.js';
 import { gitGuides } from '../lib/lesson-guides/git/index.js';
@@ -24,6 +25,7 @@ import { pythonMojoGuides } from '../lib/lesson-guides/python-mojo/index.js';
 import { reactGuides } from '../lib/lesson-guides/react/index.js';
 import { svelteGuides } from '../lib/lesson-guides/svelte/index.js';
 import { nuxtGuides } from '../lib/lesson-guides/nuxt/index.js';
+import { csharpGuides } from '../lib/lesson-guides/csharp/index.js';
 
 const courses = [
   ['C／C++', cCppLessons, cCppGuides],
@@ -36,7 +38,8 @@ const courses = [
   ['Container', containerLessons, containerGuides],
   ['React', reactLessons, reactGuides],
   ['Svelte', svelteLessons, svelteGuides],
-  ['Nuxt', nuxtLessons, nuxtGuides]
+  ['Nuxt', nuxtLessons, nuxtGuides],
+  ['C#', csharpLessons, csharpGuides]
 ];
 const flat = (text) => text.replace(/\s+/g, ' ').trim();
 
