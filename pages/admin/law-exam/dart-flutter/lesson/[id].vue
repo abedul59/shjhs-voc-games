@@ -1,10 +1,12 @@
 <script setup>
 import { dartFlutterLessons, dartFlutterStages, createDefaultDartFlutterProgress } from '~/lib/dart-flutter-course';
+import { applyLessonGuides } from '~/lib/lesson-guides/apply';
+import { dartFlutterGuides } from '~/lib/lesson-guides/dart-flutter';
 
 definePageMeta({ middleware: ['auth', 'law-auth'] });
 
 const course = {
-  lessons: dartFlutterLessons,
+  lessons: applyLessonGuides(dartFlutterLessons, dartFlutterGuides),
   stages: dartFlutterStages,
   createDefault: createDefaultDartFlutterProgress,
   base: '/admin/law-exam/dart-flutter',
