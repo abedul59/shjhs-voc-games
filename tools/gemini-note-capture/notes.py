@@ -96,6 +96,12 @@ def with_end_mark(prompt):
     return prompt if END_MARK in prompt or not prompt.strip() else f'{prompt.rstrip()}\n\n（若已全部講完、沒有其他內容，請只回覆{END_MARK}。）'
 
 
+def lecture_text(note, limit=20000):
+    """已擷取講義的純文字；在新對話中出題或寫簡介時附上。"""
+    source = note['summary'] or note['transcript'] or ''.join(note['personal_notes'])
+    return ''.join(text for text, _ in preview_parts(source)).strip()[:limit]
+
+
 def covered(note):
     """已取得內容的標題；換新對話時用來說明進度。"""
     source = note['summary'] + note['transcript'] + ''.join(note['personal_notes'])

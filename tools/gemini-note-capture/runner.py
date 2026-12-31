@@ -4,7 +4,7 @@ import threading
 import time
 
 from browser import PageClosed
-from notes import END_MARK, FIELDS, GUIDED, THINKING, VERSION, UserError, covered, fill_prompt, new_note, parse_quiz, parse_topics, with_end_mark
+from notes import END_MARK, FIELDS, GUIDED, NO_TOOL, THINKING, VERSION, UserError, covered, fill_prompt, lecture_text, new_note, parse_quiz, parse_topics, with_end_mark
 
 LIMIT = re.compile(r'(已達|達到|超過).{0,20}(上限|限制)|用量.{0,10}上限|reached.{0,30}limit|limit.{0,20}reset|稍後再試|try again (later|in)|發生錯誤|something went wrong', re.I)
 
@@ -12,11 +12,12 @@ TOOL_NAMES = {GUIDED: [GUIDED, 'Guided Learning']}
 # 啟用後，輸入框顯示的標籤與提示文字
 TOOL_CHIPS = {GUIDED: ['學習', 'Learn', 'Learning']}
 TOOL_HINTS = {GUIDED: ['你想學習什麼', '想學什麼', 'want to learn']}
-REFUSAL = re.compile(r'我(只)?是(一個)?(大型)?語言模型|超出我的能力|(無法|沒辦法|不能)(協助|幫|回答|處理|提供)|(language model|can.t help|unable to help)', re.I)
+REFUSAL = re.compile(r'我(只)?是(一個)?(大型)?(語言模型|文字型)|超出我的能力|(無法|沒辦法|不能)(協助|幫|回答|處理|提供)|(language model|can.t help|unable to help)', re.I)
 MORE_TOOLS = ['更多工具', 'More tools']
 MORE_MODELS = ['更多模型', 'More models']
 THINKING_MENU = ['思考程度', '思考等級', 'Thinking level', 'Thinking']
 
+UNANSWERED = 'Gemini 一直無法回答。可能是暫時限制或提示詞不清楚，請稍後再試，或修改提示詞'
 YES = ['是', '是的', '好', '好的', 'Yes']
 
 
@@ -224,7 +225,7 @@ class Runner:
             label = {'prompt': '', 'follow': f'（第 {turn + 1} 段）', 'check': '（檢查遺漏）'}[kind]
             self.current = f'{topic[0]}／{step["name"]}{label}'
             prompt = step[kind] if kind == 'prompt' else with_end_mark(step[kind])
-            answer = self._ask_again(page, settings, topic, note, fill_prompt(prompt, settings['subject'], topic, settings['scope']))
+            answer = self._ask_again(page, settings, topic, note, step['field'], fill_prompt(prompt, settings['subject'], topic, settings['scope']))
             note['url'] = answer['url']
             finished = turn > 0 and END_MARK in answer['text']
             if finished:
@@ -280,12 +281,16 @@ class Runner:
         self._choose_thinking(page, settings)
         self._choose_tool(page, settings)
 
-    def _ask_again(self, page, settings, topic, note, prompt):
+    def _ask_again(self, page, settings, topic, note, field, prompt):
         """Gemini 拒答時，先稍候重問一次；仍拒答則開新對話，說明進度後接續。"""
         try:
             return self._ask(page, settings, prompt)
         except Refused as error:
-            self.log(f'⚠ {error}，稍候重問一次。')
+            # 引導式學習常拒絕出題或固定格式；改用一般對話並附上講義。
+            lecture = lecture_text(note) if field in ('quiz', 'introduction') else ''
+            self.log(f'⚠ {error}，' + ('改用一般對話並附上講義。' if lecture else '稍候重問一次。'))
+        if lecture:
+            return self._ask_with_lecture(page, settings, topic, lecture, prompt)
         self._wait(self.retry_wait)
         try:
             return self._ask(page, settings, prompt)
@@ -302,7 +307,17 @@ class Runner:
                 return self._ask(page, settings, '\n\n'.join(part for part in parts if part))
             except Refused:
                 pass
-        raise UserError('Gemini 一直無法回答。可能是暫時限制或提示詞不清楚，請稍後再試，或修改提示詞')
+        raise UserError(UNANSWERED)
+
+    def _ask_with_lecture(self, page, settings, topic, lecture, prompt):
+        for _ in range(self.new_chats):
+            self._wait(self.retry_wait)
+            self._begin(page, {**settings, 'tool': NO_TOOL})
+            try:
+                return self._ask(page, settings, f'以下是「{settings["subject"]}」科目「{topic[0]}」的講義：\n\n{lecture}\n\n（講義結束）\n\n{prompt}')
+            except Refused as error:
+                self.log(f'⚠ {error}')
+        raise UserError(UNANSWERED)
 
     # ---- 模型與工具 ----
 

@@ -48,6 +48,8 @@ function reply(prompt) {
   if (prompt === '是') return [el('p', {}, '按是取得的內容')];
   // 同一個對話中拒答；開新對話並說明進度後才回答。
   if (prompt.includes('會拒答') && prompt.includes('請繼續') && !prompt.includes('已經講解過')) { refused += 1; return [el('p', {}, '我是語言模型，這件事超出我的能力範圍了。')]; }
+  // 引導式學習拒絕出題；一般對話並附上講義時才出題。
+  if (prompt.includes('拒絕出題') && (guided || !prompt.includes('核心概念') || !prompt.includes('（講義結束）'))) return [el('p', {}, '我只是文字型 AI，這件事無法幫忙。')];
   if (prompt.includes('永遠拒答')) return [el('p', {}, '我是語言模型，這件事超出我的能力範圍了。')];
   if (prompt.includes('已經講解過')) return [el('p', {}, '新對話接續：' + (prompt.includes('- 核心概念') ? '有進度' : '沒有進度') + (prompt.includes('只回覆【完】') ? '，有結束說明' : '')), el('p', {}, guided ? '引導式' : '一般')];
   if (prompt.includes('逐項檢查')) { unit += 1; return [el('p', {}, unit > 4 ? '【完】' : prompt.includes('範圍大綱') ? '補充單元' : '補充（沒有範圍）')]; }

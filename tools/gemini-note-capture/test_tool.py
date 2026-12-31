@@ -306,6 +306,15 @@ class CaptureTest(unittest.TestCase):
         self.assertNotIn('語言模型', note['summary'])
         self.assertTrue(note['summary'].endswith('<p>新對話接續：有進度，有結束說明</p><p>引導式</p>'), (note['summary'], self.log))
 
+    def test_quiz_refused_by_guided_learning(self):
+        steps = self.store.settings['steps']
+        steps = [{**steps[0], 'repeat': 0}, {**steps[2], 'prompt': '拒絕出題\n' + steps[2]['prompt']}]
+        self.change(steps=steps, model='', thinking='')
+        log = self.run_topics('第 1 講')
+        self.assertIn('改用一般對話並附上講義', log)
+        note = self.store.notes[0]
+        self.assertEqual((len(note['quiz_questions']), note['warnings'], note['partial']), (2, [], False), log)
+
     def test_endless_thinking_is_stopped(self):
         steps = self.store.settings['steps'][:1]
         steps[0].update(repeat=1, follow='會卡住，請繼續', check='')
