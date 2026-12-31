@@ -22,22 +22,33 @@ DEFAULT_SELECTORS = {
              'button[aria-label*="停止產生"]', 'button[aria-label*="Stop response"]', 'button[aria-label*="Stop generating"]'],
     'response': ['model-response', '[data-test-id="model-response"]', '.model-response-text'],
     'content': ['message-content .markdown', 'message-content', '.model-response-text .markdown', '.markdown'],
+    'tools': ['button.toolbox-drawer-button', '[data-test-id="toolbox-drawer-button"]'],
+    'model': ['[data-test-id="bard-mode-menu-button"]', 'button.bard-mode-menu-button', 'bard-mode-switcher button', 'button.input-area-switch'],
 }
+
+GUIDED, NO_TOOL = '引導式學習', '不使用工具'
+END_MARK = '【完】'
+MAX_REPEAT = 100
+DEFAULT_FOLLOW = f'請繼續下一個單元。若所有單元都已講完，請只回覆{END_MARK}。'
+DEFAULT_CHECK = ('請對照「{{主題}}」的範圍與你已經講解的內容，逐項檢查是否遺漏條文、要件、爭點、學說或實務見解。\n\n{{補充}}\n\n{{範圍}}\n\n'
+                 f'若有遺漏，請直接完整講解其中一個遺漏的單元；若全部都已講解，請只回覆{END_MARK}。')
 
 EXAMPLE_STEPS = [
     {'name': '講義', 'field': 'summary', 'enabled': True, 'prompt': (
-        '你是臺灣司法官與律師考試的教學老師。請以繁體中文撰寫「{{科目}}」科目中「{{主題}}」的完整講義。\n\n{{補充}}\n\n'
+        '你是臺灣司法官與律師考試的教學老師。請以繁體中文，分單元帶我學完「{{科目}}」科目中的「{{主題}}」，範圍內的內容都要講到，不可省略。\n\n{{補充}}\n\n{{範圍}}\n\n'
         '請依序包含：\n1. 核心概念與體系位置\n2. 相關條文（寫出法規名稱與條號，說明要件與效果）\n3. 學說與實務見解的爭點，以表格比較\n'
         '4. 重要實務見解\n5. 考試答題架構與常見錯誤\n6. 一個案例與解析\n\n'
-        '條號、判決字號或年度不確定時，請標示「待查證」，不要自行編造。直接從講義內容開始，不要加入開場白與結尾提問。')},
+        '條號、判決字號或年度不確定時，請標示「待查證」，不要自行編造。\n\n'
+        '每次回覆只完整講解一個單元，直接給出內容，不要等我回答問題。我說「繼續」時再講下一個單元。現在請從第一個單元開始。'),
+     'repeat': 40, 'follow': DEFAULT_FOLLOW, 'check': DEFAULT_CHECK},
     {'name': '簡介', 'field': 'introduction', 'enabled': True, 'prompt':
-        '請以 80 字以內的一段純文字，寫出上述「{{主題}}」講義的簡介。只輸出簡介本身，不要標題或格式。'},
+        '請以 80 字以內的一段純文字，寫出上述「{{主題}}」內容的簡介。只輸出簡介本身，不要標題、格式或提問。', 'repeat': 0, 'follow': '', 'check': ''},
     {'name': '隨堂測驗', 'field': 'quiz', 'enabled': True, 'prompt': (
-        '請依上述「{{主題}}」講義設計 5 題單選題，每題四個選項、只有一個正確答案，並說明每個選項正確或錯誤的理由。\n\n'
+        '請依上述「{{主題}}」的內容設計 5 題單選題，每題四個選項、只有一個正確答案，並說明每個選項正確或錯誤的理由。\n\n'
         '只輸出一個 JSON 程式碼區塊，內容為陣列，每一題使用以下欄位：\n'
         '[{"question_text":"題目","opt_a":"選項A","opt_b":"選項B","opt_c":"選項C","opt_d":"選項D","answer":"A",'
         '"exp_a_text":"A 的理由","exp_b_text":"B 的理由","exp_c_text":"C 的理由","exp_d_text":"D 的理由"}]\n\n'
-        '文字內請使用「」，不要使用英文雙引號。')},
+        '文字內請使用「」，不要使用英文雙引號。'), 'repeat': 0, 'follow': '', 'check': ''},
 ]
 
 
@@ -47,8 +58,8 @@ class UserError(Exception):
 
 def default_settings():
     return copy.deepcopy({
-        'subject': '', 'topics': '', 'startUrl': GEMINI_URL, 'browser': '', 'interval': 20, 'timeout': 8, 'saveLink': True,
-        'steps': EXAMPLE_STEPS, 'library': {}, 'selectors': DEFAULT_SELECTORS,
+        'subject': '', 'topics': '', 'scope': '', 'startUrl': GEMINI_URL, 'browser': '', 'interval': 20, 'timeout': 8, 'saveLink': True,
+        'tool': GUIDED, 'model': '', 'models': [], 'steps': EXAMPLE_STEPS, 'library': {}, 'selectors': DEFAULT_SELECTORS,
     })
 
 
@@ -78,9 +89,9 @@ def parse_topics(text):
     return topics
 
 
-def fill_prompt(prompt, subject, topic):
-    values = {'科目': subject, '主題': topic[0], '補充': topic[1]}
-    text = re.sub(r'\{\{(科目|主題|補充)\}\}', lambda match: values[match[1]], prompt)
+def fill_prompt(prompt, subject, topic, scope=''):
+    values = {'科目': subject, '主題': topic[0], '補充': topic[1], '範圍': scope.strip()}
+    text = re.sub(r'\{\{(科目|主題|補充|範圍)\}\}', lambda match: values[match[1]], prompt)
     return re.sub(r'\n{3,}', '\n\n', text).strip()
 
 
@@ -134,7 +145,7 @@ def read_questions(rows):
 
 def new_note(subject, topic):
     return {'id': uuid.uuid4().hex, 'subject': subject, 'topic': topic, 'introduction': '', 'summary': '', 'transcript': '',
-            'personal_notes': [], 'quiz_questions': [], 'url': '', 'warnings': []}
+            'personal_notes': [], 'quiz_questions': [], 'url': '', 'warnings': [], 'partial': False}
 
 
 class Store:
@@ -148,6 +159,11 @@ class Store:
         self._settings = default_settings()
         saved = self._read('settings.json', {})
         self._settings.update({key: saved[key] for key in self._settings if saved.get(key) is not None})
+        for steps in (self._settings['steps'], *self._settings['library'].values()):
+            for step in steps:  # 舊版沒有自動接續
+                step.setdefault('repeat', 0)
+                step.setdefault('follow', '')
+                step.setdefault('check', '')
         self._notes = [{**new_note('', ''), **{key: value for key, value in note.items() if value is not None}} for note in self._read('notes.json', [])]
 
     def _read(self, name, fallback):
@@ -190,6 +206,7 @@ class Store:
                 settings[key] = min(max(int(settings[key]), low), high)
             except (TypeError, ValueError):
                 raise UserError(f'「{name}」必須是整數') from None
+        settings['model'] = settings['model'].strip()
         for key, default in DEFAULT_SELECTORS.items():
             settings['selectors'][key] = settings['selectors'].get(key) or list(default)
         return settings
@@ -212,6 +229,12 @@ class Store:
                 notes.append(note)
             self._write('notes.json', notes)
             self._notes = notes
+
+    def save_partial(self, note):
+        """中斷時保留已取得的內容，但不取代先前已完成的筆記。"""
+        old = self.find(note['subject'], note['topic'])
+        if (note['summary'] or note['transcript'] or note['personal_notes'] or note['quiz_questions']) and (old is None or old['partial']):
+            self.save_note({**note, 'partial': True, 'warnings': [*note['warnings'], '未完成，再次執行時會重做']})
 
     def delete_notes(self, ids):
         with self.lock:

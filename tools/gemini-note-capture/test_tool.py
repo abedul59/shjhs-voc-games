@@ -14,7 +14,7 @@ from unittest import mock
 
 import app
 from browser import Browser, find_browser
-from notes import FIELDS, Store, UserError, export_notes, fill_prompt, new_note, parse_quiz, parse_topics, preview_parts
+from notes import FIELDS, NO_TOOL, Store, UserError, export_notes, fill_prompt, new_note, parse_quiz, parse_topics, preview_parts
 from runner import Runner
 
 HERE = Path(__file__).parent
@@ -89,12 +89,14 @@ class AppTest(unittest.TestCase):
         window = self.open()
         window.subject.set('民法')
         window.topics.insert('1.0', '第 1 講')
+        window.scope.insert('1.0', '大綱')
         window.prompt.delete('1.0', 'end')
         window.prompt.insert('1.0', '我的提示詞\n第二行')
         window.add_step()
         window.step_name.set('第四步')
         window.step_field.set(FIELDS['personal_notes'])
         window.prompt.insert('1.0', '新步驟內容')
+        window.repeat.set('4')
         window.move_step(-1)
         with mock.patch.object(app.simpledialog, 'askstring', return_value='物權用'):
             window.save_library()
@@ -105,8 +107,10 @@ class AppTest(unittest.TestCase):
             window.root.update()
         saved = Store(self.folder).settings
         self.assertEqual([step['name'] for step in saved['steps']], ['講義', '簡介', '第四步', '隨堂測驗'])
+        self.assertEqual((saved['scope'], bool(saved['steps'][0]['check'])), ('大綱', True))
         self.assertEqual(saved['steps'][0]['prompt'], '我的提示詞\n第二行')
         self.assertEqual((saved['steps'][2]['prompt'], saved['steps'][2]['field']), ('新步驟內容（修改）', 'personal_notes'))
+        self.assertEqual([step['repeat'] for step in saved['steps']], [40, 0, 4, 0])
         window.close()
 
         window = self.open()
@@ -179,7 +183,7 @@ class CaptureTest(unittest.TestCase):
         self.addCleanup(self.site.shutdown)
         self.store = Store(self.folder, allowed=lambda _: True)
         settings = self.store.settings
-        settings.update(subject='民法物權', startUrl=f'http://127.0.0.1:{self.site.server_port}/app', browser=path)
+        settings.update(subject='民法物權', model='Neon', scope='範圍大綱', startUrl=f'http://127.0.0.1:{self.site.server_port}/app', browser=path)
         self.store.save_draft(settings)
         self.browser = Browser(Path(self.folder) / 'browser', ['--headless=new', '--no-sandbox'])
         self.addCleanup(self.browser.close)
@@ -207,7 +211,7 @@ class CaptureTest(unittest.TestCase):
         self.assertTrue(notes[0]['summary'].startswith(
             '<h2>核心概念</h2><p>第 758 條 <b>登記生效</b> &lt;b&gt;不是標籤&lt;/b&gt; <a href="https://law.moj.gov.tw/">民法</a></p>'
             '<table><thead><tr><td>學說</td><td>內容</td></tr></thead><tbody><tr><td>甲說</td><td>肯定</td></tr></tbody></table>'
-            '<ul><li><p>要件一</p></li></ul><code>a+b</code><p>提示長度 '), notes[0]['summary'])
+            '<ul><li><p>要件一</p></li></ul><code>a+b</code><p>Neon／引導式</p><p>第 2 單元</p><p>第 3 單元</p><p>補充單元</p>'), notes[0]['summary'])
         self.assertEqual((notes[0]['introduction'], len(notes[0]['quiz_questions']), notes[0]['warnings']), ('這是簡介。', 2, []))
         self.assertTrue(notes[1]['summary'] and notes[1]['warnings'] and not notes[1]['quiz_questions'])
 
@@ -216,6 +220,11 @@ class CaptureTest(unittest.TestCase):
         self.runner.background(self.runner.capture_current, '第 1 講 登記', 'personal_notes').join(20)
         notes = self.store.notes
         self.assertEqual((len(notes), len(notes[0]['personal_notes'])), (2, 1))
+
+        # 整個對話：講義、接續、檢查、簡介與測驗的每一則回答。
+        self.runner.background(self.runner.capture_current, '整個對話', 'summary', True).join(20)
+        whole = self.store.find('民法物權', '整個對話')
+        self.assertTrue(whole['summary'].startswith('<h2>核心概念</h2>') and '<hr><p>第 2 單元</p><hr>' in whole['summary'] and '這是簡介' in whole['summary'], self.log)
 
         root = HERE.parent.parent
         if not (root / 'node_modules/papaparse').exists():
@@ -229,6 +238,37 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual((len(parsed['notes']), parsed['warnings'], first['topic'], len(first['quiz_questions'])), (2, [], '第 1 講 登記', 2))
         self.assertIn('<table><thead><tr><td>學說</td>', first['summary'])
         self.assertIn('/app/chat', first['associated_urls'])
+
+    def change(self, **values):
+        settings = self.store.settings
+        settings.update(values)
+        self.store.save_draft(settings)
+
+    def test_models_and_missing_choices(self):
+        self.runner.background(self.runner.read_models).join(20)
+        self.assertEqual(self.runner.models, ['Hydrogen', 'Helium', 'Neon'], self.log)
+        self.change(model='不存在')
+        self.assertIn('模型選單中沒有「不存在」', self.run_topics('第 1 講'))
+        self.assertEqual(self.store.notes, [])
+        # 不選模型與工具；接續次數不足時保留警告。
+        steps = self.store.settings['steps'][:1]
+        steps[0]['repeat'] = 1
+        self.change(model='', tool=NO_TOOL, steps=steps)
+        self.run_topics('第 1 講')
+        note = self.store.notes[0]
+        self.assertTrue(note['summary'].endswith('<p>Hydrogen／一般</p><p>第 2 單元</p>'), note['summary'])
+        self.assertIn('可能還沒講完', note['warnings'][0])
+
+    def test_interrupted_topic_is_redone(self):
+        steps = self.store.settings['steps'][:1]
+        steps[0]['follow'] = '達到上限'
+        self.change(steps=steps)
+        self.assertRegex(self.run_topics('第 1 講'), '已暫停.*用量上限')
+        self.assertTrue(self.store.notes[0]['partial'] and self.store.notes[0]['summary'])
+        steps[0]['follow'] = '請繼續'
+        self.change(steps=steps)
+        self.assertIn('全部完成', self.run_topics('第 1 講'))
+        self.assertEqual((len(self.store.notes), self.store.notes[0]['partial'], self.store.notes[0]['warnings']), (1, False, []))
 
     def test_pause_on_limit(self):
         log = self.run_topics('第 1 講\n達到上限\n第 3 講')

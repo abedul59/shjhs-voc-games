@@ -12,11 +12,12 @@ from tkinter import filedialog, font, messagebox, simpledialog, ttk
 from tkinter.scrolledtext import ScrolledText
 
 from browser import Browser
-from notes import DEFAULT_SELECTORS, EXAMPLE_STEPS, FIELDS, GEMINI_URL, Store, UserError, export_notes, preview_parts
+from notes import DEFAULT_CHECK, DEFAULT_FOLLOW, DEFAULT_SELECTORS, EXAMPLE_STEPS, FIELDS, GEMINI_URL, GUIDED, MAX_REPEAT, NO_TOOL, Store, UserError, export_notes, preview_parts
 from runner import Runner
 
 TITLE = 'Gemini 筆記擷取工具'
-SELECTOR_NAMES = {'editor': '輸入框', 'send': '送出按鈕', 'stop': '停止按鈕', 'response': '回答', 'content': '回答內容'}
+SAME_MODEL = '（沿用 Gemini 目前的模型）'
+SELECTOR_NAMES = {'editor': '輸入框', 'send': '送出按鈕', 'stop': '停止按鈕', 'response': '回答', 'content': '回答內容', 'tools': '工具選單按鈕', 'model': '模型選單按鈕'}
 
 
 def data_folder():
@@ -38,7 +39,7 @@ class App:
         self.notes = []
 
         root.title(TITLE)
-        root.geometry('1060x760')
+        root.geometry('1080x820')
         root.minsize(820, 600)
         root.protocol('WM_DELETE_WINDOW', self.close)
         self._style()
@@ -118,8 +119,8 @@ class App:
             self.save_job = None
         self._keep_step()
         self.settings.update({
-            'subject': self.subject.get(), 'topics': self.topics.get('1.0', 'end-1c'), 'startUrl': self.start_url.get(), 'browser': self.browser_path.get(),
-            'interval': self.interval.get(), 'timeout': self.timeout.get(), 'saveLink': self.save_link.get(), 'steps': self.steps, 'library': self.library,
+            'subject': self.subject.get(), 'topics': self.topics.get('1.0', 'end-1c'), 'scope': self.scope.get('1.0', 'end-1c'), 'startUrl': self.start_url.get(), 'browser': self.browser_path.get(),
+            'interval': self.interval.get(), 'timeout': self.timeout.get(), 'saveLink': self.save_link.get(), 'tool': self.tool.get(), 'model': '' if self.model.get() == SAME_MODEL else self.model.get(), 'steps': self.steps, 'library': self.library,
             'selectors': {key: [line.strip() for line in box.get('1.0', 'end-1c').splitlines() if line.strip()] for key, box in self.selectors.items()},
         })
         try:
@@ -146,8 +147,12 @@ class App:
         ttk.Entry(tab, textvariable=self.subject).pack(fill='x', pady=(4, 14))
         ttk.Label(tab, text='主題清單').pack(anchor='w')
         ttk.Label(tab, style='Hint.TLabel', text='每行一個主題，會成為筆記標題。需要補充時在後面加「｜」，例如：第 1 講 物權行為｜請著重無因性').pack(anchor='w', pady=(2, 4))
-        self.topics = self._text(tab, 10, self.settings['topics'])
+        self.topics = self._text(tab, 8, self.settings['topics'])
         self.topics.pack(fill='both', expand=True)
+        ttk.Label(tab, text='共同範圍（可留白）').pack(anchor='w', pady=(12, 0))
+        ttk.Label(tab, style='Hint.TLabel', text='貼上教材大綱、章節或條文，提示詞以 {{範圍}} 帶入；程式會要求 Gemini 對照範圍檢查是否遺漏。').pack(anchor='w', pady=(2, 4))
+        self.scope = self._text(tab, 8, self.settings['scope'])
+        self.scope.pack(fill='both', expand=True)
 
     # ---- 2. 提示詞 ----
 
@@ -165,7 +170,7 @@ class App:
         for column, (label, action) in enumerate((('載入', self.load_library), ('另存為…', self.save_library), ('更新', self.update_library), ('刪除', self.delete_library), ('載入範例', self.load_example)), 1):
             ttk.Button(library, text=label, command=action).grid(row=0, column=column, padx=2)
 
-        ttk.Label(tab, style='Hint.TLabel', text='每個主題會開一個新對話，由上到下送出。可使用 {{科目}}、{{主題}}、{{補充}}。').grid(row=1, column=0, columnspan=2, sticky='w', pady=(0, 6))
+        ttk.Label(tab, style='Hint.TLabel', text='每個主題會開一個新對話，由上到下送出。可使用 {{科目}}、{{主題}}、{{補充}}、{{範圍}}。').grid(row=1, column=0, columnspan=2, sticky='w', pady=(0, 6))
 
         left = ttk.Frame(tab)
         left.grid(row=2, column=0, sticky='ns', padx=(0, 12))
@@ -180,7 +185,8 @@ class App:
         self.editor = ttk.Frame(tab)
         self.editor.grid(row=2, column=1, sticky='nsew')
         self.editor.columnconfigure((0, 1), weight=1)
-        self.editor.rowconfigure(4, weight=1)
+        self.editor.rowconfigure(4, weight=3)
+        self.editor.rowconfigure(6, weight=1)
         ttk.Label(self.editor, text='步驟名稱').grid(row=0, column=0, sticky='w')
         ttk.Label(self.editor, text='存放位置').grid(row=0, column=1, sticky='w', padx=(10, 0))
         self.step_name = self._variable('')
@@ -193,8 +199,21 @@ class App:
         ttk.Checkbutton(self.editor, text='使用這個步驟', variable=self.step_enabled).grid(row=2, column=0, sticky='w')
         ttk.Button(self.editor, text='清空提示詞', command=lambda: self.prompt.delete('1.0', 'end')).grid(row=2, column=1, sticky='e')
         ttk.Label(self.editor, text='提示詞').grid(row=3, column=0, sticky='w', pady=(6, 2))
-        self.prompt = self._text(self.editor, 12)
+        self.prompt = self._text(self.editor, 9)
         self.prompt.grid(row=4, column=0, columnspan=2, sticky='nsew')
+        follow = ttk.Frame(self.editor)
+        follow.grid(row=5, column=0, columnspan=2, sticky='ew', pady=(8, 2))
+        self.repeat = self._variable('0')
+        ttk.Label(follow, text='自動接續最多').pack(side='left')
+        ttk.Spinbox(follow, from_=0, to=MAX_REPEAT, width=4, textvariable=self.repeat).pack(side='left', padx=4)
+        ttk.Label(follow, text='次，每次送出下列接續提示詞；').pack(side='left')
+        ttk.Label(follow, style='Hint.TLabel', text='Gemini 回覆【完】表示講完。0 為不接續。').pack(side='left')
+        self.follow = self._text(self.editor, 3)
+        self.follow.grid(row=6, column=0, columnspan=2, sticky='nsew')
+        ttk.Label(self.editor, text='講完後的遺漏檢查（有遺漏會繼續補講；留白則不檢查）').grid(row=7, column=0, columnspan=2, sticky='w', pady=(8, 2))
+        self.check = self._text(self.editor, 3)
+        self.check.grid(row=8, column=0, columnspan=2, sticky='nsew')
+        self.editor.rowconfigure(8, weight=1)
 
     def _label(self, step):
         return ('✓ ' if step['enabled'] else '　 ') + (step['name'] or '（未命名）')
@@ -202,7 +221,7 @@ class App:
     def _show_steps(self, index):
         """重畫步驟清單，並把指定步驟放入編輯區。"""
         if not self.steps:  # 至少保留一個空白步驟，輸入的內容才有地方存放
-            self.steps.append({'name': '步驟 1', 'field': 'summary', 'enabled': True, 'prompt': ''})
+            self.steps.append({'name': '步驟 1', 'field': 'summary', 'enabled': True, 'prompt': '', 'repeat': 0, 'follow': DEFAULT_FOLLOW, 'check': DEFAULT_CHECK})
         self.step_list.delete(0, 'end')
         for step in self.steps:
             self.step_list.insert('end', self._label(step))
@@ -214,6 +233,9 @@ class App:
         self.step_field.set(FIELDS[step['field']])
         self.step_enabled.set(step['enabled'])
         self._set_text(self.prompt, step['prompt'])
+        self.repeat.set(str(step['repeat']))
+        self._set_text(self.follow, step['follow'])
+        self._set_text(self.check, step['check'])
         self.step_index, self.loading = current, loading
         self.step_list.selection_set(current)
         self.step_list.see(current)
@@ -222,7 +244,8 @@ class App:
     def _keep_step(self):
         if self.step_index is not None:
             field = next(key for key, name in FIELDS.items() if name == self.step_field.get())
-            self.steps[self.step_index] = {'name': self.step_name.get().strip(), 'field': field, 'enabled': self.step_enabled.get(), 'prompt': self.prompt.get('1.0', 'end-1c')}
+            self.steps[self.step_index] = {'name': self.step_name.get().strip(), 'field': field, 'enabled': self.step_enabled.get(), 'prompt': self.prompt.get('1.0', 'end-1c'),
+                                           'repeat': min(int(self.repeat.get()), MAX_REPEAT) if self.repeat.get().isdecimal() else 0, 'follow': self.follow.get('1.0', 'end-1c'), 'check': self.check.get('1.0', 'end-1c')}
 
     def _rename_step(self):
         if self.step_index is not None:
@@ -239,7 +262,7 @@ class App:
 
     def add_step(self):
         self._keep_step()
-        self.steps.append({'name': f'步驟 {len(self.steps) + 1}', 'field': 'summary', 'enabled': True, 'prompt': ''})
+        self.steps.append({'name': f'步驟 {len(self.steps) + 1}', 'field': 'summary', 'enabled': True, 'prompt': '', 'repeat': 0, 'follow': DEFAULT_FOLLOW, 'check': DEFAULT_CHECK})
         self._show_steps(len(self.steps) - 1)
         self.prompt.focus_set()
 
@@ -304,12 +327,25 @@ class App:
         tab = self._tab('3 執行')
         login = ttk.LabelFrame(tab, text='第一次使用：登入', padding=10)
         login.pack(fill='x')
-        ttk.Label(login, wraplength=900, text='按「登入 Google」後會開啟一般的瀏覽器視窗。請在該視窗登入並選好模型，看到 Gemini 後關閉視窗。之後不必每次登入。').pack(anchor='w', pady=(0, 8))
+        ttk.Label(login, wraplength=900, text='按「登入 Google」後會開啟一般的瀏覽器視窗。請在該視窗登入，看到 Gemini 後關閉視窗。之後不必每次登入。').pack(anchor='w', pady=(0, 8))
         self.login_button = ttk.Button(login, text='登入 Google', command=lambda: self.background(self.runner.login))
         self.login_button.pack(anchor='w')
 
+        mode = ttk.LabelFrame(tab, text='每個新對話使用', padding=10)
+        mode.pack(fill='x', pady=(10, 0))
+        mode.columnconfigure(3, weight=1)
+        self.tool = self._variable(self.settings['tool'])
+        self.model = self._variable(self.settings['model'] or SAME_MODEL)
+        ttk.Label(mode, text='工具').grid(row=0, column=0, padx=(0, 6))
+        ttk.Combobox(mode, textvariable=self.tool, state='readonly', width=14, values=[GUIDED, NO_TOOL]).grid(row=0, column=1)
+        ttk.Label(mode, text='模型').grid(row=0, column=2, padx=(16, 6))
+        self.model_box = ttk.Combobox(mode, textvariable=self.model, values=[SAME_MODEL, *self.settings['models']])
+        self.model_box.grid(row=0, column=3, sticky='ew')
+        self.models_button = ttk.Button(mode, text='讀取模型清單', command=lambda: self.background(self.runner.read_models))
+        self.models_button.grid(row=0, column=4, padx=(8, 0))
+
         row = ttk.Frame(tab)
-        row.pack(fill='x', pady=(14, 6))
+        row.pack(fill='x', pady=(12, 6))
         self.start_button = ttk.Button(row, text='▶ 開始', command=lambda: self.attempt(self.start))
         self.stop_button = ttk.Button(row, text='■ 停止', command=self.runner.stop)
         self.check_button = ttk.Button(row, text='檢查畫面', command=lambda: self.background(self.runner.check))
@@ -321,18 +357,20 @@ class App:
         self.progress.pack(fill='x')
         self.state = tk.StringVar(value='尚未開始')
         ttk.Label(tab, textvariable=self.state).pack(anchor='w', pady=6)
-        self.log_box = ScrolledText(tab, height=10, wrap='word', state='disabled', font=(self.family, 10), padx=8, pady=6)
+        self.log_box = ScrolledText(tab, height=8, wrap='word', state='disabled', font=(self.family, 10), padx=8, pady=6)
         self.log_box.pack(fill='both', expand=True)
 
-        manual = ttk.LabelFrame(tab, text='手動擷取：自行在 Gemini 視窗提問後，把最後一則回答存成筆記', padding=10)
+        manual = ttk.LabelFrame(tab, text='手動擷取：自行在 Gemini 視窗學習後，把內容存成筆記', padding=10)
         manual.pack(fill='x', pady=(10, 0))
         manual.columnconfigure(1, weight=1)
         self.manual_topic, self.manual_field = tk.StringVar(), tk.StringVar(value=FIELDS['summary'])
         ttk.Label(manual, text='主題').grid(row=0, column=0, padx=(0, 6))
         ttk.Entry(manual, textvariable=self.manual_topic).grid(row=0, column=1, sticky='ew')
         ttk.Combobox(manual, textvariable=self.manual_field, state='readonly', width=16, values=list(FIELDS.values())).grid(row=0, column=2, padx=8)
-        self.capture_button = ttk.Button(manual, text='擷取', command=self.capture)
+        self.capture_button = ttk.Button(manual, text='最後一則', command=self.capture)
         self.capture_button.grid(row=0, column=3)
+        self.whole_button = ttk.Button(manual, text='整個對話', command=lambda: self.capture(True))
+        self.whole_button.grid(row=0, column=4, padx=(6, 0))
 
     def background(self, action, *args):
         self.save()
@@ -345,13 +383,13 @@ class App:
         self.messages.put('開始執行。期間請不要在 Gemini 視窗輸入文字。')
         self.update_run()
 
-    def capture(self):
+    def capture(self, whole=False):
         field = next(key for key, name in FIELDS.items() if name == self.manual_field.get())
-        self.background(self.runner.capture_current, self.manual_topic.get(), field)
+        self.background(self.runner.capture_current, self.manual_topic.get(), field, whole)
 
     def update_run(self):
         runner = self.runner
-        for button in (self.start_button, self.login_button, self.check_button, self.capture_button):
+        for button in (self.start_button, self.login_button, self.check_button, self.capture_button, self.whole_button, self.models_button):
             button.state(['disabled' if runner.running else '!disabled'])
         self.stop_button.state(['!disabled' if runner.running else 'disabled'])
         self.progress.configure(maximum=runner.total or 1, value=runner.done)
@@ -372,6 +410,10 @@ class App:
             self.log_box.configure(state='disabled')
             self.log_box.see('end')
         self.update_run()
+        if self.runner.models is not None:
+            self.settings['models'], self.runner.models = self.runner.models, None
+            self.model_box['values'] = [SAME_MODEL, *self.settings['models']]
+            self.save()
         if self.store.notes != self.notes:
             self.refresh_notes()
         self.tick_job = self.root.after(400, self.tick)
@@ -485,11 +527,11 @@ class App:
         self.selectors = {}
         for row, (key, label) in enumerate(SELECTOR_NAMES.items(), 6):
             ttk.Label(tab, text=label).grid(row=row, column=0, sticky='nw', pady=4)
-            box = self._text(tab, 3, '\n'.join(settings['selectors'].get(key, [])))
+            box = self._text(tab, 2, '\n'.join(settings['selectors'].get(key, [])))
             box.grid(row=row, column=1, columnspan=2, sticky='nsew', pady=3)
             tab.rowconfigure(row, weight=1)
             self.selectors[key] = box
-        ttk.Button(tab, text='恢復進階設定的預設值', command=self.reset_advanced).grid(row=11, column=1, columnspan=2, sticky='e', pady=(6, 0))
+        ttk.Button(tab, text='恢復進階設定的預設值', command=self.reset_advanced).grid(row=13, column=1, columnspan=2, sticky='e', pady=(6, 0))
 
     def pick_browser(self):
         if path := filedialog.askopenfilename(parent=self.root, title='選擇 chrome.exe 或 msedge.exe'):

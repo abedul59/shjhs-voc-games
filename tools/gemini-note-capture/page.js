@@ -129,14 +129,80 @@ function send(selectors) {
   return true;
 }
 
-function capture(selectors) {
-  const last = responses(selectors).at(-1);
-  if (!last) return null;
-  const content = all(selectors.content, last)[0] || last;
+// whole：整個對話的所有回答，否則只取最後一則。
+function capture(selectors, whole = false) {
+  const contents = responses(selectors).slice(whole ? 0 : -1).map(node => all(selectors.content, node)[0] || node);
+  if (!contents.length) return null;
   return {
     url: location.href,
-    html: tidy(clean(content)),
-    text: content.innerText.trim(),
-    code: [...content.querySelectorAll('pre')].map(node => node.textContent.trim()).filter(Boolean)
+    html: contents.map(node => tidy(clean(node))).filter(Boolean).join('<hr>'),
+    text: contents.map(node => node.innerText.trim()).join('\n\n'),
+    code: contents.flatMap(content => [...content.querySelectorAll('pre')].map(node => node.textContent.trim()).filter(Boolean))
   };
+}
+
+// 捲到最前面，讓較早的回答載入；回傳目前的回答數。
+function loadEarlier(selectors) {
+  const list = responses(selectors);
+  list[0]?.scrollIntoView({ block: 'end' });
+  list[0]?.scrollIntoView({ block: 'start' });
+  return list.length;
+}
+
+// ---- 模型與工具選單 ----
+
+// 可見文字，不含圖示字型的名稱（例如 chevron_right）。
+function lines(node) {
+  const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+  const result = [];
+  while (walker.nextNode()) {
+    const text = walker.currentNode.data.replace(/\s+/g, ' ').trim();
+    if (text && !walker.currentNode.parentElement.closest('mat-icon, [class*="google-symbols"], [class*="material-icons"], script, style')) result.push(text);
+  }
+  return result;
+}
+const point = node => {
+  node.scrollIntoView({ block: 'nearest' });
+  const box = node.getBoundingClientRect();
+  return { x: box.left + box.width / 2, y: box.top + box.height / 2, text: lines(node).join(' ') };
+};
+const MENU_ITEM = '[role^="menuitem"], [role="option"], [role="menu"] button, .mat-mdc-menu-item, .cdk-overlay-container button, .cdk-overlay-container [role="button"]';
+const menuItems = () => [...document.querySelectorAll(MENU_ITEM)].filter(visible)
+  .filter((node, _index, list) => !list.some(other => other !== node && node.contains(other)));
+const same = (text, names) => names.some(name => text.toLowerCase() === name.toLowerCase());
+
+// 依名稱尋找已展開選單中的項目。
+function findItem(names) {
+  const item = menuItems().find(node => { const text = lines(node); return same(text.join(' '), names) || text.some(line => same(line, names)) || same(node.getAttribute('aria-label') || '', names); });
+  return item ? point(item) : null;
+}
+const readItems = () => [...new Set(menuItems().filter(node => !node.disabled && node.getAttribute('aria-disabled') !== 'true').map(node => lines(node)[0]).filter(Boolean))];
+
+// 輸入區：從輸入框往外找，直到包含兩個以上的按鈕。
+function composer(selectors) {
+  let node = firstVisible(selectors.editor);
+  for (let depth = 0; node && depth < 12; depth += 1, node = node.parentElement) {
+    if ([...node.querySelectorAll('button')].filter(visible).length > 1) return node;
+  }
+  return null;
+}
+// 可能的工具選單按鈕：設定的選擇器優先，其次為輸入區最左側的按鈕（＋）。
+function toolButtons(selectors) {
+  const area = composer(selectors);
+  const buttons = area ? [...area.querySelectorAll('button')].filter(visible).sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left) : [];
+  return [...new Set([firstVisible(selectors.tools), buttons[0]].filter(Boolean))].map(point);
+}
+function modelButton(selectors) {
+  const top = [...document.querySelectorAll('button, [role="button"], [aria-haspopup]')]
+    .filter(node => visible(node) && node.getBoundingClientRect().top < 120 && /^Gemini(\s|$)/.test(lines(node).join(' ')));
+  const button = firstVisible(selectors.model) || top.at(-1);
+  return button ? point(button) : null;
+}
+// 選取工具後，輸入區會出現該工具的名稱。
+function toolActive(selectors, names) {
+  const area = composer(selectors);
+  if (!area) return false;
+  const texts = [...lines(area), ...[...area.querySelectorAll('[aria-label], [placeholder], [data-placeholder]')].filter(visible)
+    .flatMap(node => ['aria-label', 'placeholder', 'data-placeholder'].map(name => node.getAttribute(name) || ''))];
+  return texts.some(text => names.some(name => text.toLowerCase().includes(name.toLowerCase())));
 }

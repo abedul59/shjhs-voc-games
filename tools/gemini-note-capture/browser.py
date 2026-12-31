@@ -176,6 +176,19 @@ class Page:
     def insert_text(self, text):
         self.call('Input.insertText', text=text)
 
+    def move(self, point):
+        self.call('Input.dispatchMouseEvent', type='mouseMoved', x=point['x'], y=point['y'])
+
+    def click(self, point):
+        self.move(point)
+        for kind in ('mousePressed', 'mouseReleased'):
+            self.call('Input.dispatchMouseEvent', type=kind, x=point['x'], y=point['y'], button='left', clickCount=1)
+
+    def press_escape(self):
+        key = {'key': 'Escape', 'code': 'Escape', 'windowsVirtualKeyCode': 27}
+        self.call('Input.dispatchKeyEvent', type='keyDown', **key)
+        self.call('Input.dispatchKeyEvent', type='keyUp', **key)
+
     def press_enter(self):
         key = {'key': 'Enter', 'code': 'Enter', 'windowsVirtualKeyCode': 13}
         self.call('Input.dispatchKeyEvent', type='keyDown', text='\r', **key)

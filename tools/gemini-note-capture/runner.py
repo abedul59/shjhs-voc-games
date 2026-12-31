@@ -4,9 +4,13 @@ import threading
 import time
 
 from browser import PageClosed
-from notes import FIELDS, UserError, fill_prompt, new_note, parse_quiz, parse_topics
+from notes import END_MARK, FIELDS, GUIDED, UserError, fill_prompt, new_note, parse_quiz, parse_topics
 
 LIMIT = re.compile(r'(已達|達到|超過).{0,20}(上限|限制)|用量.{0,10}上限|reached.{0,30}limit|limit.{0,20}reset|稍後再試|try again (later|in)|發生錯誤|something went wrong', re.I)
+
+TOOL_NAMES = {GUIDED: [GUIDED, 'Guided Learning']}
+MORE_TOOLS = ['更多工具', 'More tools']
+MORE_MODELS = ['更多模型', 'More models']
 
 
 class Stopped(Exception):
@@ -28,7 +32,7 @@ def apply(note, field, answer):
     elif field == 'personal_notes':
         note[field].append(answer['html'])
     elif field == 'introduction':
-        note[field] = ' '.join(answer['text'].split())
+        note[field] = ' '.join([*note[field].split(), *answer['text'].split()])
     elif field == 'quiz':
         note['quiz_questions'] += parse_quiz(answer['code'], answer['text'])
 
@@ -48,6 +52,7 @@ class Runner:
         self.done = self.total = 0
         self.current = ''
         self.running = False
+        self.models = None  # 讀到的模型清單，由畫面取用
 
     def background(self, action, *args):
         """在背景執行一項動作；同時只允許一項。"""
@@ -100,11 +105,13 @@ class Runner:
         self._wait(self.poll * 3)
         state = page.run('inspect', settings['selectors'])
         check_blocked(state)
+        model = page.run('modelButton', settings['selectors'])
+        self.log(f'模型選單{"找到（" + model["text"] + "）" if model else "找不到"}，工具選單按鈕{"找到" if page.run("toolButtons", settings["selectors"]) else "找不到"}。')
         self.log(f'檢查畫面：輸入框{"找到" if state["editor"] else "找不到"}，回答 {state["count"]} 則，'
                  f'送出按鈕{"找到" if state["send"] else "目前未顯示（有些版本輸入文字後才出現）"}。')
 
-    def capture_current(self, topic, field):
-        """擷取目前視窗的最後一則回答並取代該欄位，不送出提示。"""
+    def capture_current(self, topic, field, whole=False):
+        """擷取目前視窗的最後一則回答或整個對話，並取代該欄位；不送出提示。"""
         settings = self.store.checked_settings()
         topic = topic.strip()
         if not settings['subject'] or not topic:
@@ -112,14 +119,22 @@ class Runner:
         page = self._connect(settings)
         if page.run('inspect', settings['selectors'])['generating']:
             raise UserError('Gemini 還在回答，請等待完成後再擷取')
-        answer = self._capture(page, settings)
+        if whole:
+            self.log('正在載入整個對話…')
+            count, stable = -1, 0
+            while stable < 3:  # 較早的回答會在捲動後陸續載入
+                latest = page.run('loadEarlier', settings['selectors'])
+                stable = stable + 1 if latest == count else 0
+                count = latest
+                self._wait(self.poll)
+        answer = self._capture(page, settings, whole)
         note = self.store.find(settings['subject'], topic) or new_note(settings['subject'], topic)
         key = 'quiz_questions' if field == 'quiz' else field
         note[key] = [] if key in ('quiz_questions', 'personal_notes') else ''
         apply(note, field, answer)
-        note['url'] = answer['url']
+        note.update(url=answer['url'], partial=False)
         self.store.save_note(note)
-        self.log(f'已擷取「{topic}」的{FIELDS[field]}')
+        self.log(f'已擷取「{topic}」的{FIELDS[field]}' + (f'（整個對話共 {count} 則回答）' if whole else ''))
 
     def prepare(self, skip_done):
         """檢查設定並回傳要執行的主題；在畫面執行緒呼叫，錯誤可立即顯示。"""
@@ -135,8 +150,10 @@ class Runner:
         for step in steps:
             if not step['prompt'].strip():
                 raise UserError(f'步驟「{step["name"]}」沒有填寫提示詞')
+            if step['repeat'] and not step['follow'].strip():
+                raise UserError(f'步驟「{step["name"]}」有設定接續次數，但沒有填寫接續提示詞')
         if skip_done:
-            topics = [topic for topic in topics if not self.store.find(settings['subject'], topic[0])]
+            topics = [topic for topic in topics if (self.store.find(settings['subject'], topic[0]) or {'partial': True})['partial']]
             if not topics:
                 raise UserError('所有主題都已完成；要重新產生，請取消「略過已完成的主題」')
         return settings, topics, steps
@@ -146,26 +163,146 @@ class Runner:
         page = self._connect(settings)
         for topic in topics:
             note = new_note(settings['subject'], topic[0])
-            self._new_chat(page, settings)
-            for step in steps:
-                self.current = f'{topic[0]}／{step["name"]}'
-                try:
-                    answer = self._ask(page, settings, fill_prompt(step['prompt'], settings['subject'], topic))
-                except PageClosed:
-                    raise
-                except UserError as error:
-                    raise UserError(f'「{self.current}」{error}。處理後按「開始」可接續') from error
+            try:
+                self.current = f'{topic[0]}／準備對話'
+                self._new_chat(page, settings)
+                self._choose_model(page, settings)
+                self._choose_tool(page, settings)
+                for step in steps:
+                    self._run_step(page, settings, topic, step, note)
+            except PageClosed:
+                self.store.save_partial(note)
+                raise
+            except UserError as error:
+                self.store.save_partial(note)
+                raise UserError(f'「{self.current}」{error}。處理後按「開始」可接續') from error
+            except Stopped:
+                self.store.save_partial(note)
+                raise
+            self.store.save_note(note)
+            self.done += 1
+            self.log(f'完成「{topic[0]}」（{len(note["quiz_questions"])} 題測驗）')
+        self.log(f'全部完成，共 {self.done} 講。請核對內容後匯出。')
+
+    def _run_step(self, page, settings, topic, step, note):
+        """送出提示並自動接續。
+
+        Gemini 表示講完後，再送出遺漏檢查；有遺漏就繼續講，直到檢查也回覆結束標記。
+        """
+        kind, checks = 'prompt', 0
+        for turn in range(step['repeat'] + 1):
+            label = {'prompt': '', 'follow': f'（第 {turn + 1} 段）', 'check': '（檢查遺漏）'}[kind]
+            self.current = f'{topic[0]}／{step["name"]}{label}'
+            answer = self._ask(page, settings, fill_prompt(step[kind], settings['subject'], topic, settings['scope']))
+            note['url'] = answer['url']
+            finished = turn > 0 and END_MARK in answer['text']
+            if finished:
+                answer['text'] = answer['text'].replace(END_MARK, '').strip(' 。\n')
+                answer['html'] = re.sub(r'<p>\s*。?\s*</p>', '', answer['html'].replace(END_MARK, ''))
+            if answer['text']:
                 try:
                     apply(note, step['field'], answer)
                 except UserError as error:
                     # 測驗格式錯誤不影響講義，保留警告讓使用者決定是否重做。
                     note['warnings'].append(f'{step["name"]}：{error}')
                     self.log(f'⚠ 「{topic[0]}」{step["name"]}：{error}')
-                note['url'] = answer['url']
-            self.store.save_note(note)
-            self.done += 1
-            self.log(f'完成「{topic[0]}」（{len(note["quiz_questions"])} 題測驗）')
-        self.log(f'全部完成，共 {self.done} 講。請核對內容後匯出。')
+            if finished:
+                # 檢查時沒有補充內容，或已檢查三次，就視為完整。
+                if not step['check'].strip() or checks >= 3 or (kind == 'check' and not answer['text']):
+                    return
+                kind, checks = 'check', checks + 1
+            else:
+                kind = 'follow'
+        if step['repeat']:
+            note['warnings'].append(f'{step["name"]}：已達接續次數 {step["repeat"]}，內容可能還沒講完')
+            self.log(f'⚠ 「{topic[0]}」{step["name"]}已達接續次數 {step["repeat"]}，內容可能還沒講完')
+
+    # ---- 模型與工具 ----
+
+    def _until(self, action, seconds=4.0):
+        """等待選單動畫；取得結果或逾時為止。"""
+        deadline = time.monotonic() + seconds
+        while not (result := action()) and time.monotonic() < deadline:
+            self._wait(0.2)
+        return result
+
+    def _submenu(self, page, names, ready):
+        """展開下一層選單：先移到項目上，沒有展開才按下。"""
+        more = page.run('findItem', names)
+        if not more:
+            return None
+        page.move(more)
+        if result := self._until(ready, 1.5):
+            return result
+        page.click(more)
+        return self._until(ready)
+
+    def _close_menu(self, page):
+        for _ in range(3):
+            if not page.run('readItems'):
+                return
+            page.press_escape()
+            self._wait(0.4)
+
+    def _open_models(self, page, settings):
+        button = self._until(lambda: page.run('modelButton', settings['selectors']))
+        if not button:
+            raise UserError('找不到模型選單')
+        page.click(button)
+        if not self._until(lambda: page.run('readItems')):
+            raise UserError('模型選單沒有展開')
+        self._wait(0.4)
+
+    def read_models(self):
+        settings = self.store.checked_settings()
+        page = self._connect(settings)
+        self._new_chat(page, settings)
+        self._open_models(page, settings)
+        models = page.run('readItems')
+        self._submenu(page, MORE_MODELS, lambda: len(page.run('readItems')) > len(models))
+        models += [name for name in page.run('readItems') if name not in models]
+        self._close_menu(page)
+        self.models = [name for name in models if name not in MORE_MODELS]
+        self.log(f'讀到的模型選項：{"、".join(self.models)}')
+
+    def _choose_model(self, page, settings):
+        model = settings['model']
+        if not model:
+            return
+        self._open_models(page, settings)
+
+        def find():
+            return page.run('findItem', [model])
+        item = find() or self._submenu(page, MORE_MODELS, find)
+        if not item:
+            self._close_menu(page)
+            raise UserError(f'模型選單中沒有「{model}」，請重新讀取模型清單')
+        page.click(item)
+        self._wait(0.8)
+        self._close_menu(page)
+        shown = (page.run('modelButton', settings['selectors']) or {'text': ''})['text']
+        if model.lower() not in shown.lower():
+            self.log(f'⚠ 已選擇模型「{model}」，但畫面顯示「{shown or "無法讀取"}」，請在 Gemini 視窗確認。')
+
+    def _choose_tool(self, page, settings):
+        names = TOOL_NAMES.get(settings['tool'])
+        if not names or page.run('toolActive', settings['selectors'], names):
+            return
+
+        def find():
+            return page.run('findItem', names)
+        for button in page.run('toolButtons', settings['selectors']):
+            page.click(button)
+            self._until(lambda: find() or page.run('findItem', MORE_TOOLS))
+            if item := find() or self._submenu(page, MORE_TOOLS, find):
+                page.click(item)
+                self._wait(0.8)
+                self._close_menu(page)
+                if not self._until(lambda: page.run('toolActive', settings['selectors'], names)):
+                    self.log(f'⚠ 已按下「{names[0]}」，但無法從畫面確認是否啟用，請在 Gemini 視窗確認。')
+                return
+            self._close_menu(page)
+        raise UserError(f'找不到「{names[0]}」，請確認這個帳號的工具選單有這個項目')
 
     def _new_chat(self, page, settings):
         page.navigate(settings['startUrl'])
@@ -237,8 +374,8 @@ class Runner:
         return settings['interval']
 
     @staticmethod
-    def _capture(page, settings):
-        answer = page.run('capture', settings['selectors'])
+    def _capture(page, settings, whole=False):
+        answer = page.run('capture', settings['selectors'], whole)
         if not answer or not answer['html']:
             raise UserError('找不到 Gemini 的回答')
         return answer

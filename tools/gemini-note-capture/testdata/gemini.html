@@ -1,12 +1,23 @@
 <!DOCTYPE html><html lang="zh-Hant"><meta charset="utf-8"><title>模擬 Gemini</title>
-<body><div id="chat"></div>
+<body><button id="model" aria-haspopup="menu"><span>Gemini</span> <span id="name">Hydrogen</span><mat-icon>expand_more</mat-icon></button><div id="chat"></div>
+<div id="input"><button id="plus" aria-label="新增">＋</button>
 <rich-textarea><div class="ql-editor" contenteditable="true" role="textbox" style="min-height:40px;border:1px solid"></div><div class="ql-clipboard" contenteditable="true" style="display:none"></div></rich-textarea>
-<div id="action"></div>
+<div id="action"></div><button aria-label="麥克風">麥</button><div id="chip"></div></div><div class="cdk-overlay-container"></div>
 <script nonce="t">
 // 模擬 Gemini 的主要結構：有文字才出現送出鈕、逐步輸出、產生期間顯示停止鈕。
 const $ = s => document.querySelector(s), el = (tag, props = {}, ...kids) => { const n = document.createElement(tag); for (const k in props) n.setAttribute(k, props[k]); n.append(...kids); return n; };
 const editor = $('.ql-editor');
-let count = 0;
+let count = 0, guided = false, unit = 0;
+// 兩層選單：第二層在滑鼠移入時展開。
+const overlay = $('.cdk-overlay-container');
+const item = (text, action, note) => { const n = el('div', { role: 'menuitem', style: 'padding:6px' }, el('mat-icon', {}, 'icon_name'), el('span', {}, text), ...(note ? [el('small', {}, note)] : [])); n.onclick = action; return n; };
+const close = () => overlay.replaceChildren();
+const submenu = (text, items) => { const n = item(text, () => {}); n.onmouseenter = () => setTimeout(() => { if (overlay.children.length === 1) overlay.append(el('div', { role: 'menu' }, ...items())); }, 150); return n; };
+const menu = items => setTimeout(() => overlay.replaceChildren(el('div', { role: 'menu' }, ...items)), 150);
+const pick = name => item(name, () => { $('#name').textContent = name; close(); }, '說明文字');
+$('#model').onclick = () => menu([pick('Hydrogen'), pick('Helium'), submenu('更多模型', () => [pick('Neon')])]);
+$('#plus').onclick = () => menu([item('檔案', close), item('搜尋 Google', close), submenu('更多工具', () => [item('Canvas', close), item('引導式學習', () => { guided = true; $('#chip').replaceChildren(el('button', { 'aria-label': '取消選取引導式學習' }, '引導式學習')); close(); })])]);
+addEventListener('keydown', event => { if (event.key === 'Escape') close(); });
 editor.addEventListener('input', () => { if (!$('.send-button')) { const b = el('button', { class: 'send-button', 'aria-label': '傳送訊息' }, '送出'); b.onclick = send; $('#action').replaceChildren(b); } });
 const cell = (tag, text) => el(tag, {}, el('span', {}, text));
 function lecture(prompt) {
@@ -14,11 +25,13 @@ function lecture(prompt) {
   return [
     el('h2', {}, '核心概念'), el('p', {}, '第 758 條 ', el('b', {}, '登記生效'), ' <b>不是標籤</b> ', link, el('source-footnote', {}, el('button', {}, '來源圖示'))),
     el('response-element', {}, el('table-block', {}, el('div', { class: 'table-content' }, el('table', {}, el('thead', {}, el('tr', {}, cell('td', '學說'), cell('td', '內容'))), el('tbody', {}, el('tr', {}, cell('td', '甲說'), cell('td', '肯定'))))), el('div', { class: 'table-footer' }, el('button', {}, '匯出到試算表')))),
-    el('ul', {}, el('li', {}, el('p', {}, '要件一'))), el('span', { class: 'math-inline', 'data-math': 'a+b' }, 'ab'), el('p', {}, '提示長度 ' + prompt.length)
+    el('ul', {}, el('li', {}, el('p', {}, '要件一'))), el('span', { class: 'math-inline', 'data-math': 'a+b' }, 'ab'), el('p', {}, `${$('#name').textContent}／${guided ? '引導式' : '一般'}`)
   ];
 }
 const row = n => ({ question_text: `第 ${n} 題`, opt_a: '甲', opt_b: '乙', opt_c: '丙', opt_d: '丁', answer: 'B', exp_a_text: '錯', exp_b_text: '對', exp_c_text: '錯', exp_d_text: '錯' });
 function reply(prompt) {
+  if (prompt.includes('逐項檢查')) { unit += 1; return [el('p', {}, unit > 4 ? '【完】' : prompt.includes('範圍大綱') ? '補充單元' : '補充（沒有範圍）')]; }
+  if (prompt.includes('請繼續')) { unit += 1; return [el('p', {}, unit > 2 ? '【完】' : `第 ${unit + 1} 單元`)]; }
   if (prompt.includes('JSON')) return [el('p', {}, '以下是測驗：'), el('code-block', {}, el('div', { class: 'code-block-decoration' }, 'JSON', el('button', {}, '複製')), el('pre', {}, el('code', {}, prompt.includes('壞掉') ? '[{"question_text": ' : JSON.stringify([row(1), row(2)], null, 2))))];
   if (prompt.includes('簡介')) return [el('p', {}, '這是簡介。')];
   if (prompt.includes('達到上限')) return [el('p', {}, '你已達到今天的用量上限，請稍後再試。')];
