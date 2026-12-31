@@ -10,7 +10,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
 
-VERSION = '1.4'
+VERSION = '1.5'
 GEMINI_URL = 'https://gemini.google.com/app'
 FIELDS = {'summary': '摘要（講義）', 'introduction': '簡介', 'transcript': '逐字稿／補充', 'personal_notes': '個人筆記', 'quiz': '隨堂測驗'}
 
@@ -60,8 +60,8 @@ class UserError(Exception):
 
 def default_settings():
     return copy.deepcopy({
-        'subject': '', 'topics': '', 'scope': '', 'startUrl': GEMINI_URL, 'browser': '', 'interval': 20, 'timeout': 8, 'saveLink': True,
-        'tool': GUIDED, 'model': '', 'thinking': '', 'modelList': [], 'strict': True, 'steps': EXAMPLE_STEPS, 'library': {}, 'selectors': DEFAULT_SELECTORS,
+        'subject': '', 'topics': '', 'scope': '', 'startUrl': GEMINI_URL, 'browser': '', 'interval': 20, 'timeout': 8, 'stall': 180, 'saveLink': True,
+        'tool': GUIDED, 'model': '', 'thinking': '', 'modelList': [], 'strict': True, 'pressYes': True, 'steps': EXAMPLE_STEPS, 'library': {}, 'selectors': DEFAULT_SELECTORS,
     })
 
 
@@ -89,6 +89,21 @@ def parse_topics(text):
         seen.add(title)
         topics.append((title, extra.strip()))
     return topics
+
+
+def with_end_mark(prompt):
+    """接續與檢查的提示詞沒有說明如何結束時，自動補上。"""
+    return prompt if END_MARK in prompt or not prompt.strip() else f'{prompt.rstrip()}\n\n（若已全部講完、沒有其他內容，請只回覆{END_MARK}。）'
+
+
+def covered(note):
+    """已取得內容的標題；換新對話時用來說明進度。"""
+    source = note['summary'] + note['transcript'] + ''.join(note['personal_notes'])
+    titles = [html.unescape(re.sub(r'<[^>]+>', '', text)).strip() for text in re.findall(r'<h[1-6]>(.*?)</h[1-6]>', source)]
+    titles = list(dict.fromkeys(title for title in titles if title))
+    if titles:
+        return '\n'.join(f'- {title}' for title in titles)[-3000:]
+    return html.unescape(re.sub(r'<[^>]+>', ' ', source)).strip()[-800:]
 
 
 def fill_prompt(prompt, subject, topic, scope=''):
@@ -203,7 +218,7 @@ class Store:
         settings['startUrl'] = settings['startUrl'].strip() or GEMINI_URL
         if not self.allowed(settings['startUrl']):
             raise UserError('Gemini 網址必須以 https://gemini.google.com/ 開頭')
-        for key, low, high, name in (('interval', 10, 600, '送出間隔'), ('timeout', 1, 30, '等待上限')):
+        for key, low, high, name in (('interval', 10, 600, '送出間隔'), ('timeout', 1, 30, '等待上限'), ('stall', 0, 1800, '沒有內容時重問')):
             try:
                 settings[key] = min(max(int(settings[key]), low), high)
             except (TypeError, ValueError):

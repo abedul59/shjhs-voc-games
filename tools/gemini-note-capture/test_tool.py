@@ -14,7 +14,7 @@ from unittest import mock
 
 import app
 from browser import Browser, find_browser
-from notes import FIELDS, NO_TOOL, Store, UserError, export_notes, fill_prompt, new_note, parse_quiz, parse_topics, preview_parts
+from notes import FIELDS, NO_TOOL, Store, UserError, export_notes, fill_prompt, new_note, parse_quiz, parse_topics, preview_parts, with_end_mark
 from runner import Runner
 
 HERE = Path(__file__).parent
@@ -40,6 +40,11 @@ class NotesTest(unittest.TestCase):
         for bad in ('甲\n甲', '｜補充'):
             with self.assertRaises(UserError):
                 parse_topics(bad)
+
+    def test_end_mark_is_added_once(self):
+        self.assertEqual(with_end_mark('繼續，講完回覆【完】'), '繼續，講完回覆【完】')
+        self.assertIn('只回覆【完】', with_end_mark('還有要補充的嗎？'))
+        self.assertEqual(with_end_mark(' '), ' ')
 
     def test_store(self):
         store = Store(self.folder)
@@ -199,6 +204,7 @@ class CaptureTest(unittest.TestCase):
         self.log = []
         self.runner = Runner(self.store, self.browser, self.log.append)
         self.runner.poll, self.runner.settle, self.runner.no_answer = 0.1, 0.7, 3
+        self.runner.retry_wait = 0.2
         self.runner.gap = lambda _: 0
 
     def start(self, topics):
@@ -275,6 +281,44 @@ class CaptureTest(unittest.TestCase):
         note = self.store.notes[0]
         self.assertTrue(note['summary'].endswith('<p>Hydrogen／思考低／一般</p><p>第 2 單元</p>'), note['summary'])
         self.assertIn('可能還沒講完', note['warnings'][0])
+
+    def test_yes_is_pressed_before_follow_up(self):
+        self.runner.no_reaction = 1.5
+        steps = self.store.settings['steps'][:1]
+        steps[0].update(prompt='{{主題}}', repeat=2, check='')
+        self.change(steps=steps, model='', thinking='')
+        self.run_topics('提供建議\n提供建議但沒反應')
+        first, second = self.store.notes
+        # 「是」的回答下方仍有「是」，但要先送接續提示詞。
+        self.assertTrue(first['summary'].endswith('<p>按是取得的內容</p><p>第 2 單元</p>'), (first['summary'], self.log))
+        self.assertTrue(second['summary'].endswith('引導式</p><p>第 2 單元</p><p>第 3 單元</p>'), (second['summary'], self.log))
+        self.change(pressYes=False)
+        self.store.delete_notes({first['id']})
+        self.run_topics('提供建議')
+        self.assertNotIn('按是', self.store.find('民法物權', '提供建議')['summary'])
+
+    def test_refusal_continues_in_new_chat(self):
+        steps = self.store.settings['steps'][:1]
+        steps[0].update(repeat=1, follow='會拒答，請繼續', check='')
+        self.change(steps=steps, model='', thinking='')
+        self.run_topics('第 1 講')
+        note = self.store.notes[0]
+        self.assertNotIn('語言模型', note['summary'])
+        self.assertTrue(note['summary'].endswith('<p>新對話接續：有進度，有結束說明</p><p>引導式</p>'), (note['summary'], self.log))
+
+    def test_endless_thinking_is_stopped(self):
+        steps = self.store.settings['steps'][:1]
+        steps[0].update(repeat=1, follow='會卡住，請繼續', check='')
+        self.change(steps=steps, model='', thinking='', stall=2)
+        log = self.run_topics('第 1 講')
+        self.assertIn('思考超過 2 秒仍沒有任何內容，已停止', log)
+        self.assertTrue(self.store.notes[0]['summary'].endswith('<p>新對話接續：有進度，有結束說明</p><p>引導式</p>'), log)
+
+    def test_refusal_never_becomes_content(self):
+        self.runner.new_chats = 1
+        self.change(model='', thinking='')
+        self.assertIn('一直無法回答', self.run_topics('永遠拒答'))
+        self.assertEqual(self.store.notes, [])
 
     def test_unconfirmed_tool_pauses(self):
         """按下後沒有任何變化時，不可用錯誤的模式送出提示。"""

@@ -72,6 +72,13 @@ const tidy = html => html.split(/(<pre>[\s\S]*?<\/pre>)/).map((part, index) => (
 
 function responses(selectors) { return all(selectors.response); }
 
+// 回答完成後，下方才會出現讚、分享、複製等按鈕（程式碼區塊內的複製按鈕不算）。
+function hasActions(response, content) {
+  const label = /複製|讚|喜歡|良好|不佳|分享|重新產生|重做|copy|good response|bad response|share|redo/i;
+  return [...response.querySelectorAll('message-actions button, button')].some(node => visible(node) && !content.contains(node)
+    && (node.closest('message-actions') || label.test(node.getAttribute('aria-label') || '') || /thumb_|content_copy/.test(node.textContent)));
+}
+
 // 以網址、輸入框與登入按鈕判斷目前能否操作。
 function inspect(selectors) {
   const signIn = [...document.querySelectorAll('a[href*="accounts.google.com"]')].some(node => visible(node) && /ServiceLogin|signin/i.test(node.href));
@@ -90,6 +97,7 @@ function inspect(selectors) {
     draft: editor ? editor.innerText.trim() : '',
     send: Boolean(firstVisible(selectors.send)),
     generating: Boolean(firstVisible(selectors.stop)),
+    finished: Boolean(last) && hasActions(last, content),
     count: list.length,
     length: text.length,
     text: text.slice(0, 300),
@@ -227,13 +235,43 @@ function modelButtons(selectors) {
   return [...new Set([firstVisible(selectors.model), ...top.filter(node => /^Gemini(\s|$)/.test(label(node))),
     ...top.filter(node => /(低|中等?|高|Low|Medium|High)$/.test(label(node))), ...popup].filter(Boolean))].slice(0, 5).map(point);
 }
-// 選取工具後，輸入區會出現該工具的名稱。
-function toolActive(selectors, names) {
-  const area = composer(selectors);
-  if (!area) return false;
-  const texts = [...lines(area), ...[...area.querySelectorAll('[aria-label], [placeholder], [data-placeholder]')].filter(visible)
-    .flatMap(node => ['aria-label', 'placeholder', 'data-placeholder'].map(name => node.getAttribute(name) || ''))];
-  return texts.some(text => names.some(name => text.toLowerCase().includes(name.toLowerCase())));
+// 整個輸入框，包含上方的工具標籤；往外找到高度仍像輸入框的最外層。
+function inputBox(selectors) {
+  let node = composer(selectors);
+  while (node?.parentElement && node.parentElement !== document.body && node.parentElement.getBoundingClientRect().height <= 360) node = node.parentElement;
+  return node;
+}
+// 工具是否啟用的線索。strong：提示文字或取消按鈕；count：與標籤同名的文字數，用來比較按下前後。
+function toolEvidence(selectors, names, chips, hints) {
+  const box = inputBox(selectors);
+  if (!box) return { strong: false, count: 0 };
+  const labels = [...box.querySelectorAll('[aria-label], [placeholder], [data-placeholder]')].filter(visible)
+    .flatMap(node => ['aria-label', 'placeholder', 'data-placeholder'].map(name => node.getAttribute(name) || ''));
+  const texts = lines(box);
+  return {
+    strong: [...labels, ...texts].some(text => hints.some(hint => text.toLowerCase().includes(hint.toLowerCase())))
+      || labels.some(text => /取消|移除|關閉|deselect|remove/i.test(text) && names.some(name => text.toLowerCase().includes(name.toLowerCase()))),
+    count: texts.filter(text => same(text, [...names, ...chips])).length
+  };
+}
+
+function pressStop(selectors) {
+  const button = firstVisible(selectors.stop);
+  button?.click();
+  return Boolean(button);
+}
+
+// 最後一則回答下方的「是」建議按鈕。
+function pressYes(selectors, names) {
+  const last = responses(selectors).at(-1);
+  const box = inputBox(selectors);
+  if (!last) return false;
+  const button = [...document.querySelectorAll('button, [role="button"]')].filter(node => visible(node) && !node.disabled && !box?.contains(node)
+    && (last.contains(node) || last.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING) && same(lines(node).join(' '), names)).at(-1);
+  if (!button) return false;
+  button.scrollIntoView({ block: 'center' });
+  button.click();
+  return true;
 }
 
 // 上方模型按鈕目前的文字；設定的選擇器可能失效，因此取所有候選按鈕。

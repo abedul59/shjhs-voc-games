@@ -4,18 +4,32 @@ import threading
 import time
 
 from browser import PageClosed
-from notes import END_MARK, FIELDS, GUIDED, THINKING, VERSION, UserError, fill_prompt, new_note, parse_quiz, parse_topics
+from notes import END_MARK, FIELDS, GUIDED, THINKING, VERSION, UserError, covered, fill_prompt, new_note, parse_quiz, parse_topics, with_end_mark
 
 LIMIT = re.compile(r'(已達|達到|超過).{0,20}(上限|限制)|用量.{0,10}上限|reached.{0,30}limit|limit.{0,20}reset|稍後再試|try again (later|in)|發生錯誤|something went wrong', re.I)
 
 TOOL_NAMES = {GUIDED: [GUIDED, 'Guided Learning']}
+# 啟用後，輸入框顯示的標籤與提示文字
+TOOL_CHIPS = {GUIDED: ['學習', 'Learn', 'Learning']}
+TOOL_HINTS = {GUIDED: ['你想學習什麼', '想學什麼', 'want to learn']}
+REFUSAL = re.compile(r'我(只)?是(一個)?(大型)?語言模型|超出我的能力|(無法|沒辦法|不能)(協助|幫|回答|處理|提供)|(language model|can.t help|unable to help)', re.I)
 MORE_TOOLS = ['更多工具', 'More tools']
 MORE_MODELS = ['更多模型', 'More models']
 THINKING_MENU = ['思考程度', '思考等級', 'Thinking level', 'Thinking']
 
+YES = ['是', '是的', '好', '好的', 'Yes']
+
 
 class Stopped(Exception):
     pass
+
+
+class NoReaction(Exception):
+    """按下建議按鈕後沒有出現新的回答。"""
+
+
+class Refused(UserError):
+    """Gemini 沒有回答內容：只回覆無法處理，或一直思考沒有輸出。"""
 
 
 def check_blocked(state):
@@ -41,7 +55,11 @@ def apply(note, field, answer):
 class Runner:
     poll = 1.0
     settle = 5.0  # 內容多久沒有變化才視為完成
-    no_answer = 90.0
+    unknown_settle = 45.0  # 看不到完成按鈕時，等待更久才視為完成
+    no_answer = 60.0  # 提示仍留在輸入框多久視為沒有送出
+    no_reaction = 20.0  # 按「是」後多久沒有新回答視為沒有反應
+    retry_wait = 30.0
+    new_chats = 2  # 每個步驟最多換幾次新對話
     load_timeout = 45.0
 
     def __init__(self, store, browser, log=print):
@@ -52,6 +70,7 @@ class Runner:
         self.sent = None
         self.done = self.total = 0
         self.current = ''
+        self.waiting = None  # 開始等待回答的時間
         self.running = False
         self.selectors, self.strict = {}, True
         self.models = None  # 讀到的模型清單，由畫面取用
@@ -171,10 +190,7 @@ class Runner:
             note = new_note(settings['subject'], topic[0])
             try:
                 self.current = f'{topic[0]}／準備對話'
-                self._new_chat(page, settings)
-                self._choose_model(page, settings)
-                self._choose_thinking(page, settings)
-                self._choose_tool(page, settings)
+                self._begin(page, settings)
                 for step in steps:
                     self._run_step(page, settings, topic, step, note)
             except PageClosed:
@@ -196,33 +212,97 @@ class Runner:
 
         Gemini 表示講完後，再送出遺漏檢查；有遺漏就繼續講，直到檢查也回覆結束標記。
         """
-        kind, checks = 'prompt', 0
+        kind, checks, pressed = 'prompt', 0, True
         for turn in range(step['repeat'] + 1):
+            # 上一則回答下方有「是」時先按；每按一次就接著送提示詞，避免話題一直延伸。
+            if not pressed and settings['pressYes'] and kind == 'follow':
+                pressed = True
+                self.current = f'{topic[0]}／{step["name"]}（第 {turn + 1} 段，按「是」）'
+                if answer := self._press_yes(page, settings):
+                    self._apply_text(note, topic, step, answer)
+                    continue
             label = {'prompt': '', 'follow': f'（第 {turn + 1} 段）', 'check': '（檢查遺漏）'}[kind]
             self.current = f'{topic[0]}／{step["name"]}{label}'
-            answer = self._ask(page, settings, fill_prompt(step[kind], settings['subject'], topic, settings['scope']))
+            prompt = step[kind] if kind == 'prompt' else with_end_mark(step[kind])
+            answer = self._ask_again(page, settings, topic, note, fill_prompt(prompt, settings['subject'], topic, settings['scope']))
             note['url'] = answer['url']
             finished = turn > 0 and END_MARK in answer['text']
             if finished:
                 answer['text'] = answer['text'].replace(END_MARK, '').strip(' 。\n')
                 answer['html'] = re.sub(r'<p>\s*。?\s*</p>', '', answer['html'].replace(END_MARK, ''))
             if answer['text']:
-                try:
-                    apply(note, step['field'], answer)
-                except UserError as error:
-                    # 測驗格式錯誤不影響講義，保留警告讓使用者決定是否重做。
-                    note['warnings'].append(f'{step["name"]}：{error}')
-                    self.log(f'⚠ 「{topic[0]}」{step["name"]}：{error}')
+                self._apply_text(note, topic, step, answer)
             if finished:
                 # 檢查時沒有補充內容，或已檢查三次，就視為完整。
                 if not step['check'].strip() or checks >= 3 or (kind == 'check' and not answer['text']):
                     return
                 kind, checks = 'check', checks + 1
             else:
-                kind = 'follow'
+                kind, pressed = 'follow', False
         if step['repeat']:
             note['warnings'].append(f'{step["name"]}：已達接續次數 {step["repeat"]}，內容可能還沒講完')
             self.log(f'⚠ 「{topic[0]}」{step["name"]}已達接續次數 {step["repeat"]}，內容可能還沒講完')
+
+    def _apply_text(self, note, topic, step, answer):
+        note['url'] = answer['url']
+        try:
+            apply(note, step['field'], answer)
+        except UserError as error:
+            # 測驗格式錯誤不影響講義，保留警告讓使用者決定是否重做。
+            note['warnings'].append(f'{step["name"]}：{error}')
+            self.log(f'⚠ 「{topic[0]}」{step["name"]}：{error}')
+        self.store.save_partial(note)
+
+    def _press_yes(self, page, settings):
+        """按下回答下方的「是」並取得內容；沒有按鈕、沒有反應或拒答時回傳 None。"""
+        if self.sent is not None:
+            self._wait(self.sent + self.gap(settings) - time.monotonic())
+        before = self._inspect(page)['count']
+        if not page.run('pressYes', self.selectors, YES):
+            return None
+        self.sent = time.monotonic()
+        try:
+            answer = self._receive(page, settings, before, optional=True)
+        except Refused as error:
+            self.log(f'⚠ 按「是」後，{error}，改送接續提示詞。')
+            return None
+        self.log('已按「是」並取得內容' if answer else '⚠ 已按「是」，但沒有反應，改送接續提示詞。')
+        return answer
+
+    def _inspect(self, page):
+        state = page.run('inspect', self.selectors)
+        check_blocked(state)
+        return state
+
+    def _begin(self, page, settings):
+        self._new_chat(page, settings)
+        self._choose_model(page, settings)
+        self._choose_thinking(page, settings)
+        self._choose_tool(page, settings)
+
+    def _ask_again(self, page, settings, topic, note, prompt):
+        """Gemini 拒答時，先稍候重問一次；仍拒答則開新對話，說明進度後接續。"""
+        try:
+            return self._ask(page, settings, prompt)
+        except Refused as error:
+            self.log(f'⚠ {error}，稍候重問一次。')
+        self._wait(self.retry_wait)
+        try:
+            return self._ask(page, settings, prompt)
+        except Refused:
+            pass
+        done = covered(note)
+        parts = [f'我正在學習「{settings["subject"]}」科目的「{topic[0]}」，準備考試。', topic[1], settings['scope'].strip(),
+                 f'先前的對話已經講解過以下內容，請不要重複：\n{done}' if done else '', prompt]
+        for number in range(self.new_chats):
+            self.log(f'⚠ 仍然沒有回答，改開新對話接續（{number + 1}／{self.new_chats}）。')
+            self._wait(self.retry_wait)
+            self._begin(page, settings)
+            try:
+                return self._ask(page, settings, '\n\n'.join(part for part in parts if part))
+            except Refused:
+                pass
+        raise UserError('Gemini 一直無法回答。可能是暫時限制或提示詞不清楚，請稍後再試，或修改提示詞')
 
     # ---- 模型與工具 ----
 
@@ -441,7 +521,16 @@ class Runner:
             if not self._open_menu(page, 'toolButtons', lambda items: any(item['title'].lower() in known for item in items)):
                 return None
             return find() or self._submenu(page, MORE_TOOLS, find)
-        before = page.run('toolActive', self.selectors, names)
+        def evidence():
+            return page.run('toolEvidence', self.selectors, names, TOOL_CHIPS[settings['tool']], TOOL_HINTS[settings['tool']])
+        before = evidence()
+        if before['strong']:
+            self.log(f'「{names[0]}」已啟用')
+            return
+
+        def active():
+            now = evidence()
+            return now['strong'] or now['count'] > before['count']
         item = locate()
         if not item:
             self._save_outline(page)
@@ -451,7 +540,7 @@ class Runner:
             if item and item['selected']:
                 break
             self._press(page, names, press)
-            if not before and self._until(lambda: page.run('toolActive', self.selectors, names), 2):
+            if self._until(active):
                 self.log(f'已選擇「{names[0]}」')
                 return
             item = locate()  # 輸入區沒有顯示時，改看選單是否打勾
@@ -517,13 +606,7 @@ class Runner:
         selectors = settings['selectors']
         if self.sent is not None:
             self._wait(self.sent + self.gap(settings) - time.monotonic())
-
-        def inspect():
-            state = page.run('inspect', selectors)
-            check_blocked(state)
-            return state
-
-        before = inspect()['count']
+        before = self._inspect(page)['count']
         if not page.run('fill', selectors, prompt):
             if not page.run('focusEditor', selectors):
                 raise UserError('找不到輸入框')
@@ -536,27 +619,52 @@ class Runner:
                 break
         else:
             page.press_enter()
-        self.sent = changed = time.monotonic()
-        last = None
+        self.sent = time.monotonic()
+        return self._receive(page, settings, before)
+
+    def _receive(self, page, settings, before, optional=False):
+        """等待新的回答完成。optional：一段時間沒有反應時回傳 None，而不是視為錯誤。"""
+        self.waiting = self.sent
+        try:
+            self._wait_answer(page, settings, before, optional)
+        except NoReaction:
+            return None
+        finally:
+            self.waiting = None
+        return self._checked_answer(page, settings)
+
+    def _wait_answer(self, page, settings, before, optional):
+        changed, last = self.sent, None
         while True:
             self._wait(self.poll)
-            state, now = inspect(), time.monotonic()
+            state, now = self._inspect(page), time.monotonic()
             content = (state['count'], state['length'], state['text'])
             if content != last or state['generating']:
                 last, changed = content, now
             answered = state['count'] > before and state['length'] > 0
             if not state['generating']:
-                if answered and now - changed >= self.settle:
+                if answered and now - changed >= (self.settle if state['finished'] else self.unknown_settle):
                     break
                 if not answered and LIMIT.search(state['alerts']):
                     raise UserError(f'Gemini 顯示「{state["alerts"].splitlines()[0]}」')
-                if state['count'] <= before and now - self.sent > self.no_answer:
-                    raise UserError('送出後沒有收到回答')
+                if optional and state['count'] <= before and now - self.sent > self.no_reaction:
+                    raise NoReaction
+                if state['count'] <= before and state['draft'] and now - self.sent > self.no_answer:
+                    raise UserError('提示仍留在輸入框，沒有成功送出')
+            # 只在完全沒有文字時停止；已開始輸出的長回答不受影響。
+            if settings['stall'] and state['generating'] and not answered and now - self.sent > settings['stall']:
+                page.run('pressStop', self.selectors)
+                self._until(lambda: not self._inspect(page)['generating'], 10)
+                raise Refused(f'Gemini 思考超過 {settings["stall"]} 秒仍沒有任何內容，已停止')
             if now - self.sent > settings['timeout'] * 60:
                 raise UserError(f'等待超過 {settings["timeout"]} 分鐘')
+
+    def _checked_answer(self, page, settings):
         answer = self._capture(page, settings)
         if len(answer['text']) < 150 and not answer['code'] and LIMIT.search(answer['text']):
             raise UserError(f'Gemini 回覆「{answer["text"].splitlines()[0]}」')
+        if len(answer['text']) < 120 and not answer['code'] and REFUSAL.search(answer['text']):
+            raise Refused(f'Gemini 回覆「{answer["text"].splitlines()[0]}」')
         return answer
 
     def gap(self, settings):

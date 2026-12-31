@@ -122,7 +122,7 @@ class App:
         self._keep_step()
         self.settings.update({
             'subject': self.subject.get(), 'topics': self.topics.get('1.0', 'end-1c'), 'scope': self.scope.get('1.0', 'end-1c'), 'startUrl': self.start_url.get(), 'browser': self.browser_path.get(),
-            'interval': self.interval.get(), 'timeout': self.timeout.get(), 'saveLink': self.save_link.get(), 'strict': self.strict.get(), 'tool': self.tool.get(), 'thinking': self.thinking.get() if self.thinking.get() in THINKING else '', 'model': '' if self.model.get() == SAME_MODEL else self.model.get(), 'steps': self.steps, 'library': self.library,
+            'interval': self.interval.get(), 'timeout': self.timeout.get(), 'stall': self.stall.get(), 'saveLink': self.save_link.get(), 'strict': self.strict.get(), 'pressYes': self.press_yes.get(), 'tool': self.tool.get(), 'thinking': self.thinking.get() if self.thinking.get() in THINKING else '', 'model': '' if self.model.get() == SAME_MODEL else self.model.get(), 'steps': self.steps, 'library': self.library,
             'selectors': {key: [line.strip() for line in box.get('1.0', 'end-1c').splitlines() if line.strip()] for key, box in self.selectors.items()},
         })
         try:
@@ -209,7 +209,7 @@ class App:
         ttk.Label(follow, text='自動接續最多').pack(side='left')
         ttk.Spinbox(follow, from_=0, to=MAX_REPEAT, width=4, textvariable=self.repeat).pack(side='left', padx=4)
         ttk.Label(follow, text='次，每次送出下列接續提示詞；').pack(side='left')
-        ttk.Label(follow, style='Hint.TLabel', text='Gemini 回覆【完】表示講完。0 為不接續。').pack(side='left')
+        ttk.Label(follow, style='Hint.TLabel', text='Gemini 回覆【完】表示講完（會自動補上這項要求）。').pack(side='left')
         self.follow = self._text(self.editor, 3)
         self.follow.grid(row=6, column=0, columnspan=2, sticky='nsew')
         ttk.Label(self.editor, text='講完後的遺漏檢查（有遺漏會繼續補講；留白則不檢查）').grid(row=7, column=0, columnspan=2, sticky='w', pady=(8, 2))
@@ -349,6 +349,9 @@ class App:
         ttk.Label(mode, text='思考程度').grid(row=0, column=5, padx=(16, 6))
         ttk.Combobox(mode, textvariable=self.thinking, state='readonly', width=8, values=[SAME_THINKING, *THINKING]).grid(row=0, column=6)
 
+        self.press_yes = self._variable(self.settings['pressYes'], tk.BooleanVar)
+        ttk.Checkbutton(mode, text='回答下方有「是」時，先按「是」，再送出接續提示詞', variable=self.press_yes).grid(row=1, column=0, columnspan=7, sticky='w', pady=(8, 0))
+
         row = ttk.Frame(tab)
         row.pack(fill='x', pady=(12, 6))
         self.start_button = ttk.Button(row, text='▶ 開始', command=lambda: self.attempt(self.start))
@@ -402,7 +405,9 @@ class App:
         self.stop_button.state(['!disabled' if runner.running else 'disabled'])
         self.progress.configure(maximum=runner.total or 1, value=runner.done)
         if runner.current:
-            self.state.set(f'執行中 {runner.done}／{runner.total}：{runner.current}')
+            waiting = runner.waiting
+            seconds = f'（已等候 {time.monotonic() - waiting:.0f} 秒）' if waiting else ''
+            self.state.set(f'執行中 {runner.done}／{runner.total}：{runner.current}{seconds}')
         elif runner.running:
             self.state.set('執行中…')
         elif runner.total:
@@ -534,23 +539,24 @@ class App:
         self.browser_path = self._variable(settings['browser'])
         self.interval = self._variable(str(settings['interval']))
         self.timeout = self._variable(str(settings['timeout']))
+        self.stall = self._variable(str(settings['stall']))
         self.save_link = self._variable(settings['saveLink'], tk.BooleanVar)
-        rows = (('Gemini 網址（可用 Gem）', self.start_url), ('瀏覽器位置（留白自動尋找）', self.browser_path), ('每次送出至少間隔（秒，10 以上）', self.interval), ('等待回答上限（分鐘）', self.timeout))
+        rows = (('Gemini 網址（可用 Gem）', self.start_url), ('瀏覽器位置（留白自動尋找）', self.browser_path), ('每次送出至少間隔（秒，10 以上）', self.interval), ('等待回答上限（分鐘）', self.timeout), ('思考超過幾秒沒有內容就停止重問（0 為不停止）', self.stall))
         for row, (label, variable) in enumerate(rows):
             ttk.Label(tab, text=label).grid(row=row, column=0, sticky='w', padx=(0, 10), pady=4)
             ttk.Entry(tab, textvariable=variable).grid(row=row, column=1, sticky='ew')
         ttk.Button(tab, text='選擇…', command=self.pick_browser).grid(row=1, column=2, padx=(6, 0))
-        ttk.Checkbutton(tab, text='在筆記的「網址」加入 Gemini 對話連結', variable=self.save_link).grid(row=4, column=0, columnspan=2, sticky='w', pady=6)
-        ttk.Label(tab, style='Hint.TLabel', text='Gemini 改版而找不到元素時，可修改下列 CSS 選擇器（每行一個，依序嘗試；留白使用預設）。').grid(row=5, column=0, columnspan=3, sticky='w', pady=(8, 4))
+        ttk.Checkbutton(tab, text='在筆記的「網址」加入 Gemini 對話連結', variable=self.save_link).grid(row=5, column=0, columnspan=2, sticky='w', pady=6)
+        ttk.Label(tab, style='Hint.TLabel', text='Gemini 改版而找不到元素時，可修改下列 CSS 選擇器（每行一個，依序嘗試；留白使用預設）。').grid(row=6, column=0, columnspan=3, sticky='w', pady=(8, 4))
         self.selectors = {}
-        for row, (key, label) in enumerate(SELECTOR_NAMES.items(), 6):
+        for row, (key, label) in enumerate(SELECTOR_NAMES.items(), 7):
             ttk.Label(tab, text=label).grid(row=row, column=0, sticky='nw', pady=4)
             box = self._text(tab, 2, '\n'.join(settings['selectors'].get(key, [])))
             box.grid(row=row, column=1, columnspan=2, sticky='nsew', pady=3)
             tab.rowconfigure(row, weight=1)
             self.selectors[key] = box
-        ttk.Button(tab, text='開啟資料夾（筆記與診斷檔）', command=lambda: self.attempt(self.open_folder)).grid(row=13, column=0, sticky='w', pady=(6, 0))
-        ttk.Button(tab, text='恢復進階設定的預設值', command=self.reset_advanced).grid(row=13, column=1, columnspan=2, sticky='e', pady=(6, 0))
+        ttk.Button(tab, text='開啟資料夾（筆記與診斷檔）', command=lambda: self.attempt(self.open_folder)).grid(row=14, column=0, sticky='w', pady=(6, 0))
+        ttk.Button(tab, text='恢復進階設定的預設值', command=self.reset_advanced).grid(row=14, column=1, columnspan=2, sticky='e', pady=(6, 0))
 
     def open_folder(self):
         if sys.platform == 'win32':
@@ -564,7 +570,7 @@ class App:
 
     def reset_advanced(self):
         if messagebox.askyesno(TITLE, '確定恢復進階設定的預設值？提示詞與主題不受影響。', parent=self.root):
-            for variable, value in ((self.start_url, GEMINI_URL), (self.browser_path, ''), (self.interval, '20'), (self.timeout, '8')):
+            for variable, value in ((self.start_url, GEMINI_URL), (self.browser_path, ''), (self.interval, '20'), (self.timeout, '8'), (self.stall, '180')):
                 variable.set(value)
             for key, box in self.selectors.items():
                 self._set_text(box, '\n'.join(DEFAULT_SELECTORS[key]))
