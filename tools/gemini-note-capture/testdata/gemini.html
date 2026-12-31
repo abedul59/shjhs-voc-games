@@ -14,8 +14,18 @@ const item = (text, action, note) => { const n = el('div', { role: 'menuitem', s
 const close = () => overlay.replaceChildren();
 const submenu = (text, items) => { const n = item(text, () => {}); n.onmouseenter = () => setTimeout(() => { if (overlay.children.length === 1) overlay.append(el('div', { role: 'menu' }, ...items())); }, 150); return n; };
 const menu = items => setTimeout(() => overlay.replaceChildren(el('div', { role: 'menu' }, ...items)), 150);
-const pick = name => item(name, () => { $('#name').textContent = name; close(); }, '說明文字');
-$('#model').onclick = () => menu([pick('Hydrogen'), pick('Helium'), submenu('更多模型', () => [pick('Neon')])]);
+// 依實際畫面：名稱下有代號、部分模型上鎖、思考程度要再展開。
+let model = '4 Hydrogen', level = '低';
+const icon = name => el('span', { class: 'google-symbols' }, name);
+const row2 = (title, note, mark, action) => { const n = el('button', { role: 'menuitem', style: 'display:block' }, ...(mark ? [icon(mark)] : []), el('span', {}, title), el('span', {}, note)); n.onclick = action; return n; };
+const pick = (title, note) => row2(title, note, model === note ? 'check' : '', () => { model = note; $('#name').textContent = note.split(' ').at(-1); close(); });
+const locked = (title, note) => row2(title, note, 'lock', () => { document.title = '升級'; close(); });
+function thinking() {
+  const box = el('div', {}), head = el('button', { role: 'menuitem', style: 'display:block' }, el('span', {}, '思考程度'), icon('expand_more'));
+  head.onclick = () => setTimeout(() => (box.children.length ? box.replaceChildren() : box.append(...[['低', '快速高效'], ['中等', '適中'], ['高', '詳盡']].map(([name, note]) => row2(name, note, level === name ? 'check' : '', () => { level = name; close(); })))), 150);
+  return [head, box];
+}
+$('#model').onclick = () => menu([pick('自動', '根據需求調整回覆'), pick('全天候貼心協助', '4 Hydrogen'), pick('日常任務', 'Helium'), locked('深入分析', 'Neon'), ...thinking()]);
 $('#plus').onclick = () => menu([item('檔案', close), item('搜尋 Google', close), submenu('更多工具', () => [item('Canvas', close), item('引導式學習', () => { guided = true; $('#chip').replaceChildren(el('button', { 'aria-label': '取消選取引導式學習' }, '引導式學習')); close(); })])]);
 addEventListener('keydown', event => { if (event.key === 'Escape') close(); });
 editor.addEventListener('input', () => { if (!$('.send-button')) { const b = el('button', { class: 'send-button', 'aria-label': '傳送訊息' }, '送出'); b.onclick = send; $('#action').replaceChildren(b); } });
@@ -25,7 +35,7 @@ function lecture(prompt) {
   return [
     el('h2', {}, '核心概念'), el('p', {}, '第 758 條 ', el('b', {}, '登記生效'), ' <b>不是標籤</b> ', link, el('source-footnote', {}, el('button', {}, '來源圖示'))),
     el('response-element', {}, el('table-block', {}, el('div', { class: 'table-content' }, el('table', {}, el('thead', {}, el('tr', {}, cell('td', '學說'), cell('td', '內容'))), el('tbody', {}, el('tr', {}, cell('td', '甲說'), cell('td', '肯定'))))), el('div', { class: 'table-footer' }, el('button', {}, '匯出到試算表')))),
-    el('ul', {}, el('li', {}, el('p', {}, '要件一'))), el('span', { class: 'math-inline', 'data-math': 'a+b' }, 'ab'), el('p', {}, `${$('#name').textContent}／${guided ? '引導式' : '一般'}`)
+    el('ul', {}, el('li', {}, el('p', {}, '要件一'))), el('span', { class: 'math-inline', 'data-math': 'a+b' }, 'ab'), el('p', {}, `${$('#name').textContent}／思考${level}／${guided ? '引導式' : '一般'}`)
   ];
 }
 const row = n => ({ question_text: `第 ${n} 題`, opt_a: '甲', opt_b: '乙', opt_c: '丙', opt_d: '丁', answer: 'B', exp_a_text: '錯', exp_b_text: '對', exp_c_text: '錯', exp_d_text: '錯' });

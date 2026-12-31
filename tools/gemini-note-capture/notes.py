@@ -27,6 +27,7 @@ DEFAULT_SELECTORS = {
 }
 
 GUIDED, NO_TOOL = '引導式學習', '不使用工具'
+THINKING = {'低': ['低', 'Low'], '中等': ['中等', '中', 'Medium'], '高': ['高', 'High']}
 END_MARK = '【完】'
 MAX_REPEAT = 100
 DEFAULT_FOLLOW = f'請繼續下一個單元。若所有單元都已講完，請只回覆{END_MARK}。'
@@ -59,7 +60,7 @@ class UserError(Exception):
 def default_settings():
     return copy.deepcopy({
         'subject': '', 'topics': '', 'scope': '', 'startUrl': GEMINI_URL, 'browser': '', 'interval': 20, 'timeout': 8, 'saveLink': True,
-        'tool': GUIDED, 'model': '', 'models': [], 'steps': EXAMPLE_STEPS, 'library': {}, 'selectors': DEFAULT_SELECTORS,
+        'tool': GUIDED, 'model': '', 'thinking': '', 'models': [], 'steps': EXAMPLE_STEPS, 'library': {}, 'selectors': DEFAULT_SELECTORS,
     })
 
 

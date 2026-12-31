@@ -4,13 +4,14 @@ import threading
 import time
 
 from browser import PageClosed
-from notes import END_MARK, FIELDS, GUIDED, UserError, fill_prompt, new_note, parse_quiz, parse_topics
+from notes import END_MARK, FIELDS, GUIDED, THINKING, UserError, fill_prompt, new_note, parse_quiz, parse_topics
 
 LIMIT = re.compile(r'(已達|達到|超過).{0,20}(上限|限制)|用量.{0,10}上限|reached.{0,30}limit|limit.{0,20}reset|稍後再試|try again (later|in)|發生錯誤|something went wrong', re.I)
 
 TOOL_NAMES = {GUIDED: [GUIDED, 'Guided Learning']}
 MORE_TOOLS = ['更多工具', 'More tools']
 MORE_MODELS = ['更多模型', 'More models']
+THINKING_MENU = ['思考程度', '思考等級', 'Thinking level', 'Thinking']
 
 
 class Stopped(Exception):
@@ -167,6 +168,7 @@ class Runner:
                 self.current = f'{topic[0]}／準備對話'
                 self._new_chat(page, settings)
                 self._choose_model(page, settings)
+                self._choose_thinking(page, settings)
                 self._choose_tool(page, settings)
                 for step in steps:
                     self._run_step(page, settings, topic, step, note)
@@ -253,36 +255,94 @@ class Runner:
             raise UserError('模型選單沒有展開')
         self._wait(0.4)
 
+    @staticmethod
+    def _model_items(page):
+        """選單中的模型；「思考程度」以下的項目不是模型。"""
+        models = []
+        for item in page.run('readItems'):
+            if item['title'] in THINKING_MENU:
+                break
+            if item['title'] not in MORE_MODELS:
+                models.append(item)
+        return models
+
     def read_models(self):
         settings = self.store.checked_settings()
         page = self._connect(settings)
         self._new_chat(page, settings)
         self._open_models(page, settings)
-        models = page.run('readItems')
-        self._submenu(page, MORE_MODELS, lambda: len(page.run('readItems')) > len(models))
-        models += [name for name in page.run('readItems') if name not in models]
+        models, before = self._model_items(page), len(page.run('readItems'))
+        if self._submenu(page, MORE_MODELS, lambda: len(page.run('readItems')) > before):
+            known = {item['title'] for item in models} | {*MORE_MODELS, *THINKING_MENU} | {name for names in THINKING.values() for name in names}
+            models += [item for item in page.run('readItems') if item['title'] not in known]
         self._close_menu(page)
-        self.models = [name for name in models if name not in MORE_MODELS]
-        self.log(f'讀到的模型選項：{"、".join(self.models)}')
+
+        def label(item):
+            return item['title'] + (f'（{item["note"]}）' if item['note'] else '')
+        self.models = [label(item) for item in models if not item['locked']]
+        self.log(f'可選擇的模型：{"、".join(self.models)}')
+        if locked := [label(item) for item in models if item['locked']]:
+            self.log(f'目前方案無法使用：{"、".join(locked)}')
 
     def _choose_model(self, page, settings):
         model = settings['model']
         if not model:
             return
-        self._open_models(page, settings)
+        names = [model, re.sub(r'（[^（）]*）$', '', model)]
 
         def find():
-            return page.run('findItem', [model])
+            return page.run('findItem', names)
+        self._open_models(page, settings)
         item = find() or self._submenu(page, MORE_MODELS, find)
+        if not item or item['locked']:
+            self._close_menu(page)
+            raise UserError(f'目前方案無法使用模型「{model}」' if item else f'模型選單中沒有「{model}」，請重新讀取模型清單')
+        if not item['selected']:
+            page.click(item)
+            self._wait(0.8)
+            self._close_menu(page)
+            self._open_models(page, settings)
+            item = find() or self._submenu(page, MORE_MODELS, find)
+        self._close_menu(page)
+        shown = (page.run('modelButton', settings['selectors']) or {'text': ''})['text'].removeprefix('Gemini').strip()
+        # 按鈕只顯示代號（例如 Hydrogen），選單則有名稱與說明。
+        if not (item and (item['selected'] or (shown and shown.lower() in item['text'].lower()))):
+            self.log(f'⚠ 已選擇模型「{model}」，但畫面顯示「{shown or "無法讀取"}」，請在 Gemini 視窗確認。')
+
+    def _find_thinking(self, page, settings):
+        """開啟模型選單並展開「思考程度」，回傳要選的項目。"""
+        def find():
+            return page.run('findItem', THINKING[settings['thinking']])
+        self._open_models(page, settings)
+        if item := find():
+            return item
+        header = page.run('findItem', THINKING_MENU)
+        if not header:
+            self._close_menu(page)
+            raise UserError('模型選單中沒有「思考程度」，這個模型可能不支援；請改選其他模型，或將思考程度設為沿用')
+        page.click(header)
+        item = self._until(find)
         if not item:
             self._close_menu(page)
-            raise UserError(f'模型選單中沒有「{model}」，請重新讀取模型清單')
-        page.click(item)
-        self._wait(0.8)
+            raise UserError(f'「思考程度」中沒有「{settings["thinking"]}」')
+        self._wait(0.4)  # 展開動畫結束後位置才固定
+        return find()
+
+    def _choose_thinking(self, page, settings):
+        if settings['thinking'] not in THINKING:
+            return
+        item = self._find_thinking(page, settings)
+        if item['locked']:
+            self._close_menu(page)
+            raise UserError(f'目前方案無法使用思考程度「{settings["thinking"]}」')
+        if not item['selected']:
+            page.click(item)
+            self._wait(0.8)
+            self._close_menu(page)
+            item = self._find_thinking(page, settings)
         self._close_menu(page)
-        shown = (page.run('modelButton', settings['selectors']) or {'text': ''})['text']
-        if model.lower() not in shown.lower():
-            self.log(f'⚠ 已選擇模型「{model}」，但畫面顯示「{shown or "無法讀取"}」，請在 Gemini 視窗確認。')
+        if not item['selected']:
+            self.log(f'⚠ 已按下思考程度「{settings["thinking"]}」，但無法從畫面確認，請在 Gemini 視窗確認。')
 
     def _choose_tool(self, page, settings):
         names = TOOL_NAMES.get(settings['tool'])

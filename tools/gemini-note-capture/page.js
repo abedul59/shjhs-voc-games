@@ -169,14 +169,23 @@ const point = node => {
 const MENU_ITEM = '[role^="menuitem"], [role="option"], [role="menu"] button, .mat-mdc-menu-item, .cdk-overlay-container button, .cdk-overlay-container [role="button"]';
 const menuItems = () => [...document.querySelectorAll(MENU_ITEM)].filter(visible)
   .filter((node, _index, list) => !list.some(other => other !== node && node.contains(other)));
+// 圖示可能以文字、屬性或 class 表示名稱。
+const hasIcon = (node, pattern) => [...node.querySelectorAll('mat-icon, [class*="google-symbols"], [class*="material-icons"], [data-mat-icon-name], [fonticon], svg')].filter(visible)
+  .some(icon => pattern.test([icon.textContent, icon.getAttribute('fonticon'), icon.getAttribute('data-mat-icon-name'), icon.getAttribute('aria-label')].join(' ')));
+const describe = node => ({
+  ...point(node),
+  title: lines(node)[0] || '', note: lines(node).slice(1).join(' '),
+  locked: hasIcon(node, /\block/i) || node.disabled === true || node.getAttribute('aria-disabled') === 'true',
+  selected: ['aria-checked', 'aria-selected', 'aria-current'].some(name => node.getAttribute(name) === 'true') || hasIcon(node, /\bcheck(?:_|\b)/i)
+});
 const same = (text, names) => names.some(name => text.toLowerCase() === name.toLowerCase());
 
 // 依名稱尋找已展開選單中的項目。
 function findItem(names) {
   const item = menuItems().find(node => { const text = lines(node); return same(text.join(' '), names) || text.some(line => same(line, names)) || same(node.getAttribute('aria-label') || '', names); });
-  return item ? point(item) : null;
+  return item ? describe(item) : null;
 }
-const readItems = () => [...new Set(menuItems().filter(node => !node.disabled && node.getAttribute('aria-disabled') !== 'true').map(node => lines(node)[0]).filter(Boolean))];
+const readItems = () => menuItems().map(describe).filter(item => item.title);
 
 // 輸入區：從輸入框往外找，直到包含兩個以上的按鈕。
 function composer(selectors) {

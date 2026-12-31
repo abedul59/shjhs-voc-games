@@ -12,11 +12,12 @@ from tkinter import filedialog, font, messagebox, simpledialog, ttk
 from tkinter.scrolledtext import ScrolledText
 
 from browser import Browser
-from notes import DEFAULT_CHECK, DEFAULT_FOLLOW, DEFAULT_SELECTORS, EXAMPLE_STEPS, FIELDS, GEMINI_URL, GUIDED, MAX_REPEAT, NO_TOOL, Store, UserError, export_notes, preview_parts
+from notes import DEFAULT_CHECK, DEFAULT_FOLLOW, DEFAULT_SELECTORS, EXAMPLE_STEPS, FIELDS, GEMINI_URL, GUIDED, MAX_REPEAT, NO_TOOL, THINKING, Store, UserError, export_notes, preview_parts
 from runner import Runner
 
 TITLE = 'Gemini 筆記擷取工具'
 SAME_MODEL = '（沿用 Gemini 目前的模型）'
+SAME_THINKING = '（沿用）'
 SELECTOR_NAMES = {'editor': '輸入框', 'send': '送出按鈕', 'stop': '停止按鈕', 'response': '回答', 'content': '回答內容', 'tools': '工具選單按鈕', 'model': '模型選單按鈕'}
 
 
@@ -120,7 +121,7 @@ class App:
         self._keep_step()
         self.settings.update({
             'subject': self.subject.get(), 'topics': self.topics.get('1.0', 'end-1c'), 'scope': self.scope.get('1.0', 'end-1c'), 'startUrl': self.start_url.get(), 'browser': self.browser_path.get(),
-            'interval': self.interval.get(), 'timeout': self.timeout.get(), 'saveLink': self.save_link.get(), 'tool': self.tool.get(), 'model': '' if self.model.get() == SAME_MODEL else self.model.get(), 'steps': self.steps, 'library': self.library,
+            'interval': self.interval.get(), 'timeout': self.timeout.get(), 'saveLink': self.save_link.get(), 'tool': self.tool.get(), 'thinking': self.thinking.get() if self.thinking.get() in THINKING else '', 'model': '' if self.model.get() == SAME_MODEL else self.model.get(), 'steps': self.steps, 'library': self.library,
             'selectors': {key: [line.strip() for line in box.get('1.0', 'end-1c').splitlines() if line.strip()] for key, box in self.selectors.items()},
         })
         try:
@@ -343,6 +344,9 @@ class App:
         self.model_box.grid(row=0, column=3, sticky='ew')
         self.models_button = ttk.Button(mode, text='讀取模型清單', command=lambda: self.background(self.runner.read_models))
         self.models_button.grid(row=0, column=4, padx=(8, 0))
+        self.thinking = self._variable(self.settings['thinking'] or SAME_THINKING)
+        ttk.Label(mode, text='思考程度').grid(row=0, column=5, padx=(16, 6))
+        ttk.Combobox(mode, textvariable=self.thinking, state='readonly', width=8, values=[SAME_THINKING, *THINKING]).grid(row=0, column=6)
 
         row = ttk.Frame(tab)
         row.pack(fill='x', pady=(12, 6))
