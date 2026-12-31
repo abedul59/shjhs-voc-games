@@ -172,18 +172,35 @@ const menuItems = () => [...document.querySelectorAll(MENU_ITEM)].filter(visible
 // 圖示可能以文字、屬性或 class 表示名稱。
 const hasIcon = (node, pattern) => [...node.querySelectorAll('mat-icon, [class*="google-symbols"], [class*="material-icons"], [data-mat-icon-name], [fonticon], svg')].filter(visible)
   .some(icon => pattern.test([icon.textContent, icon.getAttribute('fonticon'), icon.getAttribute('data-mat-icon-name'), icon.getAttribute('aria-label')].join(' ')));
+// 項目左側的圖示；名稱無法辨識時回傳 unknown。
+function leadingIcon(node) {
+  const left = node.getBoundingClientRect().left + node.getBoundingClientRect().width * 0.3;
+  const icon = [...node.querySelectorAll('mat-icon, svg, img, i, [class*="google-symbols"], [class*="material-icons"]')]
+    .find(item => visible(item) && item.getBoundingClientRect().width > 4 && item.getBoundingClientRect().left < left && getComputedStyle(item).opacity !== '0');
+  if (!icon) return '';
+  const holder = icon.closest('mat-icon') || icon;
+  const name = [holder.textContent, ...['fonticon', 'data-mat-icon-name', 'aria-label', 'name', 'src', 'class'].map(key => holder.getAttribute(key) || '')].join(' ');
+  return /lock/i.test(name.replace(/\b\w*(?:b|c)lock\w*/gi, word => (/^lock/i.test(word) ? word : ''))) ? 'lock' : /check|done/i.test(name) ? 'check' : 'unknown';
+}
 const describe = node => ({
   ...point(node),
-  title: lines(node)[0] || '', note: lines(node).slice(1).join(' '),
-  locked: hasIcon(node, /\block/i) || node.disabled === true || node.getAttribute('aria-disabled') === 'true',
-  selected: ['aria-checked', 'aria-selected', 'aria-current'].some(name => node.getAttribute(name) === 'true') || hasIcon(node, /\bcheck(?:_|\b)/i)
+  title: lines(node)[0] || '', note: lines(node).slice(1).join(' '), icon: leadingIcon(node),
+  locked: leadingIcon(node) === 'lock' || node.disabled === true || node.getAttribute('aria-disabled') === 'true',
+  selected: ['aria-checked', 'aria-selected', 'aria-current'].some(name => node.getAttribute(name) === 'true') || leadingIcon(node) === 'check' || hasIcon(node, /\bcheck(?:_|\b)/i)
 });
 const same = (text, names) => names.some(name => text.toLowerCase() === name.toLowerCase());
 
 // 依名稱尋找已展開選單中的項目。
+const itemNode = names => menuItems().find(node => { const text = lines(node); return same(text.join(' '), names) || text.some(line => same(line, names)) || same(node.getAttribute('aria-label') || '', names); });
 function findItem(names) {
-  const item = menuItems().find(node => { const text = lines(node); return same(text.join(' '), names) || text.some(line => same(line, names)) || same(node.getAttribute('aria-label') || '', names); });
+  const item = itemNode(names);
   return item ? describe(item) : null;
+}
+// 滑鼠點擊沒有作用時的替代方式。
+function pressItem(names) {
+  const item = itemNode(names);
+  item?.click();
+  return Boolean(item);
 }
 const readItems = () => menuItems().map(describe).filter(item => item.title);
 
@@ -201,11 +218,14 @@ function toolButtons(selectors) {
   const buttons = area ? [...area.querySelectorAll('button')].filter(visible).sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left) : [];
   return [...new Set([firstVisible(selectors.tools), buttons[0]].filter(Boolean))].map(point);
 }
-function modelButton(selectors) {
+// 可能的模型按鈕。文字會隨設定改變，例如「Gemini Hydrogen」或「Hydrogen 中等」，因此也嘗試上方其他選單按鈕。
+function modelButtons(selectors) {
+  const label = node => lines(node).join(' ');
   const top = [...document.querySelectorAll('button, [role="button"], [aria-haspopup]')]
-    .filter(node => visible(node) && node.getBoundingClientRect().top < 120 && /^Gemini(\s|$)/.test(lines(node).join(' ')));
-  const button = firstVisible(selectors.model) || top.at(-1);
-  return button ? point(button) : null;
+    .filter(node => visible(node) && node.getBoundingClientRect().top < 120 && label(node) && !node.closest('a[href]') && !/@|帳戶|Account/.test(node.getAttribute('aria-label') || ''));
+  const popup = top.filter(node => node.matches('[aria-haspopup]') || node.querySelector('[aria-haspopup]'));
+  return [...new Set([firstVisible(selectors.model), ...top.filter(node => /^Gemini(\s|$)/.test(label(node))),
+    ...top.filter(node => /(低|中等?|高|Low|Medium|High)$/.test(label(node))), ...popup].filter(Boolean))].slice(0, 5).map(point);
 }
 // 選取工具後，輸入區會出現該工具的名稱。
 function toolActive(selectors, names) {
@@ -214,4 +234,27 @@ function toolActive(selectors, names) {
   const texts = [...lines(area), ...[...area.querySelectorAll('[aria-label], [placeholder], [data-placeholder]')].filter(visible)
     .flatMap(node => ['aria-label', 'placeholder', 'data-placeholder'].map(name => node.getAttribute(name) || ''))];
   return texts.some(text => names.some(name => text.toLowerCase().includes(name.toLowerCase())));
+}
+
+// 上方模型按鈕目前的文字；設定的選擇器可能失效，因此取所有候選按鈕。
+const modelLabel = () => [...document.querySelectorAll('button, [role="button"], [aria-haspopup]')]
+  .filter(node => visible(node) && node.getBoundingClientRect().top < 120).map(node => lines(node).join(' ')).filter(text => text.length < 60).join(' ');
+
+// 診斷用：只收集上方按鈕、輸入區與已展開選單的結構，不含對話內容、側邊欄與帳號。
+function outline(selectors) {
+  const secret = /[^\s@]+@[^\s@]+/g;
+  const dump = (node, depth = 0) => {
+    if (node.nodeType === Node.TEXT_NODE) return node.data.trim() ? '  '.repeat(depth) + JSON.stringify(node.data.trim().slice(0, 60).replace(secret, '（略）')) + '\n' : '';
+    if (node.nodeType !== Node.ELEMENT_NODE || depth > 24) return '';
+    if (/帳戶|Account/i.test(node.getAttribute('aria-label') || '') || ['STYLE', 'SCRIPT', 'PATH'].includes(node.tagName.toUpperCase())) return '';
+    const names = ['id', 'class', 'role', 'aria-label', 'aria-haspopup', 'aria-expanded', 'aria-checked', 'aria-selected', 'aria-disabled', 'disabled', 'data-test-id', 'fonticon', 'data-mat-icon-name', 'placeholder', 'data-placeholder'];
+    const text = names.filter(name => node.hasAttribute(name)).map(name => ` ${name}="${node.getAttribute(name).slice(0, 120).replace(secret, '（略）')}"`).join('');
+    const own = `${'  '.repeat(depth)}<${node.tagName.toLowerCase()}${text}${visible(node) ? '' : ' [隱藏]'}>\n`;
+    if (node.matches('.ql-editor')) return own;
+    return own + [...node.childNodes].map(child => dump(child, depth + 1)).join('');
+  };
+  const top = [...document.querySelectorAll('button, [role="button"], [aria-haspopup]')].filter(node => visible(node) && node.getBoundingClientRect().top < 120);
+  const menus = [...document.querySelectorAll('.cdk-overlay-container, [role="menu"], [role="listbox"], [popover], dialog')].filter(node => !node.parentElement.closest('.cdk-overlay-container, [role="menu"], [role="listbox"], [popover], dialog'));
+  const area = composer(selectors);
+  return ['【上方按鈕】', ...top.map(node => dump(node)), '【輸入區】', area ? dump(area) : '找不到', '【選單】', ...menus.map(node => dump(node))].join('\n').slice(0, 200000);
 }

@@ -10,6 +10,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
 
+VERSION = '1.4'
 GEMINI_URL = 'https://gemini.google.com/app'
 FIELDS = {'summary': '摘要（講義）', 'introduction': '簡介', 'transcript': '逐字稿／補充', 'personal_notes': '個人筆記', 'quiz': '隨堂測驗'}
 
@@ -60,7 +61,7 @@ class UserError(Exception):
 def default_settings():
     return copy.deepcopy({
         'subject': '', 'topics': '', 'scope': '', 'startUrl': GEMINI_URL, 'browser': '', 'interval': 20, 'timeout': 8, 'saveLink': True,
-        'tool': GUIDED, 'model': '', 'thinking': '', 'models': [], 'steps': EXAMPLE_STEPS, 'library': {}, 'selectors': DEFAULT_SELECTORS,
+        'tool': GUIDED, 'model': '', 'thinking': '', 'modelList': [], 'strict': True, 'steps': EXAMPLE_STEPS, 'library': {}, 'selectors': DEFAULT_SELECTORS,
     })
 
 

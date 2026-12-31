@@ -12,17 +12,21 @@ let count = 0, guided = false, unit = 0;
 const overlay = $('.cdk-overlay-container');
 const item = (text, action, note) => { const n = el('div', { role: 'menuitem', style: 'padding:6px' }, el('mat-icon', {}, 'icon_name'), el('span', {}, text), ...(note ? [el('small', {}, note)] : [])); n.onclick = action; return n; };
 const close = () => overlay.replaceChildren();
-const submenu = (text, items) => { const n = item(text, () => {}); n.onmouseenter = () => setTimeout(() => { if (overlay.children.length === 1) overlay.append(el('div', { role: 'menu' }, ...items())); }, 150); return n; };
-const menu = items => setTimeout(() => overlay.replaceChildren(el('div', { role: 'menu' }, ...items)), 150);
+const submenu = (text, items) => { const n = item(text, () => {}); n.onmouseenter = () => setTimeout(() => { if (overlay.children.length === 1) overlay.append(slide(el('div', { role: 'menu' }, ...items()))); }, 150); return n; };
+const slide = node => { node.animate?.([{ transform: 'translateY(60px)' }, { transform: 'none' }], 250); return node; };
+const loaded = performance.now();
+const menu = items => { if (performance.now() - loaded > 700) setTimeout(() => overlay.replaceChildren(slide(el('div', { role: 'menu' }, ...items))), 150); };
 // 依實際畫面：名稱下有代號、部分模型上鎖、思考程度要再展開。
 let model = '4 Hydrogen', level = '低';
 const icon = name => el('span', { class: 'google-symbols' }, name);
-const row2 = (title, note, mark, action) => { const n = el('button', { role: 'menuitem', style: 'display:block' }, ...(mark ? [icon(mark)] : []), el('span', {}, title), el('span', {}, note)); n.onclick = action; return n; };
-const pick = (title, note) => row2(title, note, model === note ? 'check' : '', () => { model = note; $('#name').textContent = note.split(' ').at(-1); close(); });
+const svg = () => { const n = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); n.setAttribute('width', 16); n.setAttribute('height', 16); return n; };
+const label = () => { const code = model.split(' ').at(-1); $('#model').replaceChildren(...(level === '低' ? [el('span', {}, 'Gemini'), el('span', {}, code)] : [el('span', {}, code), el('span', {}, level)])); };
+const row2 = (title, note, mark, action) => { const n = el('button', { role: 'menuitem', style: 'display:block;width:260px;text-align:left' }, ...(mark ? [mark === 'lock' ? svg() : icon(mark)] : []), el('span', {}, title), el('span', {}, note)); n.onclick = action; return n; };
+const pick = (title, note) => row2(title, note, model === note ? 'check' : '', () => { model = note; label(); close(); });
 const locked = (title, note) => row2(title, note, 'lock', () => { document.title = '升級'; close(); });
 function thinking() {
   const box = el('div', {}), head = el('button', { role: 'menuitem', style: 'display:block' }, el('span', {}, '思考程度'), icon('expand_more'));
-  head.onclick = () => setTimeout(() => (box.children.length ? box.replaceChildren() : box.append(...[['低', '快速高效'], ['中等', '適中'], ['高', '詳盡']].map(([name, note]) => row2(name, note, level === name ? 'check' : '', () => { level = name; close(); })))), 150);
+  head.onclick = () => setTimeout(() => (box.children.length ? box.replaceChildren() : box.append(...[['低', '快速高效'], ['中等', '適中'], ['高', '詳盡']].map(([name, note]) => row2(name, note, level === name ? 'check' : '', () => { level = name; label(); close(); })))), 150);
   return [head, box];
 }
 $('#model').onclick = () => menu([pick('自動', '根據需求調整回覆'), pick('全天候貼心協助', '4 Hydrogen'), pick('日常任務', 'Helium'), locked('深入分析', 'Neon'), ...thinking()]);
@@ -35,7 +39,7 @@ function lecture(prompt) {
   return [
     el('h2', {}, '核心概念'), el('p', {}, '第 758 條 ', el('b', {}, '登記生效'), ' <b>不是標籤</b> ', link, el('source-footnote', {}, el('button', {}, '來源圖示'))),
     el('response-element', {}, el('table-block', {}, el('div', { class: 'table-content' }, el('table', {}, el('thead', {}, el('tr', {}, cell('td', '學說'), cell('td', '內容'))), el('tbody', {}, el('tr', {}, cell('td', '甲說'), cell('td', '肯定'))))), el('div', { class: 'table-footer' }, el('button', {}, '匯出到試算表')))),
-    el('ul', {}, el('li', {}, el('p', {}, '要件一'))), el('span', { class: 'math-inline', 'data-math': 'a+b' }, 'ab'), el('p', {}, `${$('#name').textContent}／思考${level}／${guided ? '引導式' : '一般'}`)
+    el('ul', {}, el('li', {}, el('p', {}, '要件一'))), el('span', { class: 'math-inline', 'data-math': 'a+b' }, 'ab'), el('p', {}, `${model.split(' ').at(-1)}／思考${level}／${guided ? '引導式' : '一般'}`)
   ];
 }
 const row = n => ({ question_text: `第 ${n} 題`, opt_a: '甲', opt_b: '乙', opt_c: '丙', opt_d: '丁', answer: 'B', exp_a_text: '錯', exp_b_text: '對', exp_c_text: '錯', exp_d_text: '錯' });

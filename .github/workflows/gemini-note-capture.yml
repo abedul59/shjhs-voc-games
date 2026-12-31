@@ -25,7 +25,17 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install -r requirements.txt pyinstaller==6.22.3
-      - run: python -m unittest -v
+      - name: 測試（分三組同時執行）
+        shell: python
+        run: |
+          import subprocess, sys, unittest
+          def flatten(suite):
+              for item in suite:
+                  yield from flatten(item) if isinstance(item, unittest.TestSuite) else [item.id()]
+          sys.path.insert(0, '.')
+          names = list(flatten(unittest.defaultTestLoader.discover('.')))
+          groups = [subprocess.Popen([sys.executable, '-W', 'ignore', '-m', 'unittest', '-v', *names[i::3]]) for i in range(3)]
+          sys.exit(any([group.wait() for group in groups]))
       - run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name GeminiNoteCapture --add-data "page.js;." app.py
       - name: 確認執行檔可以開啟視窗
         shell: pwsh

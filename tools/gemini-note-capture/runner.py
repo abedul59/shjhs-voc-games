@@ -4,7 +4,7 @@ import threading
 import time
 
 from browser import PageClosed
-from notes import END_MARK, FIELDS, GUIDED, THINKING, UserError, fill_prompt, new_note, parse_quiz, parse_topics
+from notes import END_MARK, FIELDS, GUIDED, THINKING, VERSION, UserError, fill_prompt, new_note, parse_quiz, parse_topics
 
 LIMIT = re.compile(r'(已達|達到|超過).{0,20}(上限|限制)|用量.{0,10}上限|reached.{0,30}limit|limit.{0,20}reset|稍後再試|try again (later|in)|發生錯誤|something went wrong', re.I)
 
@@ -53,6 +53,7 @@ class Runner:
         self.done = self.total = 0
         self.current = ''
         self.running = False
+        self.selectors, self.strict = {}, True
         self.models = None  # 讀到的模型清單，由畫面取用
 
     def background(self, action, *args):
@@ -98,7 +99,10 @@ class Runner:
         self.log('已開啟登入視窗。請登入 Google、確認能看到 Gemini，再關閉該視窗。')
         while self.browser.login_open():
             self._wait(self.poll)
-        self.log('登入視窗已關閉，可以按「開始」。')
+        self.log('登入視窗已關閉，正在讀取可用的模型…')
+        self._wait(1)
+        self.read_models()
+        self.log('準備完成，可以按「開始」。')
 
     def check(self):
         settings = self.store.checked_settings()
@@ -106,8 +110,8 @@ class Runner:
         self._wait(self.poll * 3)
         state = page.run('inspect', settings['selectors'])
         check_blocked(state)
-        model = page.run('modelButton', settings['selectors'])
-        self.log(f'模型選單{"找到（" + model["text"] + "）" if model else "找不到"}，工具選單按鈕{"找到" if page.run("toolButtons", settings["selectors"]) else "找不到"}。')
+        models = page.run('modelButtons', settings['selectors'])
+        self.log(f'模型選單{"找到（" + models[0]["text"] + "）" if models else "找不到"}，工具選單按鈕{"找到" if page.run("toolButtons", settings["selectors"]) else "找不到"}。')
         self.log(f'檢查畫面：輸入框{"找到" if state["editor"] else "找不到"}，回答 {state["count"]} 則，'
                  f'送出按鈕{"找到" if state["send"] else "目前未顯示（有些版本輸入文字後才出現）"}。')
 
@@ -161,7 +165,8 @@ class Runner:
 
     def process(self, settings, topics, steps):
         self.done, self.total = 0, len(topics)
-        page = self._connect(settings)
+        self._prepare_page()
+        page = self.page
         for topic in topics:
             note = new_note(settings['subject'], topic[0])
             try:
@@ -228,9 +233,20 @@ class Runner:
             self._wait(0.2)
         return result
 
+    def _steady(self, find):
+        """等待項目停止移動（展開動畫結束）後的位置。"""
+        last = None
+        for _ in range(15):
+            item = find()
+            if item and last and (item['x'], item['y']) == (last['x'], last['y']):
+                return item
+            last = item
+            self._wait(0.15)
+        return last
+
     def _submenu(self, page, names, ready):
         """展開下一層選單：先移到項目上，沒有展開才按下。"""
-        more = page.run('findItem', names)
+        more = self._steady(lambda: page.run('findItem', names))
         if not more:
             return None
         page.move(more)
@@ -240,23 +256,52 @@ class Runner:
         return self._until(ready)
 
     def _close_menu(self, page):
-        for _ in range(3):
+        for _ in range(4):
             if not page.run('readItems'):
                 return
             page.press_escape()
             self._wait(0.4)
 
-    def _open_models(self, page, settings):
-        button = self._until(lambda: page.run('modelButton', settings['selectors']))
-        if not button:
-            raise UserError('找不到模型選單')
-        page.click(button)
-        if not self._until(lambda: page.run('readItems')):
-            raise UserError('模型選單沒有展開')
+    def _open_menu(self, page, buttons, accept):
+        """依序嘗試可能的按鈕；頁面剛載入時按鈕可能還沒有反應，因此重試。"""
+        for _ in range(3):
+            for button in page.run(buttons, self.selectors):
+                self._close_menu(page)
+                page.click(button)
+                if self._until(lambda: accept(page.run('readItems')), 2.5):
+                    return True
+            self._close_menu(page)
+            self._wait(1)
+        return False
+
+    def _uncertain(self, page, message):
+        """設定後無法從畫面確認時暫停，避免以錯誤的模式用掉額度。"""
+        if self.strict:
+            self._save_outline(page)
+            raise UserError(f'{message}。若畫面上其實已經選好，可取消「無法確認時暫停」後再開始')
+        self.log(f'⚠ {message}，仍繼續執行。')
+
+    # 模型
+
+    def _open_models(self, page):
+        def is_model_menu(items):
+            titles = {item['title'] for item in items}
+            return titles & {*THINKING_MENU, *MORE_MODELS} or any(item['selected'] and item['note'] for item in items)
+        if not self._open_menu(page, 'modelButtons', is_model_menu):
+            self._save_outline(page)
+            raise UserError('無法開啟模型選單')
         self._wait(0.4)
 
     @staticmethod
-    def _model_items(page):
+    def _current(page, items):
+        """目前使用的模型：打勾的項目，或說明中有按鈕所顯示代號的項目。"""
+        titles = [item['title'] for item in items if item['selected']]
+        if titles:
+            return titles[0]
+        words = {word.lower() for word in (page.run('modelLabel') or '').split() if len(word) > 2} - {'gemini', 'low', 'medium', 'high'}
+        return next((item['title'] for item in items if words & set(item['note'].lower().split())), '')
+
+    def _model_items(self, page):
         """選單中的模型；「思考程度」以下的項目不是模型。"""
         models = []
         for item in page.run('readItems'):
@@ -264,25 +309,43 @@ class Runner:
                 break
             if item['title'] not in MORE_MODELS:
                 models.append(item)
+        return self._mark_locked(page, models)
+
+    def _mark_locked(self, page, models):
+        # 圖示沒有名稱時：未使用中卻有圖示的模型，就是有鎖頭的模型。
+        current = self._current(page, models)
+        for item in models:
+            item['selected'] = item['selected'] or item['title'] == current
+            item['locked'] = item['locked'] or (bool(current) and item['icon'] == 'unknown' and not item['selected'])
         return models
 
-    def read_models(self):
-        settings = self.store.checked_settings()
-        page = self._connect(settings)
-        self._new_chat(page, settings)
-        self._open_models(page, settings)
+    def _load_models(self, page):
+        """在已開啟的選單中更新模型清單，只列出目前方案可用的。"""
         models, before = self._model_items(page), len(page.run('readItems'))
         if self._submenu(page, MORE_MODELS, lambda: len(page.run('readItems')) > before):
             known = {item['title'] for item in models} | {*MORE_MODELS, *THINKING_MENU} | {name for names in THINKING.values() for name in names}
-            models += [item for item in page.run('readItems') if item['title'] not in known]
-        self._close_menu(page)
+            models += self._mark_locked(page, [item for item in page.run('readItems') if item['title'] not in known])
 
         def label(item):
             return item['title'] + (f'（{item["note"]}）' if item['note'] else '')
         self.models = [label(item) for item in models if not item['locked']]
+        return [label(item) for item in models if item['locked']]
+
+    def read_models(self):
+        settings = self._prepare_page()
+        self._new_chat(self.page, settings)
+        self._open_models(self.page)
+        locked = self._load_models(self.page)
+        self._close_menu(self.page)
         self.log(f'可選擇的模型：{"、".join(self.models)}')
-        if locked := [label(item) for item in models if item['locked']]:
+        if locked:
             self.log(f'目前方案無法使用：{"、".join(locked)}')
+
+    def _prepare_page(self):
+        settings = self.store.checked_settings()
+        self.selectors, self.strict = settings['selectors'], settings['strict']
+        self._connect(settings)
+        return settings
 
     def _choose_model(self, page, settings):
         model = settings['model']
@@ -291,78 +354,144 @@ class Runner:
         names = [model, re.sub(r'（[^（）]*）$', '', model)]
 
         def find():
-            return page.run('findItem', names)
-        self._open_models(page, settings)
-        item = find() or self._submenu(page, MORE_MODELS, find)
-        if not item or item['locked']:
-            self._close_menu(page)
-            raise UserError(f'目前方案無法使用模型「{model}」' if item else f'模型選單中沒有「{model}」，請重新讀取模型清單')
-        if not item['selected']:
-            page.click(item)
-            self._wait(0.8)
-            self._close_menu(page)
-            self._open_models(page, settings)
-            item = find() or self._submenu(page, MORE_MODELS, find)
-        self._close_menu(page)
-        shown = (page.run('modelButton', settings['selectors']) or {'text': ''})['text'].removeprefix('Gemini').strip()
-        # 按鈕只顯示代號（例如 Hydrogen），選單則有名稱與說明。
-        if not (item and (item['selected'] or (shown and shown.lower() in item['text'].lower()))):
-            self.log(f'⚠ 已選擇模型「{model}」，但畫面顯示「{shown or "無法讀取"}」，請在 Gemini 視窗確認。')
+            return next((item for item in self._model_items(page) if item['title'] in names), None)
 
-    def _find_thinking(self, page, settings):
+        def locate():
+            self._open_models(page)
+            return find() or (self._submenu(page, MORE_MODELS, lambda: page.run('findItem', names)))
+        item = locate()
+        if not item or item['locked']:
+            self._load_models(page)
+            self._close_menu(page)
+            raise UserError(f'目前方案無法使用模型「{model}」' if item else f'模型選單中沒有「{model}」，請重新選擇模型')
+        for press in ('click', 'press'):
+            if item and item['selected']:
+                break
+            self._press(page, names, press)
+            item = locate()
+        self._close_menu(page)
+        if not (item and item['selected']):
+            self._uncertain(page, f'無法確認是否已選擇模型「{model}」')
+
+    def _press(self, page, names, how):
+        """先以滑鼠點擊，第二次改用網頁的點擊事件。"""
+        if how == 'press':
+            page.run('pressItem', names)
+        elif item := self._steady(lambda: page.run('findItem', names)):
+            page.click(item)
+        self._wait(0.8)
+        self._close_menu(page)
+
+    # 思考程度
+
+    def _find_thinking(self, page, level):
         """開啟模型選單並展開「思考程度」，回傳要選的項目。"""
         def find():
-            return page.run('findItem', THINKING[settings['thinking']])
-        self._open_models(page, settings)
-        if item := find():
-            return item
-        header = page.run('findItem', THINKING_MENU)
-        if not header:
-            self._close_menu(page)
-            raise UserError('模型選單中沒有「思考程度」，這個模型可能不支援；請改選其他模型，或將思考程度設為沿用')
-        page.click(header)
-        item = self._until(find)
-        if not item:
-            self._close_menu(page)
-            raise UserError(f'「思考程度」中沒有「{settings["thinking"]}」')
-        self._wait(0.4)  # 展開動畫結束後位置才固定
-        return find()
+            return page.run('findItem', THINKING[level])
+        self._open_models(page)
+        if not find():
+            header = self._steady(lambda: page.run('findItem', THINKING_MENU))
+            if not header:
+                self._close_menu(page)
+                raise UserError('模型選單中沒有「思考程度」，這個模型可能不支援；請改選其他模型，或將思考程度設為沿用')
+            page.click(header)
+            if not self._until(find, 2.5):
+                page.run('pressItem', THINKING_MENU)
+            if not self._until(find):
+                self._save_outline(page)
+                self._close_menu(page)
+                raise UserError(f'「思考程度」中找不到「{level}」')
+        return self._steady(find)
 
     def _choose_thinking(self, page, settings):
-        if settings['thinking'] not in THINKING:
+        level = settings['thinking']
+        if level not in THINKING:
             return
-        item = self._find_thinking(page, settings)
+
+        def done(item):
+            words = (page.run('modelLabel') or '').split()
+            return item['selected'] or any(name in words for name in THINKING[level])
+        item = self._find_thinking(page, level)
         if item['locked']:
             self._close_menu(page)
-            raise UserError(f'目前方案無法使用思考程度「{settings["thinking"]}」')
-        if not item['selected']:
-            page.click(item)
-            self._wait(0.8)
-            self._close_menu(page)
-            item = self._find_thinking(page, settings)
+            raise UserError(f'目前方案無法使用思考程度「{level}」')
+        for press in ('click', 'press'):
+            if done(item):
+                break
+            self._press(page, THINKING[level], press)
+            item = self._find_thinking(page, level)
+        confirmed = done(item)
         self._close_menu(page)
-        if not item['selected']:
-            self.log(f'⚠ 已按下思考程度「{settings["thinking"]}」，但無法從畫面確認，請在 Gemini 視窗確認。')
+        if not confirmed:
+            self._uncertain(page, f'無法確認是否已設定思考程度「{level}」')
+
+    # 工具
 
     def _choose_tool(self, page, settings):
         names = TOOL_NAMES.get(settings['tool'])
-        if not names or page.run('toolActive', settings['selectors'], names):
+        if not names:
             return
 
         def find():
             return page.run('findItem', names)
-        for button in page.run('toolButtons', settings['selectors']):
-            page.click(button)
-            self._until(lambda: find() or page.run('findItem', MORE_TOOLS))
-            if item := find() or self._submenu(page, MORE_TOOLS, find):
-                page.click(item)
-                self._wait(0.8)
-                self._close_menu(page)
-                if not self._until(lambda: page.run('toolActive', settings['selectors'], names)):
-                    self.log(f'⚠ 已按下「{names[0]}」，但無法從畫面確認是否啟用，請在 Gemini 視窗確認。')
-                return
+
+        def locate():
+            """開啟工具選單並展開到要選的工具。"""
+            known = {name.lower() for name in (*names, *MORE_TOOLS)}
+            if not self._open_menu(page, 'toolButtons', lambda items: any(item['title'].lower() in known for item in items)):
+                return None
+            return find() or self._submenu(page, MORE_TOOLS, find)
+        before = page.run('toolActive', self.selectors, names)
+        item = locate()
+        if not item:
+            self._save_outline(page)
             self._close_menu(page)
-        raise UserError(f'找不到「{names[0]}」，請確認這個帳號的工具選單有這個項目')
+            raise UserError(f'工具選單中找不到「{names[0]}」')
+        for press in ('click', 'press'):
+            if item and item['selected']:
+                break
+            self._press(page, names, press)
+            if not before and self._until(lambda: page.run('toolActive', self.selectors, names), 2):
+                self.log(f'已選擇「{names[0]}」')
+                return
+            item = locate()  # 輸入區沒有顯示時，改看選單是否打勾
+        self._close_menu(page)
+        if not (item and item['selected']):
+            self._uncertain(page, f'無法確認是否已選擇「{names[0]}」')
+
+    # 診斷
+
+    def _save_outline(self, page):
+        """保存畫面結構，供判斷 Gemini 改版；不含對話、側邊欄與帳號。"""
+        try:
+            path = self.store.folder / f'診斷_{time.strftime("%Y%m%d_%H%M%S")}.txt'
+            path.write_text(f'版本 {VERSION}\n' + page.run('outline', self.selectors), 'utf-8')
+            self.log(f'已保存診斷檔：{path}')
+        except (UserError, OSError) as error:
+            self.log(f'無法保存診斷檔：{error}')
+
+    def diagnose(self):
+        """依序展開模型與工具選單，並保存各階段的畫面結構。"""
+        settings = self._prepare_page()
+        page = self.page
+        self._new_chat(page, settings)
+        self._wait(2)
+        parts = [f'版本 {VERSION}', '===== 新對話 =====', page.run('outline', self.selectors)]
+        for name, buttons, more in (('模型選單', 'modelButtons', THINKING_MENU), ('工具選單', 'toolButtons', MORE_TOOLS)):
+            for number, button in enumerate(page.run(buttons, self.selectors), 1):
+                page.click(button)
+                self._wait(1.5)
+                parts += [f'===== {name}：按鈕 {number}「{button["text"]}」 =====', page.run('outline', self.selectors)]
+                if item := page.run('findItem', more):
+                    page.click(item)
+                    self._wait(1.5)
+                    parts += [f'===== {name}：展開「{item["title"]}」 =====', page.run('outline', self.selectors)]
+                self._close_menu(page)
+                page.press_escape()
+                self._wait(0.5)
+        path = self.store.folder / f'診斷_{time.strftime("%Y%m%d_%H%M%S")}.txt'
+        path.write_text('\n'.join(parts), 'utf-8')
+        self.log(f'已保存診斷檔：{path}')
 
     def _new_chat(self, page, settings):
         page.navigate(settings['startUrl'])

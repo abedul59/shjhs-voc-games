@@ -91,6 +91,12 @@ class AppTest(unittest.TestCase):
         window.topics.insert('1.0', '第 1 講')
         window.scope.insert('1.0', '大綱')
         window.thinking.set('高')
+        window.model.set('思考程度')
+        window.set_models(['自動', '全天候貼心協助（4 Hydrogen）'])
+        self.assertEqual(window.model.get(), app.SAME_MODEL)
+        window.model.set('全天候貼心協助')
+        window.set_models(['自動', '全天候貼心協助（4 Hydrogen）'])
+        self.assertEqual(window.model.get(), '全天候貼心協助（4 Hydrogen）')
         window.prompt.delete('1.0', 'end')
         window.prompt.insert('1.0', '我的提示詞\n第二行')
         window.add_step()
@@ -108,7 +114,7 @@ class AppTest(unittest.TestCase):
             window.root.update()
         saved = Store(self.folder).settings
         self.assertEqual([step['name'] for step in saved['steps']], ['講義', '簡介', '第四步', '隨堂測驗'])
-        self.assertEqual((saved['thinking'], saved['model']), ('高', ''))
+        self.assertEqual((saved['thinking'], saved['model']), ('高', '全天候貼心協助（4 Hydrogen）'))
         self.assertEqual((saved['scope'], bool(saved['steps'][0]['check'])), ('大綱', True))
         self.assertEqual(saved['steps'][0]['prompt'], '我的提示詞\n第二行')
         self.assertEqual((saved['steps'][2]['prompt'], saved['steps'][2]['field']), ('新步驟內容（修改）', 'personal_notes'))
@@ -156,7 +162,7 @@ class AppTest(unittest.TestCase):
 
 class Site(BaseHTTPRequestHandler):
     def do_GET(self):
-        body = (HERE / 'testdata/gemini.html').read_bytes()
+        body = self.server.page.encode()
         if self.server.signed_out:
             body = '<meta charset="utf-8"><a href="https://accounts.google.com/ServiceLogin">登入</a>'.encode()
         self.send_response(200)
@@ -179,6 +185,7 @@ class CaptureTest(unittest.TestCase):
         self.folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.folder, True)
         self.site = ThreadingHTTPServer(('127.0.0.1', 0), Site)
+        self.site.page = (HERE / 'testdata/gemini.html').read_text('utf-8')
         self.site.signed_out = False
         threading.Thread(target=self.site.serve_forever, daemon=True).start()
         self.addCleanup(self.site.server_close)
@@ -257,6 +264,10 @@ class CaptureTest(unittest.TestCase):
         self.assertIn('模型選單中沒有「不存在」', self.run_topics('第 1 講'))
         self.assertEqual(self.store.notes, [])
         # 不選模型與工具；接續次數不足時保留警告。
+        self.runner.background(self.runner.diagnose).join(40)
+        text = next(Path(self.folder).glob('診斷_*.txt')).read_text('utf-8')
+        for word in ('全天候貼心協助', '詳盡', '引導式學習', '麥克風'):
+            self.assertIn(word, text)
         steps = self.store.settings['steps'][:1]
         steps[0]['repeat'] = 1
         self.change(model='', thinking='', tool=NO_TOOL, steps=steps)
@@ -264,6 +275,13 @@ class CaptureTest(unittest.TestCase):
         note = self.store.notes[0]
         self.assertTrue(note['summary'].endswith('<p>Hydrogen／思考低／一般</p><p>第 2 單元</p>'), note['summary'])
         self.assertIn('可能還沒講完', note['warnings'][0])
+
+    def test_unconfirmed_tool_pauses(self):
+        """按下後沒有任何變化時，不可用錯誤的模式送出提示。"""
+        page = (HERE / 'testdata/gemini.html').read_text('utf-8').replace("guided = true; $('#chip')", "return close(); $('#chip')")
+        self.site.page = page
+        self.assertIn('無法確認是否已選擇「引導式學習」', self.run_topics('第 1 講'))
+        self.assertEqual(self.store.notes, [])
 
     def test_interrupted_topic_is_redone(self):
         steps = self.store.settings['steps'][:1]
@@ -301,7 +319,9 @@ class CaptureTest(unittest.TestCase):
                 self.browser.open_page(self.store.settings['browser'], 'http://127.0.0.1/')
             self.browser.login.terminate()
             self.browser.login.wait(10)
-            thread.join(5)
+            self.site.signed_out = False
+            thread.join(40)
+        self.assertEqual(len(self.runner.models), 3, self.log)
         self.assertFalse(thread.is_alive())
         self.site.signed_out = False
         time.sleep(1)

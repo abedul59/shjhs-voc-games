@@ -4,6 +4,7 @@ import os
 import queue
 import re
 import socket
+import subprocess
 import sys
 import time
 import tkinter as tk
@@ -12,7 +13,7 @@ from tkinter import filedialog, font, messagebox, simpledialog, ttk
 from tkinter.scrolledtext import ScrolledText
 
 from browser import Browser
-from notes import DEFAULT_CHECK, DEFAULT_FOLLOW, DEFAULT_SELECTORS, EXAMPLE_STEPS, FIELDS, GEMINI_URL, GUIDED, MAX_REPEAT, NO_TOOL, THINKING, Store, UserError, export_notes, preview_parts
+from notes import DEFAULT_CHECK, DEFAULT_FOLLOW, DEFAULT_SELECTORS, EXAMPLE_STEPS, FIELDS, GEMINI_URL, GUIDED, MAX_REPEAT, NO_TOOL, THINKING, VERSION, Store, UserError, export_notes, preview_parts
 from runner import Runner
 
 TITLE = 'Gemini 筆記擷取工具'
@@ -39,7 +40,7 @@ class App:
         self.save_job = None
         self.notes = []
 
-        root.title(TITLE)
+        root.title(f'{TITLE} {VERSION}')
         root.geometry('1080x820')
         root.minsize(820, 600)
         root.protocol('WM_DELETE_WINDOW', self.close)
@@ -121,7 +122,7 @@ class App:
         self._keep_step()
         self.settings.update({
             'subject': self.subject.get(), 'topics': self.topics.get('1.0', 'end-1c'), 'scope': self.scope.get('1.0', 'end-1c'), 'startUrl': self.start_url.get(), 'browser': self.browser_path.get(),
-            'interval': self.interval.get(), 'timeout': self.timeout.get(), 'saveLink': self.save_link.get(), 'tool': self.tool.get(), 'thinking': self.thinking.get() if self.thinking.get() in THINKING else '', 'model': '' if self.model.get() == SAME_MODEL else self.model.get(), 'steps': self.steps, 'library': self.library,
+            'interval': self.interval.get(), 'timeout': self.timeout.get(), 'saveLink': self.save_link.get(), 'strict': self.strict.get(), 'tool': self.tool.get(), 'thinking': self.thinking.get() if self.thinking.get() in THINKING else '', 'model': '' if self.model.get() == SAME_MODEL else self.model.get(), 'steps': self.steps, 'library': self.library,
             'selectors': {key: [line.strip() for line in box.get('1.0', 'end-1c').splitlines() if line.strip()] for key, box in self.selectors.items()},
         })
         try:
@@ -340,7 +341,7 @@ class App:
         ttk.Label(mode, text='工具').grid(row=0, column=0, padx=(0, 6))
         ttk.Combobox(mode, textvariable=self.tool, state='readonly', width=14, values=[GUIDED, NO_TOOL]).grid(row=0, column=1)
         ttk.Label(mode, text='模型').grid(row=0, column=2, padx=(16, 6))
-        self.model_box = ttk.Combobox(mode, textvariable=self.model, values=[SAME_MODEL, *self.settings['models']])
+        self.model_box = ttk.Combobox(mode, textvariable=self.model, values=[SAME_MODEL, *self.settings['modelList']])
         self.model_box.grid(row=0, column=3, sticky='ew')
         self.models_button = ttk.Button(mode, text='讀取模型清單', command=lambda: self.background(self.runner.read_models))
         self.models_button.grid(row=0, column=4, padx=(8, 0))
@@ -353,10 +354,13 @@ class App:
         self.start_button = ttk.Button(row, text='▶ 開始', command=lambda: self.attempt(self.start))
         self.stop_button = ttk.Button(row, text='■ 停止', command=self.runner.stop)
         self.check_button = ttk.Button(row, text='檢查畫面', command=lambda: self.background(self.runner.check))
-        for button in (self.start_button, self.stop_button, self.check_button):
+        self.diagnose_button = ttk.Button(row, text='產生診斷檔', command=lambda: self.background(self.runner.diagnose))
+        for button in (self.start_button, self.stop_button, self.check_button, self.diagnose_button):
             button.pack(side='left', padx=(0, 8))
         self.skip_done = tk.BooleanVar(value=True)
         ttk.Checkbutton(row, text='略過已完成的主題', variable=self.skip_done).pack(side='left', padx=8)
+        self.strict = self._variable(self.settings['strict'], tk.BooleanVar)
+        ttk.Checkbutton(row, text='無法確認模型或工具時暫停', variable=self.strict).pack(side='left')
         self.progress = ttk.Progressbar(tab)
         self.progress.pack(fill='x')
         self.state = tk.StringVar(value='尚未開始')
@@ -393,7 +397,7 @@ class App:
 
     def update_run(self):
         runner = self.runner
-        for button in (self.start_button, self.login_button, self.check_button, self.capture_button, self.whole_button, self.models_button):
+        for button in (self.start_button, self.login_button, self.check_button, self.capture_button, self.whole_button, self.models_button, self.diagnose_button):
             button.state(['disabled' if runner.running else '!disabled'])
         self.stop_button.state(['!disabled' if runner.running else 'disabled'])
         self.progress.configure(maximum=runner.total or 1, value=runner.done)
@@ -415,12 +419,22 @@ class App:
             self.log_box.see('end')
         self.update_run()
         if self.runner.models is not None:
-            self.settings['models'], self.runner.models = self.runner.models, None
-            self.model_box['values'] = [SAME_MODEL, *self.settings['models']]
-            self.save()
+            self.set_models(self.runner.models)
+            self.runner.models = None
         if self.store.notes != self.notes:
             self.refresh_notes()
         self.tick_job = self.root.after(400, self.tick)
+
+    def set_models(self, models):
+        """更新模型清單；先前選的模型已不能使用時，改回沿用。"""
+        self.settings['modelList'] = models
+        self.model_box['values'] = [SAME_MODEL, *models]
+        title = self.model.get().split('（')[0]
+        if title and self.model.get() not in models:
+            self.model.set(next((name for name in models if name.split('（')[0] == title), SAME_MODEL))
+            if self.model.get() == SAME_MODEL:
+                self.messages.put(f'先前選的模型「{title}」不能使用，已改為沿用目前的模型。')
+        self.save()
 
     # ---- 4. 結果 ----
 
@@ -535,7 +549,14 @@ class App:
             box.grid(row=row, column=1, columnspan=2, sticky='nsew', pady=3)
             tab.rowconfigure(row, weight=1)
             self.selectors[key] = box
+        ttk.Button(tab, text='開啟資料夾（筆記與診斷檔）', command=lambda: self.attempt(self.open_folder)).grid(row=13, column=0, sticky='w', pady=(6, 0))
         ttk.Button(tab, text='恢復進階設定的預設值', command=self.reset_advanced).grid(row=13, column=1, columnspan=2, sticky='e', pady=(6, 0))
+
+    def open_folder(self):
+        if sys.platform == 'win32':
+            os.startfile(self.store.folder)
+        else:
+            subprocess.Popen(['xdg-open', self.store.folder])
 
     def pick_browser(self):
         if path := filedialog.askopenfilename(parent=self.root, title='選擇 chrome.exe 或 msedge.exe'):
