@@ -1,0 +1,276 @@
+"""python -m unittest；瀏覽器測試使用模擬的 Gemini 網頁，可用 TEST_BROWSER 指定瀏覽器。"""
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import tkinter as tk
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+import app
+from browser import Browser, find_browser
+from notes import FIELDS, Store, UserError, export_notes, fill_prompt, new_note, parse_quiz, parse_topics, preview_parts
+from runner import Runner
+
+HERE = Path(__file__).parent
+GOOD = '[{"question_text":"題","opt_a":"甲","opt_b":"乙","answer":"(b)",}]'
+
+
+class NotesTest(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder, True)
+
+    def test_quiz(self):
+        self.assertEqual(parse_quiz([GOOD], '')[0]['answer'], 'B')
+        self.assertEqual(len(parse_quiz([], f'以下是題目：{GOOD}。')), 1)
+        for bad in ('沒有題目', '[]', '[1]', '[{"question', '[{"question_text":"題","answer":"A"}]', '[{"question_text":"題","opt_a":"甲","opt_b":"乙","answer":"C"}]'):
+            with self.subTest(bad), self.assertRaises(UserError):
+                parse_quiz([bad], bad)
+
+    def test_topics_and_prompt(self):
+        topics = parse_topics('# 註解\r\n第 1 講｜重點\r\n\r\n第 2 講 | 甲｜乙\n第 3 講')
+        self.assertEqual(topics, [('第 1 講', '重點'), ('第 2 講', '甲｜乙'), ('第 3 講', '')])
+        self.assertEqual(fill_prompt('{{科目}}\n\n{{補充}}\n\n{{主題}}', '民法', topics[2]), '民法\n\n第 3 講')
+        for bad in ('甲\n甲', '｜補充'):
+            with self.assertRaises(UserError):
+                parse_topics(bad)
+
+    def test_store(self):
+        store = Store(self.folder)
+        for summary in ('舊', '新'):
+            store.save_note({**new_note('民法', '第 1 講'), 'summary': summary})
+        settings = store.settings
+        settings['subject'] = '尚未填完'
+        store.save_draft(settings)
+        store = Store(self.folder)
+        self.assertEqual([note['summary'] for note in store.notes], ['新'])
+        self.assertEqual(store.settings['subject'], '尚未填完')
+        store.delete_notes({store.notes[0]['id']})
+        self.assertEqual(store.notes, [])
+
+    def test_only_gemini(self):
+        store = Store(self.folder)
+        for address in ('http://gemini.google.com/app', 'https://gemini.google.com.example.com/', 'https://example.com/', 'https://a@gemini.google.com/'):
+            settings = store.settings
+            settings['startUrl'] = address
+            store.save_draft(settings)
+            with self.subTest(address), self.assertRaises(UserError):
+                store.checked_settings()
+
+    def test_export_rejects_mixed_subjects(self):
+        for notes in ([], [new_note('民法', '一'), new_note('刑法', '一')]):
+            with self.assertRaises(UserError):
+                export_notes(notes)
+
+    def test_preview(self):
+        text = ''.join(part for part, _ in preview_parts('<h2>標題</h2><p>內<b>容</b></p><ol><li><p>甲</p><ul><li>子</li></ul></li><li>乙</li></ol><table><tr><td>一</td><td><p>二</p></td></tr></table>'))
+        self.assertEqual(text, '標題\n內容\n1. 甲\n　• 子\n2. 乙\n一　│　二\n')
+
+
+class AppTest(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder, True)
+
+    def open(self):
+        store = Store(self.folder)
+        root = tk.Tk()
+        window = app.App(root, store, Runner(store, Browser(Path(self.folder) / 'browser')))
+        root.update()
+        return window
+
+    def test_prompts_are_remembered(self):
+        window = self.open()
+        window.subject.set('民法')
+        window.topics.insert('1.0', '第 1 講')
+        window.prompt.delete('1.0', 'end')
+        window.prompt.insert('1.0', '我的提示詞\n第二行')
+        window.add_step()
+        window.step_name.set('第四步')
+        window.step_field.set(FIELDS['personal_notes'])
+        window.prompt.insert('1.0', '新步驟內容')
+        window.move_step(-1)
+        with mock.patch.object(app.simpledialog, 'askstring', return_value='物權用'):
+            window.save_library()
+        # 編輯後不需要按儲存，稍候即自動暫存。
+        window.prompt.insert('end', '（修改）')
+        for _ in range(15):
+            time.sleep(0.1)
+            window.root.update()
+        saved = Store(self.folder).settings
+        self.assertEqual([step['name'] for step in saved['steps']], ['講義', '簡介', '第四步', '隨堂測驗'])
+        self.assertEqual(saved['steps'][0]['prompt'], '我的提示詞\n第二行')
+        self.assertEqual((saved['steps'][2]['prompt'], saved['steps'][2]['field']), ('新步驟內容（修改）', 'personal_notes'))
+        window.close()
+
+        window = self.open()
+        self.assertEqual((window.subject.get(), window.topics.get('1.0', 'end-1c'), window.prompt.get('1.0', 'end-1c')), ('民法', '第 1 講', '我的提示詞\n第二行'))
+        with mock.patch.object(app.messagebox, 'askyesno', return_value=True):
+            window.load_example()
+            self.assertNotIn('我的提示詞', window.prompt.get('1.0', 'end'))
+            window.library_name.set('物權用')
+            window.load_library()
+            self.assertEqual(window.prompt.get('1.0', 'end-1c'), '我的提示詞\n第二行')
+            self.assertEqual(window.steps[2]['prompt'], '新步驟內容')
+            for _ in range(5):
+                window.remove_step()
+            self.assertEqual([step['prompt'] for step in window.steps], [''])
+            window.library_name.set('物權用')
+            window.delete_library()
+        self.assertEqual(Store(self.folder).settings['library'], {})
+        with mock.patch.object(app.messagebox, 'showwarning') as warning:
+            window.attempt(window.start)
+            self.assertIn('沒有填寫提示詞', warning.call_args[0][1])
+        window.close()
+
+    def test_results(self):
+        store = Store(self.folder)
+        for topic in ('一', '二'):
+            store.save_note({**new_note('民法', topic), 'summary': f'<h2>標題{topic}</h2>'})
+        window = self.open()
+        self.assertEqual(len(window.tree.get_children()), 2)
+        path = Path(self.folder) / 'out.json'
+        window.tree.selection_set(window.tree.get_children()[1])
+        window.root.update()
+        self.assertIn('標題二', window.preview.get('1.0', 'end'))
+        with mock.patch.object(app.filedialog, 'asksaveasfilename', return_value=str(path)), mock.patch.object(app.messagebox, 'showinfo'):
+            window.export()
+        self.assertEqual([row['topic'] for row in json.loads(path.read_text('utf-8'))['course_notes']], ['二'])
+        with mock.patch.object(app.messagebox, 'askyesno', return_value=True):
+            window.delete_notes()
+        self.assertEqual([note['topic'] for note in window.store.notes], ['一'])
+        window.close()
+
+
+class Site(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = (HERE / 'testdata/gemini.html').read_bytes()
+        if self.server.signed_out:
+            body = '<meta charset="utf-8"><a href="https://accounts.google.com/ServiceLogin">登入</a>'.encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/html; charset=utf-8')
+        # 與 Gemini 相同，禁止直接指定 innerHTML。
+        self.send_header('Content-Security-Policy', "require-trusted-types-for 'script'; script-src 'nonce-t'")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_):
+        pass
+
+
+class CaptureTest(unittest.TestCase):
+    def setUp(self):
+        try:
+            path = find_browser(os.environ.get('TEST_BROWSER', ''))
+        except UserError as error:
+            self.skipTest(str(error))
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder, True)
+        self.site = ThreadingHTTPServer(('127.0.0.1', 0), Site)
+        self.site.signed_out = False
+        threading.Thread(target=self.site.serve_forever, daemon=True).start()
+        self.addCleanup(self.site.server_close)
+        self.addCleanup(self.site.shutdown)
+        self.store = Store(self.folder, allowed=lambda _: True)
+        settings = self.store.settings
+        settings.update(subject='民法物權', startUrl=f'http://127.0.0.1:{self.site.server_port}/app', browser=path)
+        self.store.save_draft(settings)
+        self.browser = Browser(Path(self.folder) / 'browser', ['--headless=new', '--no-sandbox'])
+        self.addCleanup(self.browser.close)
+        self.log = []
+        self.runner = Runner(self.store, self.browser, self.log.append)
+        self.runner.poll, self.runner.settle, self.runner.no_answer = 0.1, 0.7, 3
+        self.runner.gap = lambda _: 0
+
+    def start(self, topics):
+        settings = self.store.settings
+        settings['topics'] = topics
+        self.store.save_draft(settings)
+        return self.runner.background(self.runner.process, *self.runner.prepare(True))
+
+    def run_topics(self, topics):
+        thread = self.start(topics)
+        thread.join(45)
+        self.assertFalse(thread.is_alive())
+        return '\n'.join(self.log)
+
+    def test_capture_and_export(self):
+        log = self.run_topics('第 1 講 登記｜重點\n第 2 講 壞掉')
+        notes = self.store.notes
+        self.assertEqual(len(notes), 2, log)
+        self.assertTrue(notes[0]['summary'].startswith(
+            '<h2>核心概念</h2><p>第 758 條 <b>登記生效</b> &lt;b&gt;不是標籤&lt;/b&gt; <a href="https://law.moj.gov.tw/">民法</a></p>'
+            '<table><thead><tr><td>學說</td><td>內容</td></tr></thead><tbody><tr><td>甲說</td><td>肯定</td></tr></tbody></table>'
+            '<ul><li><p>要件一</p></li></ul><code>a+b</code><p>提示長度 '), notes[0]['summary'])
+        self.assertEqual((notes[0]['introduction'], len(notes[0]['quiz_questions']), notes[0]['warnings']), ('這是簡介。', 2, []))
+        self.assertTrue(notes[1]['summary'] and notes[1]['warnings'] and not notes[1]['quiz_questions'])
+
+        with self.assertRaisesRegex(UserError, '都已完成'):
+            self.runner.prepare(True)
+        self.runner.background(self.runner.capture_current, '第 1 講 登記', 'personal_notes').join(20)
+        notes = self.store.notes
+        self.assertEqual((len(notes), len(notes[0]['personal_notes'])), (2, 1))
+
+        root = HERE.parent.parent
+        if not (root / 'node_modules/papaparse').exists():
+            self.skipTest('未安裝網站套件，略過匯入檢查')
+        script = """import { parseCustomNotes } from './utils/customNoteImport.js';
+            let text = ''; for await (const part of process.stdin) text += part;
+            console.log(JSON.stringify(parseCustomNotes('notes.json', text)));"""
+        result = subprocess.run(['node', '--input-type=module', '-e', script], cwd=root, input=export_notes(notes), capture_output=True, encoding='utf-8', check=True)
+        parsed = json.loads(result.stdout)
+        first = parsed['notes'][0]
+        self.assertEqual((len(parsed['notes']), parsed['warnings'], first['topic'], len(first['quiz_questions'])), (2, [], '第 1 講 登記', 2))
+        self.assertIn('<table><thead><tr><td>學說</td>', first['summary'])
+        self.assertIn('/app/chat', first['associated_urls'])
+
+    def test_pause_on_limit(self):
+        log = self.run_topics('第 1 講\n達到上限\n第 3 講')
+        self.assertEqual(len(self.store.notes), 1)
+        self.assertRegex(log, '已暫停.*用量上限')
+
+    def test_login_is_a_plain_window(self):
+        """登入視窗不可開啟自動操作；登入狀態要保留到自動操作的視窗。"""
+        self.site.signed_out = True
+        self.assertIn('尚未登入', self.run_topics('第 1 講'))
+        commands, popen = [], subprocess.Popen
+        with mock.patch('browser.subprocess.Popen', side_effect=lambda command, **options: commands.append(command) or popen(command, **options)):
+            thread = self.runner.background(self.runner.login)
+            for _ in range(100):
+                if self.browser.login_open():
+                    break
+                time.sleep(0.1)
+            time.sleep(1)
+            self.assertFalse([option for option in commands[0] if 'remote-debugging' in option])
+            self.assertEqual(self.browser.port(), 0)
+            with self.assertRaisesRegex(UserError, '其他動作'):
+                self.runner.background(self.runner.check)
+            with self.assertRaisesRegex(UserError, '登入視窗還開著'):
+                self.browser.open_page(self.store.settings['browser'], 'http://127.0.0.1/')
+            self.browser.login.terminate()
+            self.browser.login.wait(10)
+            thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.site.signed_out = False
+        time.sleep(1)
+        self.assertIn('全部完成', self.run_topics('第 1 講'))
+
+    def test_stop_and_closed_window(self):
+        thread = self.start('第 1 講')
+        time.sleep(3)
+        self.runner.stop()
+        thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(self.store.notes, [])
+        self.browser.close()
+        self.assertIn('全部完成', self.run_topics('第 1 講'))
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1,0 +1,302 @@
+"""設定、筆記保存、測驗解析與匯出；不涉及畫面與瀏覽器。"""
+import copy
+import html
+import json
+import os
+import re
+import threading
+import uuid
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import urlsplit
+
+GEMINI_URL = 'https://gemini.google.com/app'
+FIELDS = {'summary': '摘要（講義）', 'introduction': '簡介', 'transcript': '逐字稿／補充', 'personal_notes': '個人筆記', 'quiz': '隨堂測驗'}
+
+DEFAULT_SELECTORS = {
+    'editor': ['rich-textarea .ql-editor[contenteditable="true"]', '[data-test-id="prompt-input"][contenteditable="true"]',
+               '.ql-editor[contenteditable="true"]', 'div[role="textbox"][contenteditable="true"]'],
+    'send': ['button.send-button:not(.stop)', '[data-test-id="send-button-container"] button', 'button[aria-label="傳送訊息"]',
+             'button[aria-label="提交"]', 'button[aria-label="Send message"]', 'button[aria-label="Submit"]'],
+    'stop': ['button.send-button.stop', 'button[aria-label*="停止回覆"]', 'button[aria-label*="停止生成"]',
+             'button[aria-label*="停止產生"]', 'button[aria-label*="Stop response"]', 'button[aria-label*="Stop generating"]'],
+    'response': ['model-response', '[data-test-id="model-response"]', '.model-response-text'],
+    'content': ['message-content .markdown', 'message-content', '.model-response-text .markdown', '.markdown'],
+}
+
+EXAMPLE_STEPS = [
+    {'name': '講義', 'field': 'summary', 'enabled': True, 'prompt': (
+        '你是臺灣司法官與律師考試的教學老師。請以繁體中文撰寫「{{科目}}」科目中「{{主題}}」的完整講義。\n\n{{補充}}\n\n'
+        '請依序包含：\n1. 核心概念與體系位置\n2. 相關條文（寫出法規名稱與條號，說明要件與效果）\n3. 學說與實務見解的爭點，以表格比較\n'
+        '4. 重要實務見解\n5. 考試答題架構與常見錯誤\n6. 一個案例與解析\n\n'
+        '條號、判決字號或年度不確定時，請標示「待查證」，不要自行編造。直接從講義內容開始，不要加入開場白與結尾提問。')},
+    {'name': '簡介', 'field': 'introduction', 'enabled': True, 'prompt':
+        '請以 80 字以內的一段純文字，寫出上述「{{主題}}」講義的簡介。只輸出簡介本身，不要標題或格式。'},
+    {'name': '隨堂測驗', 'field': 'quiz', 'enabled': True, 'prompt': (
+        '請依上述「{{主題}}」講義設計 5 題單選題，每題四個選項、只有一個正確答案，並說明每個選項正確或錯誤的理由。\n\n'
+        '只輸出一個 JSON 程式碼區塊，內容為陣列，每一題使用以下欄位：\n'
+        '[{"question_text":"題目","opt_a":"選項A","opt_b":"選項B","opt_c":"選項C","opt_d":"選項D","answer":"A",'
+        '"exp_a_text":"A 的理由","exp_b_text":"B 的理由","exp_c_text":"C 的理由","exp_d_text":"D 的理由"}]\n\n'
+        '文字內請使用「」，不要使用英文雙引號。')},
+]
+
+
+class UserError(Exception):
+    """可以直接顯示給使用者的錯誤。"""
+
+
+def default_settings():
+    return copy.deepcopy({
+        'subject': '', 'topics': '', 'startUrl': GEMINI_URL, 'browser': '', 'interval': 20, 'timeout': 8, 'saveLink': True,
+        'steps': EXAMPLE_STEPS, 'library': {}, 'selectors': DEFAULT_SELECTORS,
+    })
+
+
+def is_gemini(address):
+    try:
+        parts = urlsplit(address)
+        return parts.scheme == 'https' and parts.netloc == 'gemini.google.com'
+    except ValueError:
+        return False
+
+
+def parse_topics(text):
+    """每行一個主題，可用「｜」加入補充；空行與 # 開頭略過。"""
+    topics, seen = [], set()
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith('#'):
+            continue
+        title, _, extra = line.replace('|', '｜', 1).partition('｜')
+        title = title.strip()
+        if not title:
+            raise UserError(f'「{line}」沒有主題名稱')
+        if title in seen:
+            raise UserError(f'主題「{title}」重複')
+        seen.add(title)
+        topics.append((title, extra.strip()))
+    return topics
+
+
+def fill_prompt(prompt, subject, topic):
+    values = {'科目': subject, '主題': topic[0], '補充': topic[1]}
+    text = re.sub(r'\{\{(科目|主題|補充)\}\}', lambda match: values[match[1]], prompt)
+    return re.sub(r'\n{3,}', '\n\n', text).strip()
+
+
+# ---- 測驗題 ----
+
+QUESTION_KEYS = {
+    'exam_year': '年份', 'question_text': '題目', 'opt_a': '選項A', 'opt_b': '選項B', 'opt_c': '選項C', 'opt_d': '選項D', 'answer': '正確答案',
+    'exp_a_text': '詳解A文字', 'exp_b_text': '詳解B文字', 'exp_c_text': '詳解C文字', 'exp_d_text': '詳解D文字',
+}
+
+
+def parse_quiz(code, text):
+    """從回答中找出題目的 JSON 陣列；優先使用程式碼區塊。"""
+    broken = False
+    for source in [*code, text]:
+        start, end = source.find('['), source.rfind(']')
+        if start < 0 or end < start:
+            continue
+        raw = source[start:end + 1]
+        for candidate in (raw, re.sub(r',(\s*[}\]])', r'\1', raw)):
+            try:
+                rows = json.loads(candidate, strict=False)
+            except ValueError:
+                continue
+            if isinstance(rows, list) and all(isinstance(row, dict) for row in rows):
+                return read_questions(rows)
+        broken = True
+    raise UserError('測驗題的 JSON 格式不正確' if broken else '回答中找不到測驗題的 JSON')
+
+
+def read_questions(rows):
+    if not rows:
+        raise UserError('回答中沒有測驗題')
+    questions = []
+    for number, row in enumerate(rows, 1):
+        question = {}
+        for key, name in QUESTION_KEYS.items():
+            value = row.get(key, row.get(name))
+            question[key] = '' if value is None else str(value).strip()
+        question['answer'] = question['answer'].strip('()（）.． ').upper()
+        if not (question['question_text'] and question['opt_a'] and question['opt_b']):
+            raise UserError(f'第 {number} 題缺少題目或選項')
+        answer = question['answer']
+        if answer not in ('A', 'B', 'C', 'D') or not question[f'opt_{answer.lower()}']:
+            raise UserError(f'第 {number} 題的答案「{answer}」不是有效選項')
+        questions.append(question)
+    return questions
+
+
+# ---- 保存 ----
+
+def new_note(subject, topic):
+    return {'id': uuid.uuid4().hex, 'subject': subject, 'topic': topic, 'introduction': '', 'summary': '', 'transcript': '',
+            'personal_notes': [], 'quiz_questions': [], 'url': '', 'warnings': []}
+
+
+class Store:
+    """設定與結果保存在本機；每次變更立即寫入，關閉程式也不會遺失。"""
+
+    def __init__(self, folder, allowed=is_gemini):
+        self.folder = Path(folder)
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self.allowed = allowed
+        self.lock = threading.RLock()
+        self._settings = default_settings()
+        saved = self._read('settings.json', {})
+        self._settings.update({key: saved[key] for key in self._settings if saved.get(key) is not None})
+        self._notes = [{**new_note('', ''), **{key: value for key, value in note.items() if value is not None}} for note in self._read('notes.json', [])]
+
+    def _read(self, name, fallback):
+        path = self.folder / name
+        try:
+            data = json.loads(path.read_text('utf-8'))
+        except FileNotFoundError:
+            return fallback
+        except ValueError as error:
+            raise UserError(f'無法讀取 {path}：檔案內容不正確') from error
+        return fallback if data is None else data
+
+    def _write(self, name, value):
+        path = self.folder / name
+        temporary = path.with_suffix('.tmp')
+        temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2), 'utf-8')
+        os.replace(temporary, path)
+
+    @property
+    def settings(self):
+        with self.lock:
+            return copy.deepcopy(self._settings)
+
+    def save_draft(self, settings):
+        """自動暫存：內容尚未填完也照樣保存。"""
+        with self.lock:
+            if settings != self._settings:
+                self._write('settings.json', settings)
+                self._settings = copy.deepcopy(settings)
+
+    def checked_settings(self):
+        """執行前檢查；回傳可直接使用的設定。"""
+        settings = self.settings
+        settings['subject'] = settings['subject'].strip()
+        settings['startUrl'] = settings['startUrl'].strip() or GEMINI_URL
+        if not self.allowed(settings['startUrl']):
+            raise UserError('Gemini 網址必須以 https://gemini.google.com/ 開頭')
+        for key, low, high, name in (('interval', 10, 600, '送出間隔'), ('timeout', 1, 30, '等待上限')):
+            try:
+                settings[key] = min(max(int(settings[key]), low), high)
+            except (TypeError, ValueError):
+                raise UserError(f'「{name}」必須是整數') from None
+        for key, default in DEFAULT_SELECTORS.items():
+            settings['selectors'][key] = settings['selectors'].get(key) or list(default)
+        return settings
+
+    @property
+    def notes(self):
+        with self.lock:
+            return copy.deepcopy(self._notes)
+
+    def save_note(self, note):
+        """以科目與主題辨識；重新產生時取代舊的結果。"""
+        with self.lock:
+            notes, note = list(self._notes), copy.deepcopy(note)
+            for index, old in enumerate(notes):
+                if (old['subject'], old['topic']) == (note['subject'], note['topic']):
+                    note['id'] = old['id']
+                    notes[index] = note
+                    break
+            else:
+                notes.append(note)
+            self._write('notes.json', notes)
+            self._notes = notes
+
+    def delete_notes(self, ids):
+        with self.lock:
+            notes = [note for note in self._notes if note['id'] not in ids]
+            self._write('notes.json', notes)
+            self._notes = notes
+
+    def find(self, subject, topic):
+        return next((note for note in self.notes if (note['subject'], note['topic']) == (subject, topic)), None)
+
+
+def export_notes(notes, save_link=True):
+    """產生「個人讀書筆記專區」可直接匯入的 JSON 文字。"""
+    if not notes:
+        raise UserError('請先選取要匯出的筆記')
+    if len({note['subject'] for note in notes}) > 1:
+        raise UserError('一次只能匯出同一個科目')
+    rows = []
+    for note in notes:
+        row = {key: note[key] for key in ('subject', 'topic', 'introduction', 'summary', 'transcript', 'personal_notes', 'quiz_questions')}
+        address = html.escape(note['url'])
+        row['associated_urls'] = f'<p>Gemini 對話：<a href="{address}">{address}</a></p>' if save_link and address else ''
+        rows.append(row)
+    return json.dumps({'course_notes': rows}, ensure_ascii=False, indent=2)
+
+
+# ---- 預覽 ----
+
+class _Preview(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.parts, self.tags, self.lists, self.row = [], [], [], None
+
+    def _break(self):
+        if self.parts and not self.parts[-1][0].endswith('\n'):
+            self.parts.append(('\n', ''))
+
+    def handle_starttag(self, tag, attrs):
+        if tag == 'br':
+            self.parts.append(('\n', ''))
+            return
+        if tag == 'hr':
+            self._break()
+            self.parts.append(('────────\n', ''))
+            return
+        if tag in ('p', 'pre', 'blockquote', 'tr', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6') and not (tag == 'p' and self.tags and self.tags[-1] in ('li', 'td', 'th')):
+            self._break()
+        if tag in ('ul', 'ol'):
+            self.lists.append(0 if tag == 'ol' else None)
+        elif tag == 'li':
+            mark = '• '
+            if self.lists and self.lists[-1] is not None:
+                self.lists[-1] += 1
+                mark = f'{self.lists[-1]}. '
+            self.parts.append(('　' * max(len(self.lists) - 1, 0) + mark, ''))
+        elif tag == 'tr':
+            self.row = 0
+        elif tag in ('td', 'th'):
+            if self.row:
+                self.parts.append(('　│　', ''))
+            self.row = (self.row or 0) + 1
+        self.tags.append(tag)
+
+    def handle_endtag(self, tag):
+        if tag not in self.tags:
+            return
+        while self.tags.pop() != tag:
+            pass
+        if tag in ('ul', 'ol') and self.lists:
+            self.lists.pop()
+        if tag in ('p', 'pre', 'blockquote', 'tr', 'li', 'ul', 'ol', 'table') or re.fullmatch('h[1-6]', tag):
+            if not (tag == 'p' and self.tags and self.tags[-1] in ('li', 'td', 'th')):
+                self._break()
+
+    def handle_data(self, data):
+        if any(re.fullmatch('h[1-6]', tag) for tag in self.tags):
+            style = 'heading'
+        else:
+            style = 'bold' if {'b', 'strong', 'th'} & set(self.tags) else ''
+        self.parts.append((data, style))
+
+
+def preview_parts(source):
+    """把 HTML 轉成 [(文字, 樣式)]，供 Tkinter 顯示。"""
+    parser = _Preview()
+    parser.feed(source)
+    parser.close()
+    return parser.parts

@@ -1,0 +1,547 @@
+"""Gemini 筆記擷取工具（Tkinter 視窗）。"""
+import copy
+import os
+import queue
+import re
+import socket
+import sys
+import time
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, font, messagebox, simpledialog, ttk
+from tkinter.scrolledtext import ScrolledText
+
+from browser import Browser
+from notes import DEFAULT_SELECTORS, EXAMPLE_STEPS, FIELDS, GEMINI_URL, Store, UserError, export_notes, preview_parts
+from runner import Runner
+
+TITLE = 'Gemini 筆記擷取工具'
+SELECTOR_NAMES = {'editor': '輸入框', 'send': '送出按鈕', 'stop': '停止按鈕', 'response': '回答', 'content': '回答內容'}
+
+
+def data_folder():
+    base = os.environ.get('LOCALAPPDATA') or Path.home() / '.cache'
+    return Path(base) / 'GeminiNoteCapture'
+
+
+class App:
+    def __init__(self, root, store, runner):
+        self.root, self.store, self.runner = root, store, runner
+        self.messages = queue.Queue()
+        runner.log = self.messages.put
+        self.settings = store.settings
+        self.steps = self.settings['steps']
+        self.library = self.settings['library']
+        self.step_index = None
+        self.loading = True
+        self.save_job = None
+        self.notes = []
+
+        root.title(TITLE)
+        root.geometry('1060x760')
+        root.minsize(820, 600)
+        root.protocol('WM_DELETE_WINDOW', self.close)
+        self._style()
+        self.tabs = ttk.Notebook(root)
+        self.tabs.pack(fill='both', expand=True, padx=10, pady=(10, 0))
+        self.status = tk.StringVar(value='設定會自動暫存，下次開啟時恢復。')
+        ttk.Label(root, textvariable=self.status, padding=(12, 6)).pack(fill='x')
+        self._topic_tab()
+        self._prompt_tab()
+        self._run_tab()
+        self._result_tab()
+        self._advanced_tab()
+        self._show_steps(0)
+        self.loading = False
+        self.refresh_notes()
+        self.tick()
+
+    # ---- 共用 ----
+
+    def _style(self):
+        family = 'Microsoft JhengHei UI' if 'Microsoft JhengHei UI' in font.families() else font.nametofont('TkDefaultFont').actual('family')
+        for name in ('TkDefaultFont', 'TkTextFont', 'TkHeadingFont', 'TkMenuFont'):
+            font.nametofont(name).configure(family=family, size=11)
+        self.family = family
+        style = ttk.Style()
+        if 'vista' not in style.theme_names():
+            style.theme_use('clam')
+        style.configure('TButton', padding=(10, 5))
+        style.configure('TNotebook.Tab', padding=(14, 6))
+        style.configure('Hint.TLabel', foreground='#5b6876')
+        style.configure('Treeview', rowheight=font.nametofont('TkDefaultFont').metrics('linespace') + 10)
+
+    def _tab(self, title):
+        frame = ttk.Frame(self.tabs, padding=14)
+        self.tabs.add(frame, text=title)
+        return frame
+
+    def _text(self, parent, height, value=''):
+        """可復原的多行輸入；內容改變時自動暫存。"""
+        text = ScrolledText(parent, height=height, wrap='word', undo=True, maxundo=-1, font=(self.family, 11), padx=8, pady=6)
+        self._set_text(text, value)
+
+        def changed(_event):
+            if text.edit_modified():
+                text.edit_modified(False)
+                self.changed()
+        text.bind('<<Modified>>', changed)
+        menu = tk.Menu(text, tearoff=False)
+        for label, event in (('復原', '<<Undo>>'), ('取消復原', '<<Redo>>'), ('剪下', '<<Cut>>'), ('複製', '<<Copy>>'), ('貼上', '<<Paste>>'), ('全選', '<<SelectAll>>')):
+            menu.add_command(label=label, command=lambda event=event: text.event_generate(event))
+        text.bind('<Button-3>', lambda event: (text.focus_set(), menu.tk_popup(event.x_root, event.y_root)))
+        return text
+
+    @staticmethod
+    def _set_text(widget, value):
+        widget.delete('1.0', 'end')
+        widget.insert('1.0', value)
+        widget.edit_reset()
+        widget.edit_modified(False)
+
+    def _variable(self, value, kind=tk.StringVar):
+        variable = kind(value=value)
+        variable.trace_add('write', lambda *_: self.changed())
+        return variable
+
+    def changed(self):
+        """停止輸入 0.8 秒後暫存。"""
+        if self.loading:
+            return
+        if self.save_job:
+            self.root.after_cancel(self.save_job)
+        self.save_job = self.root.after(800, self.save)
+
+    def save(self):
+        if self.save_job:
+            self.root.after_cancel(self.save_job)
+            self.save_job = None
+        self._keep_step()
+        self.settings.update({
+            'subject': self.subject.get(), 'topics': self.topics.get('1.0', 'end-1c'), 'startUrl': self.start_url.get(), 'browser': self.browser_path.get(),
+            'interval': self.interval.get(), 'timeout': self.timeout.get(), 'saveLink': self.save_link.get(), 'steps': self.steps, 'library': self.library,
+            'selectors': {key: [line.strip() for line in box.get('1.0', 'end-1c').splitlines() if line.strip()] for key, box in self.selectors.items()},
+        })
+        try:
+            self.store.save_draft(self.settings)
+            self.status.set(f'已自動暫存（{time.strftime("%H:%M:%S")}）')
+            return True
+        except OSError as error:
+            self.status.set(f'⚠ 無法暫存：{error}')
+            return False
+
+    def attempt(self, action, *args):
+        """執行按鈕動作，錯誤以對話框顯示。"""
+        try:
+            return action(*args)
+        except (UserError, OSError) as error:
+            messagebox.showwarning(TITLE, str(error), parent=self.root)
+
+    # ---- 1. 主題 ----
+
+    def _topic_tab(self):
+        tab = self._tab('1 科目與主題')
+        ttk.Label(tab, text='科目').pack(anchor='w')
+        self.subject = self._variable(self.settings['subject'])
+        ttk.Entry(tab, textvariable=self.subject).pack(fill='x', pady=(4, 14))
+        ttk.Label(tab, text='主題清單').pack(anchor='w')
+        ttk.Label(tab, style='Hint.TLabel', text='每行一個主題，會成為筆記標題。需要補充時在後面加「｜」，例如：第 1 講 物權行為｜請著重無因性').pack(anchor='w', pady=(2, 4))
+        self.topics = self._text(tab, 10, self.settings['topics'])
+        self.topics.pack(fill='both', expand=True)
+
+    # ---- 2. 提示詞 ----
+
+    def _prompt_tab(self):
+        tab = self._tab('2 提示詞')
+        tab.columnconfigure(1, weight=1)
+        tab.rowconfigure(2, weight=1)
+
+        library = ttk.LabelFrame(tab, text='我的提示詞組', padding=10)
+        library.grid(row=0, column=0, columnspan=2, sticky='ew', pady=(0, 10))
+        library.columnconfigure(0, weight=1)
+        self.library_name = tk.StringVar()
+        self.library_box = ttk.Combobox(library, textvariable=self.library_name, state='readonly', values=sorted(self.library))
+        self.library_box.grid(row=0, column=0, sticky='ew', padx=(0, 8))
+        for column, (label, action) in enumerate((('載入', self.load_library), ('另存為…', self.save_library), ('更新', self.update_library), ('刪除', self.delete_library), ('載入範例', self.load_example)), 1):
+            ttk.Button(library, text=label, command=action).grid(row=0, column=column, padx=2)
+
+        ttk.Label(tab, style='Hint.TLabel', text='每個主題會開一個新對話，由上到下送出。可使用 {{科目}}、{{主題}}、{{補充}}。').grid(row=1, column=0, columnspan=2, sticky='w', pady=(0, 6))
+
+        left = ttk.Frame(tab)
+        left.grid(row=2, column=0, sticky='ns', padx=(0, 12))
+        self.step_list = tk.Listbox(left, width=20, exportselection=False, font=(self.family, 11), activestyle='none')
+        self.step_list.pack(fill='both', expand=True)
+        self.step_list.bind('<<ListboxSelect>>', self._select_step)
+        buttons = ttk.Frame(left)
+        buttons.pack(fill='x', pady=(6, 0))
+        for index, (label, action) in enumerate((('新增', self.add_step), ('刪除', self.remove_step), ('上移', lambda: self.move_step(-1)), ('下移', lambda: self.move_step(1)))):
+            ttk.Button(buttons, text=label, command=action, width=6).grid(row=index // 2, column=index % 2, padx=2, pady=2)
+
+        self.editor = ttk.Frame(tab)
+        self.editor.grid(row=2, column=1, sticky='nsew')
+        self.editor.columnconfigure((0, 1), weight=1)
+        self.editor.rowconfigure(4, weight=1)
+        ttk.Label(self.editor, text='步驟名稱').grid(row=0, column=0, sticky='w')
+        ttk.Label(self.editor, text='存放位置').grid(row=0, column=1, sticky='w', padx=(10, 0))
+        self.step_name = self._variable('')
+        self.step_name.trace_add('write', lambda *_: self._rename_step())
+        ttk.Entry(self.editor, textvariable=self.step_name).grid(row=1, column=0, sticky='ew', pady=(2, 8))
+        self.step_field = self._variable('')
+        ttk.Combobox(self.editor, textvariable=self.step_field, state='readonly', values=list(FIELDS.values())).grid(row=1, column=1, sticky='ew', padx=(10, 0), pady=(2, 8))
+        self.step_enabled = self._variable(True, tk.BooleanVar)
+        self.step_enabled.trace_add('write', lambda *_: self._rename_step())
+        ttk.Checkbutton(self.editor, text='使用這個步驟', variable=self.step_enabled).grid(row=2, column=0, sticky='w')
+        ttk.Button(self.editor, text='清空提示詞', command=lambda: self.prompt.delete('1.0', 'end')).grid(row=2, column=1, sticky='e')
+        ttk.Label(self.editor, text='提示詞').grid(row=3, column=0, sticky='w', pady=(6, 2))
+        self.prompt = self._text(self.editor, 12)
+        self.prompt.grid(row=4, column=0, columnspan=2, sticky='nsew')
+
+    def _label(self, step):
+        return ('✓ ' if step['enabled'] else '　 ') + (step['name'] or '（未命名）')
+
+    def _show_steps(self, index):
+        """重畫步驟清單，並把指定步驟放入編輯區。"""
+        if not self.steps:  # 至少保留一個空白步驟，輸入的內容才有地方存放
+            self.steps.append({'name': '步驟 1', 'field': 'summary', 'enabled': True, 'prompt': ''})
+        self.step_list.delete(0, 'end')
+        for step in self.steps:
+            self.step_list.insert('end', self._label(step))
+        self.step_index = min(index, len(self.steps) - 1)
+        loading, self.loading = self.loading, True
+        step = self.steps[self.step_index]
+        current, self.step_index = self.step_index, None  # 填入期間不可回寫
+        self.step_name.set(step['name'])
+        self.step_field.set(FIELDS[step['field']])
+        self.step_enabled.set(step['enabled'])
+        self._set_text(self.prompt, step['prompt'])
+        self.step_index, self.loading = current, loading
+        self.step_list.selection_set(current)
+        self.step_list.see(current)
+        self.changed()
+
+    def _keep_step(self):
+        if self.step_index is not None:
+            field = next(key for key, name in FIELDS.items() if name == self.step_field.get())
+            self.steps[self.step_index] = {'name': self.step_name.get().strip(), 'field': field, 'enabled': self.step_enabled.get(), 'prompt': self.prompt.get('1.0', 'end-1c')}
+
+    def _rename_step(self):
+        if self.step_index is not None:
+            self._keep_step()
+            self.step_list.delete(self.step_index)
+            self.step_list.insert(self.step_index, self._label(self.steps[self.step_index]))
+            self.step_list.selection_set(self.step_index)
+
+    def _select_step(self, _event):
+        chosen = self.step_list.curselection()
+        if chosen and chosen[0] != self.step_index:
+            self._keep_step()
+            self._show_steps(chosen[0])
+
+    def add_step(self):
+        self._keep_step()
+        self.steps.append({'name': f'步驟 {len(self.steps) + 1}', 'field': 'summary', 'enabled': True, 'prompt': ''})
+        self._show_steps(len(self.steps) - 1)
+        self.prompt.focus_set()
+
+    def remove_step(self):
+        if self.step_index is not None and messagebox.askyesno(TITLE, f'確定刪除步驟「{self.step_name.get()}」？', parent=self.root):
+            self.steps.pop(self.step_index)
+            self._show_steps(self.step_index)
+
+    def move_step(self, offset):
+        self._keep_step()
+        if self.step_index is not None and 0 <= self.step_index + offset < len(self.steps):
+            target = self.step_index + offset
+            self.steps[self.step_index], self.steps[target] = self.steps[target], self.steps[self.step_index]
+            self._show_steps(target)
+
+    def _refresh_library(self, name=''):
+        self.library_box['values'] = sorted(self.library)
+        self.library_name.set(name)
+        self.save()
+
+    def _replace_steps(self, steps, question):
+        if messagebox.askyesno(TITLE, question + '\n目前編輯區的提示詞會被取代。', parent=self.root):
+            self.step_index = None
+            self.steps[:] = copy.deepcopy(steps)
+            self._show_steps(0)
+            self.save()
+
+    def _chosen(self):
+        if self.library_name.get() not in self.library:
+            messagebox.showinfo(TITLE, '請先選擇一組提示詞。', parent=self.root)
+            return ''
+        return self.library_name.get()
+
+    def load_library(self):
+        if name := self._chosen():
+            self._replace_steps(self.library[name], f'載入「{name}」？')
+
+    def load_example(self):
+        self._replace_steps(EXAMPLE_STEPS, '載入範例提示詞？')
+
+    def save_library(self):
+        name = (simpledialog.askstring(TITLE, '這組提示詞的名稱：', initialvalue=self.library_name.get(), parent=self.root) or '').strip()
+        if name and (name not in self.library or messagebox.askyesno(TITLE, f'「{name}」已經存在，要覆蓋嗎？', parent=self.root)):
+            self._keep_step()
+            self.library[name] = copy.deepcopy(self.steps)
+            self._refresh_library(name)
+
+    def update_library(self):
+        if (name := self._chosen()) and messagebox.askyesno(TITLE, f'以目前編輯區的內容更新「{name}」？', parent=self.root):
+            self._keep_step()
+            self.library[name] = copy.deepcopy(self.steps)
+            self._refresh_library(name)
+
+    def delete_library(self):
+        if (name := self._chosen()) and messagebox.askyesno(TITLE, f'確定刪除「{name}」？', parent=self.root):
+            del self.library[name]
+            self._refresh_library()
+
+    # ---- 3. 執行 ----
+
+    def _run_tab(self):
+        tab = self._tab('3 執行')
+        login = ttk.LabelFrame(tab, text='第一次使用：登入', padding=10)
+        login.pack(fill='x')
+        ttk.Label(login, wraplength=900, text='按「登入 Google」後會開啟一般的瀏覽器視窗。請在該視窗登入並選好模型，看到 Gemini 後關閉視窗。之後不必每次登入。').pack(anchor='w', pady=(0, 8))
+        self.login_button = ttk.Button(login, text='登入 Google', command=lambda: self.background(self.runner.login))
+        self.login_button.pack(anchor='w')
+
+        row = ttk.Frame(tab)
+        row.pack(fill='x', pady=(14, 6))
+        self.start_button = ttk.Button(row, text='▶ 開始', command=lambda: self.attempt(self.start))
+        self.stop_button = ttk.Button(row, text='■ 停止', command=self.runner.stop)
+        self.check_button = ttk.Button(row, text='檢查畫面', command=lambda: self.background(self.runner.check))
+        for button in (self.start_button, self.stop_button, self.check_button):
+            button.pack(side='left', padx=(0, 8))
+        self.skip_done = tk.BooleanVar(value=True)
+        ttk.Checkbutton(row, text='略過已完成的主題', variable=self.skip_done).pack(side='left', padx=8)
+        self.progress = ttk.Progressbar(tab)
+        self.progress.pack(fill='x')
+        self.state = tk.StringVar(value='尚未開始')
+        ttk.Label(tab, textvariable=self.state).pack(anchor='w', pady=6)
+        self.log_box = ScrolledText(tab, height=10, wrap='word', state='disabled', font=(self.family, 10), padx=8, pady=6)
+        self.log_box.pack(fill='both', expand=True)
+
+        manual = ttk.LabelFrame(tab, text='手動擷取：自行在 Gemini 視窗提問後，把最後一則回答存成筆記', padding=10)
+        manual.pack(fill='x', pady=(10, 0))
+        manual.columnconfigure(1, weight=1)
+        self.manual_topic, self.manual_field = tk.StringVar(), tk.StringVar(value=FIELDS['summary'])
+        ttk.Label(manual, text='主題').grid(row=0, column=0, padx=(0, 6))
+        ttk.Entry(manual, textvariable=self.manual_topic).grid(row=0, column=1, sticky='ew')
+        ttk.Combobox(manual, textvariable=self.manual_field, state='readonly', width=16, values=list(FIELDS.values())).grid(row=0, column=2, padx=8)
+        self.capture_button = ttk.Button(manual, text='擷取', command=self.capture)
+        self.capture_button.grid(row=0, column=3)
+
+    def background(self, action, *args):
+        self.save()
+        self.attempt(self.runner.background, action, *args)
+        self.update_run()
+
+    def start(self):
+        self.save()
+        self.runner.background(self.runner.process, *self.runner.prepare(self.skip_done.get()))
+        self.messages.put('開始執行。期間請不要在 Gemini 視窗輸入文字。')
+        self.update_run()
+
+    def capture(self):
+        field = next(key for key, name in FIELDS.items() if name == self.manual_field.get())
+        self.background(self.runner.capture_current, self.manual_topic.get(), field)
+
+    def update_run(self):
+        runner = self.runner
+        for button in (self.start_button, self.login_button, self.check_button, self.capture_button):
+            button.state(['disabled' if runner.running else '!disabled'])
+        self.stop_button.state(['!disabled' if runner.running else 'disabled'])
+        self.progress.configure(maximum=runner.total or 1, value=runner.done)
+        if runner.current:
+            self.state.set(f'執行中 {runner.done}／{runner.total}：{runner.current}')
+        elif runner.running:
+            self.state.set('執行中…')
+        elif runner.total:
+            self.state.set(f'已完成 {runner.done}／{runner.total}')
+
+    def tick(self):
+        lines = []
+        while not self.messages.empty():
+            lines.append(f'{time.strftime("%H:%M:%S")}　{self.messages.get()}\n')
+        if lines:
+            self.log_box.configure(state='normal')
+            self.log_box.insert('end', ''.join(lines))
+            self.log_box.configure(state='disabled')
+            self.log_box.see('end')
+        self.update_run()
+        if self.store.notes != self.notes:
+            self.refresh_notes()
+        self.tick_job = self.root.after(400, self.tick)
+
+    # ---- 4. 結果 ----
+
+    def _result_tab(self):
+        tab = self._tab('4 核對與匯出')
+        tab.columnconfigure(0, weight=1)
+        tab.rowconfigure(2, weight=1)
+        top = ttk.Frame(tab)
+        top.grid(row=0, column=0, sticky='ew')
+        ttk.Label(top, text='科目').pack(side='left')
+        self.filter = tk.StringVar()
+        self.filter_box = ttk.Combobox(top, textvariable=self.filter, state='readonly', width=24)
+        self.filter_box.pack(side='left', padx=8)
+        self.filter_box.bind('<<ComboboxSelected>>', lambda _event: self.refresh_notes(keep=False))
+        ttk.Button(top, text='全選', command=lambda: self.tree.selection_set(self.tree.get_children())).pack(side='left', padx=2)
+        ttk.Button(top, text='匯出選取的筆記…', command=lambda: self.attempt(self.export)).pack(side='left', padx=2)
+        ttk.Button(top, text='刪除選取', command=self.delete_notes).pack(side='left', padx=2)
+        ttk.Label(tab, style='Hint.TLabel', text='按住 Ctrl 或 Shift 可選取多講。AI 可能寫錯條號、判決字號或見解，匯出前請核對。').grid(row=1, column=0, sticky='w', pady=6)
+        pane = ttk.PanedWindow(tab, orient='vertical')
+        pane.grid(row=2, column=0, sticky='nsew')
+        holder = ttk.Frame(pane)
+        self.tree = ttk.Treeview(holder, columns=('quiz', 'warning'), height=6, selectmode='extended')
+        for column, title, width, stretch in (('#0', '主題', 420, True), ('quiz', '測驗', 70, False), ('warning', '注意', 320, True)):
+            self.tree.heading(column, text=title)
+            self.tree.column(column, width=width, stretch=stretch)
+        scroll = ttk.Scrollbar(holder, command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scroll.set)
+        scroll.pack(side='right', fill='y')
+        self.tree.pack(fill='both', expand=True)
+        self.tree.bind('<<TreeviewSelect>>', lambda _event: self.show_preview())
+        self.preview = ScrolledText(pane, height=14, wrap='word', state='disabled', font=(self.family, 11), padx=12, pady=10, spacing3=4)
+        self.preview.tag_configure('heading', font=(self.family, 13, 'bold'), spacing1=8)
+        self.preview.tag_configure('bold', font=(self.family, 11, 'bold'))
+        pane.add(holder, weight=1)
+        pane.add(self.preview, weight=2)
+
+    def refresh_notes(self, keep=True):
+        old = {note['id'] for note in self.notes}
+        selected = set(self.tree.selection()) if keep else set()
+        self.notes = self.store.notes
+        subjects = list(dict.fromkeys(note['subject'] for note in self.notes))
+        self.filter_box['values'] = subjects
+        if self.filter.get() not in subjects:
+            self.filter.set(subjects[-1] if subjects else '')
+        self.tree.delete(*self.tree.get_children())
+        for note in self.notes:
+            if note['subject'] == self.filter.get():
+                self.tree.insert('', 'end', note['id'], text=note['topic'], values=(f'{len(note["quiz_questions"])} 題', '；'.join(note['warnings'])))
+                if not keep or note['id'] in selected or note['id'] not in old:
+                    self.tree.selection_add(note['id'])
+        self.show_preview()
+
+    def show_preview(self):
+        chosen = self.tree.selection()
+        note = next((note for note in self.notes if note['id'] == (self.tree.focus() if self.tree.focus() in chosen else chosen[0])), None) if chosen else None
+        parts = []
+        if note:
+            parts = [(note['topic'] + '\n', 'heading'), (note['introduction'] + '\n\n' if note['introduction'] else '', '')]
+            for title, source in (('', note['summary']), ('逐字稿／補充', note['transcript']), ('個人筆記', '<hr>'.join(note['personal_notes']))):
+                if source:
+                    parts += [(f'\n{title}\n' if title else '', 'heading'), *preview_parts(source)]
+            if note['quiz_questions']:
+                parts.append(('\n隨堂測驗\n', 'heading'))
+            for number, question in enumerate(note['quiz_questions'], 1):
+                parts.append((f'\n{number}. {question["question_text"]}\n', 'bold'))
+                parts += [(f'({letter.upper()}) {question["opt_" + letter]}　— {question[f"exp_{letter}_text"]}\n', '') for letter in 'abcd' if question['opt_' + letter]]
+                parts.append((f'答案：{question["answer"]}\n', ''))
+        self.preview.configure(state='normal')
+        self.preview.delete('1.0', 'end')
+        for text, tag in parts:
+            self.preview.insert('end', text, tag)
+        self.preview.configure(state='disabled')
+
+    def export(self):
+        chosen = set(self.tree.selection())
+        notes = [note for note in self.notes if note['id'] in chosen]
+        data = export_notes(notes, self.save_link.get())
+        name = re.sub(r'[\\/:*?"<>|]', '_', notes[0]['subject'])
+        path = filedialog.asksaveasfilename(parent=self.root, defaultextension='.json', filetypes=[('JSON', '*.json')], initialfile=f'{name}_{time.strftime("%Y%m%d%H%M")}.json')
+        if path:
+            Path(path).write_text(data, 'utf-8')
+            messagebox.showinfo(TITLE, f'已匯出 {len(notes)} 講。\n請到後台「個人讀書筆記專區」匯入：\n{path}', parent=self.root)
+
+    def delete_notes(self):
+        chosen = self.tree.selection()
+        if chosen and messagebox.askyesno(TITLE, f'確定刪除選取的 {len(chosen)} 講？', parent=self.root):
+            self.attempt(self.store.delete_notes, set(chosen))
+            self.refresh_notes()
+
+    # ---- 進階設定 ----
+
+    def _advanced_tab(self):
+        tab = self._tab('進階設定')
+        tab.columnconfigure(1, weight=1)
+        settings = self.settings
+        self.start_url = self._variable(settings['startUrl'])
+        self.browser_path = self._variable(settings['browser'])
+        self.interval = self._variable(str(settings['interval']))
+        self.timeout = self._variable(str(settings['timeout']))
+        self.save_link = self._variable(settings['saveLink'], tk.BooleanVar)
+        rows = (('Gemini 網址（可用 Gem）', self.start_url), ('瀏覽器位置（留白自動尋找）', self.browser_path), ('每次送出至少間隔（秒，10 以上）', self.interval), ('等待回答上限（分鐘）', self.timeout))
+        for row, (label, variable) in enumerate(rows):
+            ttk.Label(tab, text=label).grid(row=row, column=0, sticky='w', padx=(0, 10), pady=4)
+            ttk.Entry(tab, textvariable=variable).grid(row=row, column=1, sticky='ew')
+        ttk.Button(tab, text='選擇…', command=self.pick_browser).grid(row=1, column=2, padx=(6, 0))
+        ttk.Checkbutton(tab, text='在筆記的「網址」加入 Gemini 對話連結', variable=self.save_link).grid(row=4, column=0, columnspan=2, sticky='w', pady=6)
+        ttk.Label(tab, style='Hint.TLabel', text='Gemini 改版而找不到元素時，可修改下列 CSS 選擇器（每行一個，依序嘗試；留白使用預設）。').grid(row=5, column=0, columnspan=3, sticky='w', pady=(8, 4))
+        self.selectors = {}
+        for row, (key, label) in enumerate(SELECTOR_NAMES.items(), 6):
+            ttk.Label(tab, text=label).grid(row=row, column=0, sticky='nw', pady=4)
+            box = self._text(tab, 3, '\n'.join(settings['selectors'].get(key, [])))
+            box.grid(row=row, column=1, columnspan=2, sticky='nsew', pady=3)
+            tab.rowconfigure(row, weight=1)
+            self.selectors[key] = box
+        ttk.Button(tab, text='恢復進階設定的預設值', command=self.reset_advanced).grid(row=11, column=1, columnspan=2, sticky='e', pady=(6, 0))
+
+    def pick_browser(self):
+        if path := filedialog.askopenfilename(parent=self.root, title='選擇 chrome.exe 或 msedge.exe'):
+            self.browser_path.set(path)
+
+    def reset_advanced(self):
+        if messagebox.askyesno(TITLE, '確定恢復進階設定的預設值？提示詞與主題不受影響。', parent=self.root):
+            for variable, value in ((self.start_url, GEMINI_URL), (self.browser_path, ''), (self.interval, '20'), (self.timeout, '8')):
+                variable.set(value)
+            for key, box in self.selectors.items():
+                self._set_text(box, '\n'.join(DEFAULT_SELECTORS[key]))
+            self.save()
+
+    def close(self):
+        if self.runner.running and not messagebox.askyesno(TITLE, '還在執行中，確定要結束嗎？已完成的主題都已保存。', parent=self.root):
+            return
+        if not self.save() and not messagebox.askyesno(TITLE, '設定無法暫存，仍要結束嗎？', parent=self.root):
+            return
+        self.runner.stop()
+        self.root.after_cancel(self.tick_job)
+        self.root.destroy()
+
+
+def main():
+    if sys.platform == 'win32':
+        import ctypes
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)  # 高解析度螢幕不模糊
+        except (AttributeError, OSError):
+            pass
+    self_test = '--self-test' in sys.argv
+    root = tk.Tk()
+    # 占用固定連接埠，避免同時開啟兩份而互相覆寫資料。
+    guard = socket.socket()
+    try:
+        guard.bind(('127.0.0.1', 47631))
+        if self_test:
+            import tempfile
+            folder = Path(tempfile.mkdtemp())
+        else:
+            folder = data_folder()
+        store = Store(folder)
+    except (OSError, UserError) as error:
+        root.withdraw()
+        text = str(error) if isinstance(error, UserError) else f'無法啟動；本工具可能已經開啟。\n（{error}）'
+        messagebox.showerror(TITLE, text)
+        sys.exit(1)
+    App(root, store, Runner(store, Browser(folder / 'browser')))
+    if self_test:  # 建置後確認執行檔能開啟視窗
+        root.after(1500, root.destroy)
+    root.mainloop()
+
+
+if __name__ == '__main__':
+    main()

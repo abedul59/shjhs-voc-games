@@ -1,0 +1,41 @@
+name: Gemini 筆記擷取工具
+
+on:
+  push:
+    paths:
+      - 'tools/gemini-note-capture/**'
+      - '.github/workflows/gemini-note-capture.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: tools/gemini-note-capture
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r requirements.txt pyinstaller==6.22.3
+      - run: python -m unittest -v
+      - run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name GeminiNoteCapture --add-data "page.js;." app.py
+      - name: 確認執行檔可以開啟視窗
+        shell: pwsh
+        run: |
+          $process = Start-Process dist\GeminiNoteCapture.exe -ArgumentList '--self-test' -PassThru
+          if (-not $process.WaitForExit(60000)) { $process.Kill(); throw '執行檔沒有結束' }
+          if ($process.ExitCode -ne 0) { throw "執行檔結束代碼 $($process.ExitCode)" }
+          Get-FileHash dist\GeminiNoteCapture.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GeminiNoteCapture-windows
+          path: tools/gemini-note-capture/dist/GeminiNoteCapture.exe
+          if-no-files-found: error
