@@ -59,6 +59,8 @@ function clean(node, preformatted = false) {
   if (math) return `<code>${escapeHtml(math)}</code>`;
   if (VOID.has(tag)) return `<${tag.toLowerCase()}>`;
   const inner = [...node.childNodes].map(child => clean(child, preformatted || tag === 'PRE')).join('');
+  // 以圖片呈現的 Emoji 保留為文字。
+  if (tag === 'IMG') return /\p{Extended_Pictographic}/u.test(node.alt || '') && node.alt.length <= 12 ? escapeHtml(node.alt) : '';
   if (!KEEP.has(tag)) return inner;
   if (!inner.trim() && !['TD', 'TH'].includes(tag)) return '';
   const name = tag.toLowerCase();
@@ -261,13 +263,24 @@ function pressStop(selectors) {
   return Boolean(button);
 }
 
-// 最後一則回答下方的「是」建議按鈕。
-function pressYes(selectors, names) {
+// 最後一則回答附帶的建議選項：「是」按鈕與寫著問題的文字方塊。排除讚、複製、來源等功能按鈕。
+const FUNCTION_LABEL = /^(?:複製|分享|匯出|下載|編輯|重試|重做|重新產生|更多選項|顯示思|隱藏|收合|展開|朗讀|聆聽|收聽|來源|資料來源|意見|回報|檢舉|升級|試用|登入|取消|停止|新對話|前往|開啟|捲動|copy|share|export|download|edit|retry|redo|show|hide|expand|collapse|listen|sources?|report|upgrade|sign in|cancel|stop|scroll|open)/i;
+function optionButtons(selectors) {
   const last = responses(selectors).at(-1);
   const box = inputBox(selectors);
-  if (!last) return false;
-  const button = [...document.querySelectorAll('button, [role="button"]')].filter(node => visible(node) && !node.disabled && !box?.contains(node)
-    && (last.contains(node) || last.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING) && same(lines(node).join(' '), names)).at(-1);
+  if (!last) return [];
+  return [...document.querySelectorAll('button, [role="button"]')].filter(node => {
+    const text = lines(node).join(' ');
+    return visible(node) && !node.disabled && text && !box?.contains(node)
+      && (last.contains(node) || last.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)
+      && !node.matches('[aria-haspopup], [aria-expanded]')
+      && !node.closest('message-actions, model-thoughts, code-block, table-block, table, pre, sources-list, source-footnote, sources-carousel-inline, .cdk-overlay-container, [role="menu"], [role="dialog"], nav, header')
+      && !FUNCTION_LABEL.test(text) && !FUNCTION_LABEL.test(node.getAttribute('aria-label') || '');
+  });
+}
+const readOptions = selectors => [...new Set(optionButtons(selectors).map(node => lines(node).join(' ')))];
+function pressOption(selectors, text) {
+  const button = optionButtons(selectors).filter(node => lines(node).join(' ') === text).at(-1);
   if (!button) return false;
   button.scrollIntoView({ block: 'center' });
   button.click();

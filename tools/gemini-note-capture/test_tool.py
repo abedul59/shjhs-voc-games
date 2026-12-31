@@ -1,4 +1,7 @@
 """python -m unittest；瀏覽器測試使用模擬的 Gemini 網頁，可用 TEST_BROWSER 指定瀏覽器。"""
+import html
+import io
+import re
 import json
 import os
 import shutil
@@ -8,14 +11,16 @@ import threading
 import time
 import tkinter as tk
 import unittest
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
 import app
 from browser import Browser, find_browser
-from notes import FIELDS, NO_TOOL, Store, UserError, export_notes, fill_prompt, new_note, parse_quiz, parse_topics, preview_parts, with_end_mark
-from runner import Runner
+from exporter import export_json, export_rows, export_zip, to_markdown
+from notes import FIELDS, NO_TOOL, Store, UserError, fill_prompt, new_note, parse_quiz, parse_topics, preview_parts, with_end_mark
+from runner import Runner, choose_option
 
 HERE = Path(__file__).parent
 GOOD = '[{"question_text":"題","opt_a":"甲","opt_b":"乙","answer":"(b)",}]'
@@ -71,7 +76,49 @@ class NotesTest(unittest.TestCase):
     def test_export_rejects_mixed_subjects(self):
         for notes in ([], [new_note('民法', '一'), new_note('刑法', '一')]):
             with self.assertRaises(UserError):
-                export_notes(notes)
+                export_rows(notes)
+
+    def test_choose_option(self):
+        self.assertEqual(choose_option(['請深入說明', '是']), '是')
+        self.assertEqual(choose_option(['開始測驗', '什麼是監護', '請完整比較兩者差異']), '請完整比較兩者差異')
+        self.assertEqual(choose_option(['開始測驗', '什麼是監護', '請完整比較兩者差異'], {'請完整比較兩者差異'}), '什麼是監護')
+        self.assertIsNone(choose_option(['開始進行選擇題測驗', '先這樣就好', 'A. 有效', '否']))
+
+    def test_export_is_verbatim(self):
+        """三種檔案的內容都必須與擷取的原文一致，並能由網站匯入。"""
+        source = ('<p>立法目的 *不是粗體* &lt;b&gt; 1_000 | 甲</p><h1>一、監護 🛡️</h1><h2>（一）要件</h2><p><b>重點：</b>第 1098 條<br>第二行</p>'
+                  '<ol><li><p>甲</p><ul><li>子項 <b>粗</b></li></ul></li><li>乙</li></ol><h3>1. 細目</h3>'
+                  '<table><thead><tr><td>項目</td><td>生活實例</td></tr></thead><tbody><tr><td>A|B</td><td><p>一</p><p>二</p></td></tr></tbody></table>'
+                  '<table><tr><td colspan="2">合併</td></tr><tr><td>左</td><td>右</td></tr></table><blockquote><p>💡 補充說明</p></blockquote><p>1. 不是清單</p><pre>x\n  y</pre>')
+        question = {'question_text': '1. 何者正確？', 'opt_a': '甲', 'opt_b': '乙', 'opt_c': '丙', 'opt_d': '丁', 'answer': 'C', 'exp_a_text': '錯在 A', 'exp_c_text': '第 1 條', 'exam_year': ''}
+        notes = [{**new_note('民法', topic), 'introduction': '簡介', 'summary': source, 'personal_notes': ['<p>我的筆記</p>'], 'quiz_questions': [question] * 2} for topic in ('第 1 講 監護', '第 2 講 輔助')]
+        archive = zipfile.ZipFile(io.BytesIO(export_zip(export_rows(notes))))
+        self.assertEqual(archive.namelist(), ['complete.json', 'course_notes.csv', 'notes.md'])
+        row = json.loads(archive.read('complete.json'))['course_notes'][0]
+        self.assertEqual(json.loads(row['personal_notes']), ['<p>我的筆記</p>'])
+        self.assertEqual(row['summary'], source.replace('h3>', 'h5>').replace('h2>', 'h4>').replace('h1>', 'h3>'))
+        self.assertIn('- 子項 **粗**', to_markdown(source))
+        root = HERE.parent.parent
+        if not (root / 'node_modules/papaparse').exists():
+            self.skipTest('未安裝網站套件，略過匯入檢查')
+        script = """import { parseCustomNotes } from './utils/customNoteImport.js';
+            let text = ''; for await (const part of process.stdin) text += part;
+            const files = JSON.parse(text);
+            console.log(JSON.stringify(Object.entries(files).map(([name, data]) => parseCustomNotes(name, data))));"""
+        files = {name: archive.read(name).decode() for name in archive.namelist()}
+        result = subprocess.run(['node', '--input-type=module', '-e', script], cwd=root, input=json.dumps(files), capture_output=True, encoding='utf-8', check=True)
+
+        def plain(text):
+            return re.sub(r'\s+', '', html.unescape(re.sub(r'<[^>]+>', '', text)))
+        for name, parsed in zip(files, json.loads(result.stdout)):
+            with self.subTest(name):
+                self.assertEqual([len(note['quiz_questions']) for note in parsed['notes']], [2, 2])
+                self.assertEqual(parsed['notes'][1]['quiz_questions'][0]['answer'], 'C')
+                self.assertEqual(parsed['notes'][1]['quiz_questions'][0]['exp_c_text'], '第 1 條')
+                self.assertEqual(parsed['notes'][0]['introduction'], '簡介')
+                summary = parsed['notes'][0]['summary']
+                self.assertTrue(plain(summary).startswith(plain(source)), (summary, files['notes.md']))
+                self.assertEqual((summary.count('<table'), summary.count('<h3'), summary.count('<li')), (2, 1 + (name == 'notes.md'), 3), summary)
 
     def test_preview(self):
         text = ''.join(part for part, _ in preview_parts('<h2>標題</h2><p>內<b>容</b></p><ol><li><p>甲</p><ul><li>子</li></ul></li><li>乙</li></ol><table><tr><td>一</td><td><p>二</p></td></tr></table>'))
@@ -152,13 +199,13 @@ class AppTest(unittest.TestCase):
             store.save_note({**new_note('民法', topic), 'summary': f'<h2>標題{topic}</h2>'})
         window = self.open()
         self.assertEqual(len(window.tree.get_children()), 2)
-        path = Path(self.folder) / 'out.json'
+        path = Path(self.folder) / 'out.zip'
         window.tree.selection_set(window.tree.get_children()[1])
         window.root.update()
         self.assertIn('標題二', window.preview.get('1.0', 'end'))
         with mock.patch.object(app.filedialog, 'asksaveasfilename', return_value=str(path)), mock.patch.object(app.messagebox, 'showinfo'):
             window.export()
-        self.assertEqual([row['topic'] for row in json.loads(path.read_text('utf-8'))['course_notes']], ['二'])
+        self.assertEqual([row['topic'] for row in json.loads(zipfile.ZipFile(path).read('complete.json'))['course_notes']], ['二'])
         with mock.patch.object(app.messagebox, 'askyesno', return_value=True):
             window.delete_notes()
         self.assertEqual([note['topic'] for note in window.store.notes], ['一'])
@@ -248,7 +295,7 @@ class CaptureTest(unittest.TestCase):
         script = """import { parseCustomNotes } from './utils/customNoteImport.js';
             let text = ''; for await (const part of process.stdin) text += part;
             console.log(JSON.stringify(parseCustomNotes('notes.json', text)));"""
-        result = subprocess.run(['node', '--input-type=module', '-e', script], cwd=root, input=export_notes(notes), capture_output=True, encoding='utf-8', check=True)
+        result = subprocess.run(['node', '--input-type=module', '-e', script], cwd=root, input=export_json(export_rows(notes)), capture_output=True, encoding='utf-8', check=True)
         parsed = json.loads(result.stdout)
         first = parsed['notes'][0]
         self.assertEqual((len(parsed['notes']), parsed['warnings'], first['topic'], len(first['quiz_questions'])), (2, [], '第 1 講 登記', 2))
@@ -285,17 +332,25 @@ class CaptureTest(unittest.TestCase):
     def test_yes_is_pressed_before_follow_up(self):
         self.runner.no_reaction = 1.5
         steps = self.store.settings['steps'][:1]
-        steps[0].update(prompt='{{主題}}', repeat=2, check='')
+        steps[0].update(prompt='{{主題}}', repeat=3, check='')
+        self.runner.max_presses = 2
         self.change(steps=steps, model='', thinking='')
         self.run_topics('提供建議\n提供建議但沒反應')
         first, second = self.store.notes
-        # 「是」的回答下方仍有「是」，但要先送接續提示詞。
-        self.assertTrue(first['summary'].endswith('<p>按是取得的內容</p><p>第 2 單元</p>'), (first['summary'], self.log))
+        # 連續按「是」達上限後，改送接續提示詞。
+        self.assertTrue(first['summary'].endswith('<p>按是取得的內容</p><p>按是取得的內容</p><p>第 2 單元</p>'), (first['summary'], self.log))
         self.assertTrue(second['summary'].endswith('引導式</p><p>第 2 單元</p><p>第 3 單元</p>'), (second['summary'], self.log))
         self.change(pressYes=False)
         self.store.delete_notes({first['id']})
         self.run_topics('提供建議')
         self.assertNotIn('按是', self.store.find('民法物權', '提供建議')['summary'])
+
+    def test_question_option_is_pressed(self):
+        steps = self.store.settings['steps'][:1]
+        steps[0].update(prompt='{{主題}}', repeat=2, check='')
+        self.change(steps=steps, model='', thinking='')
+        log = self.run_topics('問題選項')
+        self.assertTrue(self.store.notes[0]['summary'].endswith('<p>選項取得的內容</p><p>第 2 單元</p>'), (self.store.notes[0]['summary'], log))
 
     def test_refusal_continues_in_new_chat(self):
         steps = self.store.settings['steps'][:1]

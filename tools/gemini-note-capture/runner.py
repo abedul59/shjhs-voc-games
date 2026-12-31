@@ -25,6 +25,23 @@ class Stopped(Exception):
     pass
 
 
+MORE = re.compile(r'完整|詳細|深入|全部|所有|逐一|更多|補充|進一步|其他')
+CONTENT = re.compile(r'比較|差異|區別|案例|實例|實務|判決|見解|學說|爭點|要件|效力|表格|整理|解析|說明|講解|介紹|繼續|下一|為什麼|如何')
+SHORT = re.compile(r'測驗|出題|選擇題|考題|題目|練習|小考|摘要|簡短|濃縮|精簡|結束|不用|不要|不需要|略過|跳過|先這樣|暫時|換個?(主題|話題)|^[(（]?[A-D][)）.、．]|^(否|不|沒有|quiz|no)\b', re.I)
+
+
+def choose_option(options, chosen=()):
+    """「是」優先；否則選最可能帶出更多講解的選項。測驗、摘要、結束類與已選過的不選。"""
+    lowered = {name.lower() for name in YES}
+    if yes := next((text for text in options if text.lower() in lowered), None):
+        return yes
+    candidates = [text for text in options if len(text) >= 4 and text not in chosen and not SHORT.search(text)]
+
+    def score(text):
+        return 3 * len(set(MORE.findall(text))) + 2 * len(set(CONTENT.findall(text))) + min(len(text), 60) / 60
+    return max(candidates, key=score, default=None)
+
+
 class NoReaction(Exception):
     """按下建議按鈕後沒有出現新的回答。"""
 
@@ -58,7 +75,8 @@ class Runner:
     settle = 5.0  # 內容多久沒有變化才視為完成
     unknown_settle = 45.0  # 看不到完成按鈕時，等待更久才視為完成
     no_answer = 60.0  # 提示仍留在輸入框多久視為沒有送出
-    no_reaction = 20.0  # 按「是」後多久沒有新回答視為沒有反應
+    max_presses = 5  # 連續按幾次選項後，改送一次接續提示詞
+    no_reaction = 20.0  # 按選項後多久沒有新回答視為沒有反應
     retry_wait = 30.0
     new_chats = 2  # 每個步驟最多換幾次新對話
     load_timeout = 45.0
@@ -213,19 +231,19 @@ class Runner:
 
         Gemini 表示講完後，再送出遺漏檢查；有遺漏就繼續講，直到檢查也回覆結束標記。
         """
-        kind, checks, pressed = 'prompt', 0, True
+        kind, checks, presses, chosen = 'prompt', 0, 0, set()
         for turn in range(step['repeat'] + 1):
-            # 上一則回答下方有「是」時先按；每按一次就接著送提示詞，避免話題一直延伸。
-            if not pressed and settings['pressYes'] and kind == 'follow':
-                pressed = True
-                self.current = f'{topic[0]}／{step["name"]}（第 {turn + 1} 段，按「是」）'
-                if answer := self._press_yes(page, settings):
-                    self._apply_text(note, topic, step, answer)
-                    continue
-            label = {'prompt': '', 'follow': f'（第 {turn + 1} 段）', 'check': '（檢查遺漏）'}[kind]
-            self.current = f'{topic[0]}／{step["name"]}{label}'
-            prompt = step[kind] if kind == 'prompt' else with_end_mark(step[kind])
-            answer = self._ask_again(page, settings, topic, note, step['field'], fill_prompt(prompt, settings['subject'], topic, settings['scope']))
+            answer = None
+            # 上一則回答附有「是」或問題選項時優先按下；連續多次後送一次提示詞，把話題拉回範圍。
+            if settings['pressYes'] and kind == 'follow' and presses < self.max_presses:
+                self.current = f'{topic[0]}／{step["name"]}（第 {turn + 1} 段，按選項）'
+                answer = self._press_option(page, settings, chosen)
+            presses = presses + 1 if answer else 0
+            if not answer:
+                label = {'prompt': '', 'follow': f'（第 {turn + 1} 段）', 'check': '（檢查遺漏）'}[kind]
+                self.current = f'{topic[0]}／{step["name"]}{label}'
+                prompt = step[kind] if kind == 'prompt' else with_end_mark(step[kind])
+                answer = self._ask_again(page, settings, topic, note, step['field'], fill_prompt(prompt, settings['subject'], topic, settings['scope']))
             note['url'] = answer['url']
             finished = turn > 0 and END_MARK in answer['text']
             if finished:
@@ -239,7 +257,7 @@ class Runner:
                     return
                 kind, checks = 'check', checks + 1
             else:
-                kind, pressed = 'follow', False
+                kind = 'follow'
         if step['repeat']:
             note['warnings'].append(f'{step["name"]}：已達接續次數 {step["repeat"]}，內容可能還沒講完')
             self.log(f'⚠ 「{topic[0]}」{step["name"]}已達接續次數 {step["repeat"]}，內容可能還沒講完')
@@ -254,20 +272,28 @@ class Runner:
             self.log(f'⚠ 「{topic[0]}」{step["name"]}：{error}')
         self.store.save_partial(note)
 
-    def _press_yes(self, page, settings):
-        """按下回答下方的「是」並取得內容；沒有按鈕、沒有反應或拒答時回傳 None。"""
+    def _press_option(self, page, settings, chosen):
+        """按下回答附帶的選項並取得內容；沒有合適選項、沒有反應或拒答時回傳 None。"""
+        option = choose_option(page.run('readOptions', self.selectors), chosen)
+        if not option:
+            return None
         if self.sent is not None:
             self._wait(self.sent + self.gap(settings) - time.monotonic())
         before = self._inspect(page)['count']
-        if not page.run('pressYes', self.selectors, YES):
+        if not page.run('pressOption', self.selectors, option):
             return None
+        chosen.add(option)
         self.sent = time.monotonic()
+        self._wait(self.poll)
+        state = self._inspect(page)
+        if state['draft'] and not state['generating'] and state['count'] <= before:
+            page.run('send', self.selectors)  # 有些選項只會填入輸入框
         try:
             answer = self._receive(page, settings, before, optional=True)
         except Refused as error:
-            self.log(f'⚠ 按「是」後，{error}，改送接續提示詞。')
+            self.log(f'⚠ 按「{option}」後，{error}，改送接續提示詞。')
             return None
-        self.log('已按「是」並取得內容' if answer else '⚠ 已按「是」，但沒有反應，改送接續提示詞。')
+        self.log(f'已按「{option}」並取得內容' if answer else f'⚠ 已按「{option}」，但沒有反應，改送接續提示詞。')
         return answer
 
     def _inspect(self, page):

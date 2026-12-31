@@ -10,7 +10,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
 
-VERSION = '1.5'
+VERSION = '1.6'
 GEMINI_URL = 'https://gemini.google.com/app'
 FIELDS = {'summary': '摘要（講義）', 'introduction': '簡介', 'transcript': '逐字稿／補充', 'personal_notes': '個人筆記', 'quiz': '隨堂測驗'}
 
@@ -267,21 +267,6 @@ class Store:
 
     def find(self, subject, topic):
         return next((note for note in self.notes if (note['subject'], note['topic']) == (subject, topic)), None)
-
-
-def export_notes(notes, save_link=True):
-    """產生「個人讀書筆記專區」可直接匯入的 JSON 文字。"""
-    if not notes:
-        raise UserError('請先選取要匯出的筆記')
-    if len({note['subject'] for note in notes}) > 1:
-        raise UserError('一次只能匯出同一個科目')
-    rows = []
-    for note in notes:
-        row = {key: note[key] for key in ('subject', 'topic', 'introduction', 'summary', 'transcript', 'personal_notes', 'quiz_questions')}
-        address = html.escape(note['url'])
-        row['associated_urls'] = f'<p>Gemini 對話：<a href="{address}">{address}</a></p>' if save_link and address else ''
-        rows.append(row)
-    return json.dumps({'course_notes': rows}, ensure_ascii=False, indent=2)
 
 
 # ---- 預覽 ----

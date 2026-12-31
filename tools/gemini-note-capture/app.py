@@ -13,7 +13,8 @@ from tkinter import filedialog, font, messagebox, simpledialog, ttk
 from tkinter.scrolledtext import ScrolledText
 
 from browser import Browser
-from notes import DEFAULT_CHECK, DEFAULT_FOLLOW, DEFAULT_SELECTORS, EXAMPLE_STEPS, FIELDS, GEMINI_URL, GUIDED, MAX_REPEAT, NO_TOOL, THINKING, VERSION, Store, UserError, export_notes, preview_parts
+from exporter import export_json, export_rows, export_zip
+from notes import DEFAULT_CHECK, DEFAULT_FOLLOW, DEFAULT_SELECTORS, EXAMPLE_STEPS, FIELDS, GEMINI_URL, GUIDED, MAX_REPEAT, NO_TOOL, THINKING, VERSION, Store, UserError, preview_parts
 from runner import Runner
 
 TITLE = 'Gemini 筆記擷取工具'
@@ -350,7 +351,7 @@ class App:
         ttk.Combobox(mode, textvariable=self.thinking, state='readonly', width=8, values=[SAME_THINKING, *THINKING]).grid(row=0, column=6)
 
         self.press_yes = self._variable(self.settings['pressYes'], tk.BooleanVar)
-        ttk.Checkbutton(mode, text='回答下方有「是」時，先按「是」，再送出接續提示詞', variable=self.press_yes).grid(row=1, column=0, columnspan=7, sticky='w', pady=(8, 0))
+        ttk.Checkbutton(mode, text='回答附有「是」時優先按下；有問題選項時，選可帶出更多內容的一項', variable=self.press_yes).grid(row=1, column=0, columnspan=7, sticky='w', pady=(8, 0))
 
         row = ttk.Frame(tab)
         row.pack(fill='x', pady=(12, 6))
@@ -516,12 +517,15 @@ class App:
     def export(self):
         chosen = set(self.tree.selection())
         notes = [note for note in self.notes if note['id'] in chosen]
-        data = export_notes(notes, self.save_link.get())
+        rows = export_rows(notes, self.save_link.get())
         name = re.sub(r'[\\/:*?"<>|]', '_', notes[0]['subject'])
-        path = filedialog.asksaveasfilename(parent=self.root, defaultextension='.json', filetypes=[('JSON', '*.json')], initialfile=f'{name}_{time.strftime("%Y%m%d%H%M")}.json')
+        path = filedialog.asksaveasfilename(parent=self.root, defaultextension='.zip', filetypes=[('壓縮檔（JSON、CSV、Markdown）', '*.zip'), ('只有 JSON', '*.json')], initialfile=f'{name}_{time.strftime("%Y%m%d%H%M")}')
         if path:
-            Path(path).write_text(data, 'utf-8')
-            messagebox.showinfo(TITLE, f'已匯出 {len(notes)} 講。\n請到後台「個人讀書筆記專區」匯入：\n{path}', parent=self.root)
+            only_json = path.lower().endswith('.json')
+            Path(path).write_bytes(export_json(rows).encode() if only_json else export_zip(rows))
+            questions = sum(len(row['quiz_questions']) for row in rows)
+            step = '請到後台「個人讀書筆記專區」匯入' if only_json else '請先解壓縮，再到後台「個人讀書筆記專區」匯入 complete.json'
+            messagebox.showinfo(TITLE, f'已匯出 {len(rows)} 講、{questions} 題測驗。\n{step}。\n\n{path}', parent=self.root)
 
     def delete_notes(self):
         chosen = self.tree.selection()

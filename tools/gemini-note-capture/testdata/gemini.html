@@ -45,6 +45,7 @@ function lecture(prompt) {
 const row = n => ({ question_text: `第 ${n} 題`, opt_a: '甲', opt_b: '乙', opt_c: '丙', opt_d: '丁', answer: 'B', exp_a_text: '錯', exp_b_text: '對', exp_c_text: '錯', exp_d_text: '錯' });
 let refused = 0;
 function reply(prompt) {
+  if (prompt.startsWith('請完整比較')) return [el('p', {}, '選項取得的內容')];
   if (prompt === '是') return [el('p', {}, '按是取得的內容')];
   // 同一個對話中拒答；開新對話並說明進度後才回答。
   if (prompt.includes('會拒答') && prompt.includes('請繼續') && !prompt.includes('已經講解過')) { refused += 1; return [el('p', {}, '我是語言模型，這件事超出我的能力範圍了。')]; }
@@ -73,6 +74,8 @@ async function send(_event, text) {
   // 產生途中停頓且停止鈕消失，仍不可視為完成。
   $('#action').replaceChildren(); await new Promise(r => setTimeout(r, 1000)); if (nodes.length > 1) markdown.append(nodes.at(-1));
   if (prompt.includes('提供建議') || prompt === '是') { const yes = el('button', {}, icon('subdirectory_arrow_right'), '是'); yes.onclick = () => { if (!prompt.includes('沒反應')) send(null, '是'); }; $('#chat').lastElementChild.append(yes); }
+  // 問題選項：按下後只填入輸入框。
+  if (prompt.includes('問題選項')) $('#chat').lastElementChild.append(...['開始進行選擇題測驗', '顯示來源', '什麼是監護', '請完整比較監護與輔助宣告的差異'].map(text => { const n = el('button', {}, text); n.onclick = () => { editor.textContent = text; editor.dispatchEvent(new Event('input')); }; return n; }));
   $('#chat').lastElementChild.append(el('message-actions', {}, el('button', { 'aria-label': '複製' }, '複製')));
 }
 </script></body></html>
