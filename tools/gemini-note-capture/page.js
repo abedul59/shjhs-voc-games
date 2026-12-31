@@ -1,0 +1,142 @@
+// 在 Gemini 分頁內執行。selectors 來自設定，畫面改版時可在控制台修改。
+const visible = node => Boolean(node && node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden');
+const all = (list, root = document) => {
+  for (const selector of list) {
+    let found = [];
+    try { found = [...root.querySelectorAll(selector)]; } catch { /* 使用者填錯的選擇器 */ }
+    if (found.length) return found;
+  }
+  return [];
+};
+const firstVisible = list => {
+  for (const selector of list) {
+    let found = [];
+    try { found = [...document.querySelectorAll(selector)]; } catch { /* 同上 */ }
+    const match = found.filter(visible).at(-1);
+    if (match) return match;
+  }
+  return null;
+};
+const squash = text => text.replace(/[\s\u200b\ufeff]+/g, '');
+
+const KEEP = new Set(['P', 'BR', 'HR', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'STRONG', 'B', 'EM', 'I', 'U', 'S', 'DEL', 'SUB', 'SUP', 'MARK',
+  'UL', 'OL', 'LI', 'BLOCKQUOTE', 'PRE', 'CODE', 'A', 'TABLE', 'CAPTION', 'THEAD', 'TBODY', 'TFOOT', 'TR', 'TH', 'TD']);
+const VOID = new Set(['BR', 'HR']);
+const DROP = new Set(['SCRIPT', 'STYLE', 'BUTTON', 'SVG', 'MAT-ICON', 'TEMPLATE', 'NOSCRIPT', 'IFRAME', 'INPUT', 'TEXTAREA', 'SELECT',
+  'SOURCE-FOOTNOTE', 'SOURCES-CAROUSEL', 'SOURCES-CAROUSEL-INLINE', 'SOURCES-LIST', 'MESSAGE-ACTIONS', 'TTS-CONTROL', 'MODEL-THOUGHTS', 'BARD-AVATAR']);
+const DROP_CLASS = /(?:^|\s)(?:cdk-visually-hidden|screen-reader-only|code-block-decoration|table-footer|katex-html)(?:\s|$)/;
+const escapeHtml = text => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+function attributes(node) {
+  const result = [];
+  if (node.tagName === 'A' && /^https?:/.test(node.href)) {
+    let link = node.href;
+    const url = new URL(link);
+    // Google 轉址連結改為真正的目的網址。
+    if (/(^|\.)google\.com$/.test(url.hostname) && url.pathname === '/url') {
+      const goal = url.searchParams.get('q') || url.searchParams.get('url') || '';
+      if (/^https?:/.test(goal)) link = goal;
+    }
+    result.push(['href', link]);
+  }
+  for (const name of { TD: ['colspan', 'rowspan'], TH: ['colspan', 'rowspan'], OL: ['start'] }[node.tagName] || []) {
+    if (/^\d+$/.test(node.getAttribute(name) || '')) result.push([name, node.getAttribute(name)]);
+  }
+  return result.map(([name, value]) => ` ${name}="${escapeHtml(value)}"`).join('');
+}
+
+// 只留下筆記需要的標籤，移除按鈕、圖示與排版用的外層。
+function clean(node, preformatted = false) {
+  if (node.nodeType === Node.TEXT_NODE) {
+    const text = preformatted ? node.data : node.data.replace(/[ \t\r\n]+/g, ' ');
+    return escapeHtml(text);
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE) return '';
+  const tag = node.tagName.toUpperCase();
+  const className = node.getAttribute('class') || '';
+  if (DROP.has(tag) || DROP_CLASS.test(className) || node.hidden) return '';
+  const math = node.getAttribute('data-math');
+  if (math) return `<code>${escapeHtml(math)}</code>`;
+  if (VOID.has(tag)) return `<${tag.toLowerCase()}>`;
+  const inner = [...node.childNodes].map(child => clean(child, preformatted || tag === 'PRE')).join('');
+  if (!KEEP.has(tag)) return inner;
+  if (!inner.trim() && !['TD', 'TH'].includes(tag)) return '';
+  const name = tag.toLowerCase();
+  return `<${name}${attributes(node)}>${inner}</${name}>`;
+}
+
+const BLOCK = 'p|h[1-6]|ul|ol|li|blockquote|pre|table|caption|thead|tbody|tfoot|tr|th|td|hr';
+// 筆記頁以 pre-wrap 顯示，標籤之間的空白會變成多餘空行。
+const tidy = html => html.split(/(<pre>[\s\S]*?<\/pre>)/).map((part, index) => (index % 2 ? part : part
+  .replace(new RegExp(`\\s*(</?(?:${BLOCK})(?: [^>]*)?>)\\s*`, 'g'), '$1'))).join('').trim();
+
+function responses(selectors) { return all(selectors.response); }
+
+// 以網址、輸入框與登入按鈕判斷目前能否操作。
+function inspect(selectors) {
+  const signIn = [...document.querySelectorAll('a[href*="accounts.google.com"]')].some(node => visible(node) && /ServiceLogin|signin/i.test(node.href));
+  const list = responses(selectors);
+  const last = list.at(-1);
+  const content = last && (all(selectors.content, last)[0] || last);
+  const text = content ? content.innerText.trim() : '';
+  const editor = firstVisible(selectors.editor);
+  return {
+    url: location.href,
+    host: location.host,
+    ready: document.readyState === 'complete',
+    signIn: signIn || location.host === 'accounts.google.com',
+    verify: /\/sorry\//.test(location.pathname),
+    editor: Boolean(editor),
+    draft: editor ? editor.innerText.trim() : '',
+    send: Boolean(firstVisible(selectors.send)),
+    generating: Boolean(firstVisible(selectors.stop)),
+    count: list.length,
+    length: text.length,
+    text: text.slice(0, 300),
+    alerts: [...document.querySelectorAll('[role="alert"], [role="status"], simple-snack-bar, .mat-mdc-snack-bar-label')]
+      .filter(visible).map(node => node.innerText.trim()).filter(Boolean).join('\n').slice(0, 500)
+  };
+}
+
+function focusEditor(selectors) {
+  const editor = firstVisible(selectors.editor);
+  if (!editor) return false;
+  editor.focus();
+  const range = document.createRange();
+  range.selectNodeContents(editor);
+  const selection = getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+  return true;
+}
+
+// 填入提示；回傳輸入框內容是否與提示相同（不比較空白）。
+function fill(selectors, text) {
+  if (!focusEditor(selectors)) return false;
+  document.execCommand('insertText', false, text);
+  return matches(selectors, text);
+}
+
+function matches(selectors, text) {
+  const editor = firstVisible(selectors.editor);
+  return Boolean(editor) && squash(editor.innerText) === squash(text);
+}
+
+function send(selectors) {
+  const button = firstVisible(selectors.send);
+  if (!button || button.disabled || button.getAttribute('aria-disabled') === 'true') return false;
+  button.click();
+  return true;
+}
+
+function capture(selectors) {
+  const last = responses(selectors).at(-1);
+  if (!last) return null;
+  const content = all(selectors.content, last)[0] || last;
+  return {
+    url: location.href,
+    html: tidy(clean(content)),
+    text: content.innerText.trim(),
+    code: [...content.querySelectorAll('pre')].map(node => node.textContent.trim()).filter(Boolean)
+  };
+}

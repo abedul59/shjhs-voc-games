@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gemini 筆記擷取工具</title>
+<style>
+:root { --ink: #1c2733; --muted: #5b6876; --line: #d5dce4; --accent: #1f5fae; --bg: #f3f5f8; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 "Microsoft JhengHei", "Noto Sans TC", sans-serif; }
+main { max-width: 1040px; margin: 0 auto; padding: 24px 16px 60px; }
+h1 { margin: 0; font-size: 26px; } h2 { margin: 0 0 12px; font-size: 19px; }
+section { margin-top: 20px; padding: 20px; border: 1px solid var(--line); border-radius: 10px; background: white; }
+label { display: block; margin-bottom: 14px; font-weight: 600; }
+label small, .hint { display: block; color: var(--muted); font-size: 14px; font-weight: 400; }
+input, textarea, select, button { font: inherit; }
+input:not([type=checkbox]), textarea, select { width: 100%; margin-top: 4px; padding: 9px 11px; border: 1px solid #a9b4c0; border-radius: 6px; background: white; color: inherit; font-weight: 400; }
+textarea { min-height: 150px; resize: vertical; }
+:is(input, textarea, select, button, summary, a):focus-visible { outline: 3px solid #7db0ec; outline-offset: 1px; }
+button { padding: 9px 16px; border: 1px solid #a9b4c0; border-radius: 6px; background: white; color: var(--ink); cursor: pointer; }
+button.primary { border-color: var(--accent); background: var(--accent); color: white; font-weight: 600; }
+button:disabled { opacity: .5; cursor: default; }
+.row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 16px; }
+.check { display: inline-flex; gap: 8px; align-items: center; margin: 0; font-weight: 400; }
+.step { margin-bottom: 14px; padding: 14px; border: 1px solid var(--line); border-radius: 8px; }
+.step textarea { min-height: 130px; }
+#message { position: sticky; top: 0; z-index: 2; margin-top: 14px; padding: 11px 15px; border-radius: 6px; background: #e3eefb; white-space: pre-wrap; }
+#message.error { background: #fbe4e2; color: #8c1d18; } #message:empty { display: none; }
+#log { height: 200px; margin: 12px 0 0; padding: 12px; overflow: auto; border-radius: 6px; background: #17212b; color: #dce5ee; font: 14px/1.6 Consolas, "Microsoft JhengHei", monospace; white-space: pre-wrap; }
+progress { width: 100%; height: 12px; }
+.note { padding: 12px 0; border-top: 1px solid var(--line); }
+.note strong { overflow-wrap: anywhere; } .note .grow { flex: 1; min-width: 200px; }
+.warn { color: #96500a; font-size: 14px; }
+iframe { width: 100%; height: 420px; margin-top: 10px; border: 1px solid var(--line); border-radius: 6px; background: white; }
+</style>
+</head>
+<body>
+<main>
+<h1>Gemini 筆記擷取工具</h1>
+<p class="hint">設定主題與提示，由程式逐題詢問 Gemini，再匯出到後台「個人讀書筆記專區」。</p>
+<div id="message" role="status"></div>
+
+<section>
+  <h2>1. 科目與主題</h2>
+  <label>科目<input id="subject" placeholder="例如：民法物權"></label>
+  <label>主題清單
+    <small>每行一個主題，會成為筆記標題。需要補充說明時，在主題後加上「｜」。</small>
+    <textarea id="topics" placeholder="第 1 講 物權行為｜請著重無因性與獨立性&#10;第 2 講 不動產登記"></textarea>
+  </label>
+</section>
+
+<section>
+  <h2>2. 提示內容</h2>
+  <p class="hint">每個主題會開一個新對話，依序送出下列步驟。可使用 {{科目}}、{{主題}}、{{補充}}。</p>
+  <div id="steps"></div>
+  <div class="row"><button id="add-step">新增步驟</button><button id="reset-steps">恢復預設提示</button></div>
+</section>
+
+<section>
+  <h2>3. 執行</h2>
+  <div class="row">
+    <button id="open">開啟 Gemini</button>
+    <button id="check">檢查畫面</button>
+    <button id="start" class="primary">儲存並開始</button>
+    <button id="stop" disabled>停止</button>
+    <button id="save">只儲存設定</button>
+    <label class="check"><input type="checkbox" id="skip" checked> 略過已完成的主題</label>
+  </div>
+  <p id="state" class="hint" style="margin:12px 0 4px">尚未開始</p>
+  <progress id="progress" value="0" max="1" aria-label="進度"></progress>
+  <div id="log" tabindex="0" aria-label="執行紀錄"></div>
+</section>
+
+<section>
+  <h2>4. 核對與匯出</h2>
+  <p class="hint">AI 可能寫錯條號、判決字號或見解，匯出前請核對。</p>
+  <label>要匯出的科目<select id="filter"></select></label>
+  <div class="row"><label class="check"><input type="checkbox" id="all"> 全選</label><button id="export" class="primary">匯出 JSON</button></div>
+  <div id="notes" style="margin-top:12px"></div>
+</section>
+
+<section>
+  <details>
+    <summary>手動擷取目前的回答</summary>
+    <p class="hint">在 Gemini 視窗自行提問後，將最後一則回答存成筆記。自動操作因改版而失效時也能使用。</p>
+    <div class="grid"><label>主題<input id="manual-topic"></label><label>存放位置<select id="manual-field"></select></label></div>
+    <button id="capture">擷取最後一則回答</button>
+  </details>
+</section>
+
+<section>
+  <details>
+    <summary>進階設定</summary>
+    <div class="grid" style="margin-top:12px">
+      <label>每次送出至少間隔（秒，10 以上）<input id="interval" type="number" min="10" max="600"></label>
+      <label>等待回答上限（分鐘）<input id="timeout" type="number" min="1" max="30"></label>
+    </div>
+    <label>Gemini 網址<small>可改成自己的 Gem 網址。</small><input id="startUrl"></label>
+    <label>瀏覽器位置<small>留白時自動尋找 Chrome 或 Edge。</small><input id="browser"></label>
+    <label class="check" style="margin-bottom:14px"><input type="checkbox" id="saveLink"> 在筆記的「網址」加入 Gemini 對話連結</label>
+    <p class="hint">Gemini 改版而找不到元素時，可修改下列 CSS 選擇器（每行一個，依序嘗試）。清空後儲存會恢復預設。</p>
+    <div class="grid" id="selectors"></div>
+  </details>
+</section>
+</main>
+<script>
+const KEY = new URLSearchParams(location.search).get('key');
+const FIELDS = { summary: '摘要（講義）', introduction: '簡介', transcript: '逐字稿／補充', personal_notes: '個人筆記', quiz: '隨堂測驗' };
+const SELECTORS = { editor: '輸入框', send: '送出按鈕', stop: '停止按鈕', response: '回答', content: '回答內容' };
+const $ = id => document.getElementById(id);
+const make = (tag, props = {}, ...children) => { const node = Object.assign(document.createElement(tag), props); node.append(...children); return node; };
+let steps = [], notes = [], selected = new Set(), known = new Set(), notesKey = '', running = false;
+
+async function api(method, path, body) {
+  let response;
+  try {
+    response = await fetch('/api/' + path, { method, headers: { 'X-Key': KEY }, body: body && JSON.stringify(body) });
+  } catch { throw new Error('無法連接程式，請確認程式視窗仍然開啟。'); }
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error);
+  return data;
+}
+function say(text, error = false) { $('message').textContent = text; $('message').className = error ? 'error' : ''; }
+function on(id, action) {
+  $(id).onclick = async () => {
+    const button = $(id); button.disabled = true;
+    try { await action(); } catch (error) { say(error.message, true); }
+    button.disabled = false; refresh();
+  };
+}
+const fieldOptions = value => Object.entries(FIELDS).map(([key, name]) => make('option', { value: key, textContent: name, selected: key === value }));
+
+function drawSteps() {
+  $('steps').replaceChildren(...steps.map((step, index) => {
+    const move = make('button', { textContent: '上移', disabled: index === 0, onclick: () => { [steps[index - 1], steps[index]] = [steps[index], steps[index - 1]]; drawSteps(); } });
+    return make('div', { className: 'step' },
+      make('div', { className: 'grid' },
+        make('label', {}, '步驟名稱', make('input', { value: step.name, oninput: event => { step.name = event.target.value; } })),
+        make('label', {}, '存放位置', make('select', { onchange: event => { step.field = event.target.value; } }, ...fieldOptions(step.field)))),
+      make('label', {}, '提示', make('textarea', { value: step.prompt, oninput: event => { step.prompt = event.target.value; } })),
+      make('div', { className: 'row' },
+        make('label', { className: 'check' }, make('input', { type: 'checkbox', checked: step.enabled, onchange: event => { step.enabled = event.target.checked; } }), '使用這個步驟'),
+        move, make('button', { textContent: '刪除步驟', onclick: () => { if (confirm(`確定刪除「${step.name}」？`)) { steps.splice(index, 1); drawSteps(); } } })));
+  }));
+}
+function show(settings) {
+  for (const id of ['subject', 'topics', 'interval', 'timeout', 'startUrl', 'browser']) $(id).value = settings[id];
+  $('saveLink').checked = settings.saveLink;
+  steps = settings.steps || []; drawSteps();
+  for (const key in SELECTORS) $('sel-' + key).value = settings.selectors[key].join('\n');
+}
+async function save() {
+  const settings = { saveLink: $('saveLink').checked, steps, interval: Math.round(Number($('interval').value)), timeout: Math.round(Number($('timeout').value)), selectors: {} };
+  for (const id of ['subject', 'topics', 'startUrl', 'browser']) settings[id] = $(id).value;
+  for (const key in SELECTORS) settings.selectors[key] = $('sel-' + key).value.split('\n').map(line => line.trim()).filter(Boolean);
+  show(await api('PUT', 'settings', settings));
+}
+
+function preview(note) {
+  const quiz = (note.quiz_questions || []).map((question, index) => {
+    const item = make('div', {}, make('p', {}, make('b', { textContent: `${index + 1}. ${question.question_text}` })));
+    for (const letter of ['a', 'b', 'c', 'd']) if (question['opt_' + letter]) item.append(make('p', { textContent: `(${letter.toUpperCase()}) ${question['opt_' + letter]}　— ${question[`exp_${letter}_text`]}` }));
+    item.append(make('p', { textContent: '答案：' + question.answer }));
+    return item.innerHTML;
+  }).join('');
+  // sandbox 不允許執行程式，只顯示內容。
+  return make('iframe', { title: note.topic, sandbox: '', srcdoc: `<meta charset="utf-8"><style>body{font:16px/1.7 "Microsoft JhengHei",sans-serif;padding:12px}table{border-collapse:collapse}td,th{border:1px solid #999;padding:6px}</style>`
+    + make('p', { textContent: note.introduction }).outerHTML + note.summary + note.transcript + (note.personal_notes || []).join('<hr>') + (quiz && '<h2>隨堂測驗</h2>' + quiz) });
+}
+const listed = () => notes.filter(note => note.subject === $('filter').value);
+function drawNotes() {
+  const subjects = [...new Set(notes.map(note => note.subject))];
+  const current = subjects.includes($('filter').value) ? $('filter').value : subjects.at(-1);
+  $('filter').replaceChildren(...subjects.map(name => make('option', { value: name, textContent: name, selected: name === current })));
+  const rows = listed();
+  $('all').checked = rows.length > 0 && rows.every(note => selected.has(note.id));
+  $('notes').replaceChildren(...(rows.length ? rows.map(note => {
+    const box = make('div', { className: 'note' });
+    const info = make('label', { className: 'check grow' },
+      make('input', { type: 'checkbox', checked: selected.has(note.id), onchange: event => { selected[event.target.checked ? 'add' : 'delete'](note.id); drawNotes(); } }),
+      make('span', {}, make('strong', { textContent: note.topic }), make('small', { textContent: `${(note.quiz_questions || []).length} 題測驗` })));
+    const toggle = make('button', { textContent: '預覽', onclick: () => { const frame = box.querySelector('iframe'); if (frame) frame.remove(); else box.append(preview(note)); toggle.textContent = frame ? '預覽' : '收合'; } });
+    const remove = make('button', { textContent: '刪除', onclick: async () => { if (!confirm(`確定刪除「${note.topic}」？`)) return; try { await api('POST', 'delete', { ID: note.id }); await refresh(); } catch (error) { say(error.message, true); } } });
+    box.append(make('div', { className: 'row' }, info, toggle, remove), ...(note.warnings || []).map(text => make('div', { className: 'warn', textContent: '⚠ ' + text })));
+    return box;
+  }) : [make('p', { className: 'hint', textContent: '目前沒有筆記。' })]));
+}
+
+let offline = false;
+async function refresh() {
+  try {
+    const status = await api('GET', 'status');
+    if (offline) { offline = false; say(''); }
+    running = status.running;
+    $('start').disabled = running; $('stop').disabled = !running;
+    $('state').textContent = running ? `執行中 ${status.done}／${status.total}：${status.current}` : status.total ? `已完成 ${status.done}／${status.total}` : '尚未開始';
+    $('progress').max = status.total || 1; $('progress').value = status.done;
+    const text = status.log.join('\n'), log = $('log');
+    if (log.textContent !== text) { log.textContent = text; log.scrollTop = log.scrollHeight; }
+    const latest = await api('GET', 'notes'), key = JSON.stringify(latest);
+    if (key !== notesKey) {
+      notesKey = key; notes = latest;
+      for (const note of notes) if (!known.has(note.id)) { known.add(note.id); selected.add(note.id); }
+      drawNotes();
+    }
+  } catch (error) { offline = true; say(error.message, true); }
+}
+
+on('open', async () => { say('正在開啟瀏覽器…'); await api('POST', 'open'); say('請在開啟的視窗登入 Gemini，並選擇模型。登入資料只留在這台電腦。'); });
+on('check', async () => {
+  const result = await api('POST', 'check');
+  say(result.problem || `輸入框：${result.editor ? '找到' : '找不到'}　回答：${result.responses} 則　送出按鈕：${result.send ? '找到' : '目前未顯示（有些版本輸入文字後才出現）'}`, Boolean(result.problem) || !result.editor);
+});
+on('save', async () => { await save(); say('設定已儲存。'); });
+on('start', async () => { await save(); await api('POST', 'start', { skipDone: $('skip').checked }); say('已開始。執行期間請不要在 Gemini 視窗輸入文字。'); });
+on('stop', async () => { await api('POST', 'stop'); });
+on('capture', async () => { await api('POST', 'capture', { Subject: $('subject').value, Topic: $('manual-topic').value, Field: $('manual-field').value }); say('已擷取，請在「核對與匯出」確認。'); });
+on('export', async () => {
+  const rows = listed().filter(note => selected.has(note.id));
+  const data = await api('POST', 'export', { IDs: rows.map(note => note.id) });
+  const now = new Date(), stamp = [now.getFullYear(), now.getMonth() + 1, now.getDate(), now.getHours(), now.getMinutes()].map(n => String(n).padStart(2, '0')).join('');
+  const link = make('a', { href: URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })), download: `${$('filter').value.replace(/[\\/:*?"<>|]/g, '_')}_${stamp}.json` });
+  document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  say(`已匯出 ${rows.length} 講。請到後台「個人讀書筆記專區」匯入這個 JSON 檔案。`);
+});
+$('add-step').onclick = () => { steps.push({ name: '新步驟', field: 'personal_notes', prompt: '', enabled: true }); drawSteps(); };
+on('reset-steps', async () => { if (confirm('目前的提示會換成預設內容，確定嗎？')) { steps = (await api('GET', 'defaults')).steps; drawSteps(); } });
+$('filter').onchange = drawNotes;
+$('all').onchange = event => { for (const note of listed()) selected[event.target.checked ? 'add' : 'delete'](note.id); drawNotes(); };
+$('manual-field').append(...fieldOptions('summary'));
+$('selectors').append(...Object.entries(SELECTORS).map(([key, name]) => make('label', {}, name, make('textarea', { id: 'sel-' + key, spellcheck: false }))));
+api('GET', 'settings').then(show).catch(error => say(error.message, true));
+refresh(); setInterval(refresh, 1500);
+</script>
+</body>
+</html>

@@ -1,0 +1,37 @@
+<!DOCTYPE html><html lang="zh-Hant"><meta charset="utf-8"><title>模擬 Gemini</title>
+<body><div id="chat"></div>
+<rich-textarea><div class="ql-editor" contenteditable="true" role="textbox" style="min-height:40px;border:1px solid"></div><div class="ql-clipboard" contenteditable="true" style="display:none"></div></rich-textarea>
+<div id="action"></div>
+<script nonce="t">
+// 模擬 Gemini 的主要結構：有文字才出現送出鈕、逐步輸出、產生期間顯示停止鈕。
+const $ = s => document.querySelector(s), el = (tag, props = {}, ...kids) => { const n = document.createElement(tag); for (const k in props) n.setAttribute(k, props[k]); n.append(...kids); return n; };
+const editor = $('.ql-editor');
+let count = 0;
+editor.addEventListener('input', () => { if (!$('.send-button')) { const b = el('button', { class: 'send-button', 'aria-label': '傳送訊息' }, '送出'); b.onclick = send; $('#action').replaceChildren(b); } });
+const cell = (tag, text) => el(tag, {}, el('span', {}, text));
+function lecture(prompt) {
+  const link = el('a', { href: 'https://www.google.com/url?q=https%3A%2F%2Flaw.moj.gov.tw%2F&sa=D' }, '民法');
+  return [
+    el('h2', {}, '核心概念'), el('p', {}, '第 758 條 ', el('b', {}, '登記生效'), ' <b>不是標籤</b> ', link, el('source-footnote', {}, el('button', {}, '來源圖示'))),
+    el('response-element', {}, el('table-block', {}, el('div', { class: 'table-content' }, el('table', {}, el('thead', {}, el('tr', {}, cell('td', '學說'), cell('td', '內容'))), el('tbody', {}, el('tr', {}, cell('td', '甲說'), cell('td', '肯定'))))), el('div', { class: 'table-footer' }, el('button', {}, '匯出到試算表')))),
+    el('ul', {}, el('li', {}, el('p', {}, '要件一'))), el('span', { class: 'math-inline', 'data-math': 'a+b' }, 'ab'), el('p', {}, '提示長度 ' + prompt.length)
+  ];
+}
+const row = n => ({ question_text: `第 ${n} 題`, opt_a: '甲', opt_b: '乙', opt_c: '丙', opt_d: '丁', answer: 'B', exp_a_text: '錯', exp_b_text: '對', exp_c_text: '錯', exp_d_text: '錯' });
+function reply(prompt) {
+  if (prompt.includes('JSON')) return [el('p', {}, '以下是測驗：'), el('code-block', {}, el('div', { class: 'code-block-decoration' }, 'JSON', el('button', {}, '複製')), el('pre', {}, el('code', {}, prompt.includes('壞掉') ? '[{"question_text": ' : JSON.stringify([row(1), row(2)], null, 2))))];
+  if (prompt.includes('簡介')) return [el('p', {}, '這是簡介。')];
+  if (prompt.includes('達到上限')) return [el('p', {}, '你已達到今天的用量上限，請稍後再試。')];
+  return lecture(prompt);
+}
+async function send() {
+  const prompt = editor.innerText; editor.replaceChildren();
+  const stop = el('button', { class: 'send-button stop', 'aria-label': '停止回覆' }, '停止'); $('#action').replaceChildren(stop);
+  const markdown = el('div', { class: 'markdown' });
+  await new Promise(r => setTimeout(r, 200));
+  $('#chat').append(el('user-query', {}, prompt), el('model-response', {}, el('model-thoughts', {}, '思考過程'), el('message-content', {}, markdown), el('message-actions', {}, el('button', {}, '複製'))));
+  history.replaceState(null, '', '/app/chat' + (++count));
+  for (const node of reply(prompt)) { await new Promise(r => setTimeout(r, 400)); markdown.append(node); }
+  await new Promise(r => setTimeout(r, 200)); $('#action').replaceChildren();
+}
+</script></body></html>
