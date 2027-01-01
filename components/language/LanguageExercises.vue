@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
-import { compareAnswer } from '~/lib/language/answers';
+import { compareAnswer, RESULT_TEXT } from '~/lib/language/answers';
 
 const props = defineProps({ exercises: { type: Array, required: true }, languageName: { type: String, required: true }, langCode: { type: String, required: true }, saved: { type: Object, default: null } });
 const emit = defineEmits(['speak', 'result']);
@@ -23,7 +23,6 @@ function check(exercise, state) {
 }
 function retry(index) { states.value[index] = blank(); }
 function restart() { states.value = props.exercises.map(blank); }
-const feedback = { exact: '✓ 答對了。', accent: '✓ 拼字正確，但重音或變音符號不同，請看正確寫法。', wrong: '✗ 還不對。' };
 </script>
 
 <template>
@@ -51,7 +50,7 @@ const feedback = { exact: '✓ 答對了。', accent: '✓ 拼字正確，但重
       </form>
       <button v-if="!states[index].result" type="button" class="primary" :disabled="!ready(exercise, states[index])" @click="check(exercise, states[index])">確認答案</button>
       <div v-else class="feedback" role="status">
-        <p><b>{{ feedback[states[index].result] }}</b></p>
+        <p><b>{{ RESULT_TEXT[states[index].result] }}</b></p>
         <p v-if="exercise.accept">正確答案：<strong :lang="langCode">{{ exercise.accept.join('　或　') }}</strong> <button type="button" aria-label="朗讀正確答案" @click="emit('speak', exercise.type === 'fill' ? exercise.question.replace(/_{2,}/, exercise.accept[0]) : exercise.accept[0])">🔊</button></p>
         <p v-if="exercise.explanation">{{ exercise.explanation }}</p>
         <button v-if="states[index].result === 'wrong'" type="button" @click="retry(index)">再試一次</button>
@@ -64,7 +63,7 @@ const feedback = { exact: '✓ 答對了。', accent: '✓ 拼字正確，但重
 <style scoped>
 .exercises{margin-top:24px;padding:25px;border:1px solid #eadfce;border-radius:18px;background:#fff}
 .head{display:flex;justify-content:space-between;align-items:end;gap:12px}.head span{color:var(--label);font-weight:900;letter-spacing:.1em}.head h2{margin:4px 0}.head p{margin:0;color:#6b645d;font-weight:800}
-.item{margin-top:16px;padding:18px;border:1px solid #e7ded2;border-left:5px solid #d6d3d1;border-radius:12px}.item.exact,.item.accent{border-left-color:#16a34a}.item.wrong{border-left-color:#dc2626}
+.item{margin-top:16px;padding:18px;border:1px solid #e7ded2;border-left:5px solid #d6d3d1;border-radius:12px}.item.exact,.item.accent,.item.spacing{border-left-color:#16a34a}.item.wrong{border-left-color:#dc2626}
 h3{margin:0 0 10px;font-size:19px;line-height:1.6;white-space:pre-line}h3 small{display:block;color:#6b645d;font-size:13px}
 .hint{margin:0 0 10px;color:#57534e}
 button{padding:10px 14px;border:1px solid #d6d3d1;border-radius:9px;background:#fff;color:#27231d;cursor:pointer;font:inherit;font-weight:700}button:disabled{cursor:default}

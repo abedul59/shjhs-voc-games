@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { compareAnswer, makeCloze } from '~/lib/language/answers';
+import { compareAnswer, makeCloze, RESULT_TEXT } from '~/lib/language/answers';
 import { orderGameOptions } from '~/lib/game-choice-order';
 import { isDue, isMistake, recordWord } from '~/lib/language/review';
 import { activatePrivateLanguageSpeech } from '~/utils/privateLanguageSpeech';
@@ -211,7 +211,7 @@ onBeforeUnmount(() => { if (started.value) quit(); });
       <template v-else-if="isTyping">
         <div v-if="engine === 'dictation'" class="speakers"><button type="button" @click="speak(current.term)">🔊 播放題目</button><button type="button" @click="speak(current.term, 0.6)">🐢 慢速</button></div>
         <h2 :lang="engine === 'clozeSpell' ? langCode : undefined">{{ engine === 'dictation' ? `寫下聽到的${name}` : engine === 'clozeSpell' ? cloze.sentence : current.zh }}</h2>
-        <p v-if="engine === 'clozeSpell'" class="hint">{{ current.exZh }}（{{ current.zh }}）</p><p v-else-if="engine === 'spell' && current.pos" class="hint">{{ current.pos }}</p>
+        <p v-if="engine === 'clozeSpell'" class="hint">{{ current.exZh }}（{{ current.zh }}<template v-if="cloze.answer !== current.term">，原形 {{ current.term }}</template>）</p><p v-else-if="engine === 'spell' && current.pos" class="hint">{{ current.pos }}</p>
         <form @submit.prevent="submitTyped"><input ref="input" v-model="typed" :lang="langCode" autocomplete="off" autocapitalize="off" spellcheck="false" :readonly="Boolean(answered)" :aria-label="`輸入${name}`" :placeholder="`輸入${name}……`"><button v-if="!answered" class="primary" :disabled="!typed.trim()">確認</button></form>
         <div v-if="course.letters && !answered" class="letters"><button v-for="letter in course.letters" :key="letter" type="button" @click="typed += letter; input?.focus()">{{ letter }}</button></div>
       </template>
@@ -228,7 +228,7 @@ onBeforeUnmount(() => { if (started.value) quit(); });
       </template>
 
       <div v-if="answered && engine !== 'flash'" class="feedback" :class="answered" role="status">
-        <p><b>{{ answered === 'exact' ? '✓ 答對了' : answered === 'accent' ? '✓ 拼字正確，但重音或變音符號不同' : '✗ 答錯了，已加入錯題本' }}</b></p>
+        <p><b>{{ answered === 'wrong' ? '✗ 答錯了，已加入錯題本' : RESULT_TEXT[answered] }}</b></p>
         <p><strong :lang="langCode">{{ engine === 'order' ? current.ex : current.term }}</strong>　{{ engine === 'order' ? '' : current.zh }}<template v-if="current.forms">（{{ current.forms }}）</template> <button type="button" aria-label="朗讀" @click="speak(engine === 'order' || engine === 'sentence' ? current.ex : current.term)">🔊</button></p>
         <p v-if="current.ex && engine !== 'order'"><span :lang="langCode">{{ current.ex }}</span><br>{{ current.exZh }}</p>
         <button type="button" class="primary" @click="next">{{ questionIndex >= questions.length - 1 ? '看結果' : '下一題' }}</button>
