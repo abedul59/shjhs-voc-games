@@ -18,7 +18,7 @@ from unittest import mock
 
 import app
 from browser import Browser, find_browser
-from exporter import export_json, export_rows, export_zip, to_markdown
+from exporter import export_json, export_name, export_rows, export_zip, to_markdown
 from notes import FIELDS, NO_TOOL, Store, UserError, fill_prompt, new_note, parse_quiz, parse_topics, preview_parts, with_end_mark
 from runner import Runner, choose_option
 
@@ -77,6 +77,11 @@ class NotesTest(unittest.TestCase):
         for notes in ([], [new_note('民法', '一'), new_note('刑法', '一')]):
             with self.assertRaises(UserError):
                 export_rows(notes)
+
+    def test_export_name(self):
+        rows = export_rows([new_note('民法', topic) for topic in ('扶養', '監護')])
+        self.assertEqual((export_name(rows[:1]), export_name(rows)), ('扶養', '扶養等2講'))
+        self.assertEqual(export_name([{'topic': '第 1 講：A/B?.'}]), '第 1 講：A_B_')
 
     def test_choose_option(self):
         self.assertEqual(choose_option(['請深入說明', '是']), '是')
@@ -203,8 +208,9 @@ class AppTest(unittest.TestCase):
         window.tree.selection_set(window.tree.get_children()[1])
         window.root.update()
         self.assertIn('標題二', window.preview.get('1.0', 'end'))
-        with mock.patch.object(app.filedialog, 'asksaveasfilename', return_value=str(path)), mock.patch.object(app.messagebox, 'showinfo'):
+        with mock.patch.object(app.filedialog, 'asksaveasfilename', return_value=str(path)) as dialog, mock.patch.object(app.messagebox, 'showinfo'):
             window.export()
+        self.assertEqual(dialog.call_args.kwargs['initialfile'], '二.zip')
         self.assertEqual([row['topic'] for row in json.loads(zipfile.ZipFile(path).read('complete.json'))['course_notes']], ['二'])
         with mock.patch.object(app.messagebox, 'askyesno', return_value=True):
             window.delete_notes()

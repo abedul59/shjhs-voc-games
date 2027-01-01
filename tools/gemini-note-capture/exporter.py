@@ -39,6 +39,12 @@ def export_rows(notes, save_link=True):
     return rows
 
 
+def export_name(rows):
+    """以主題命名；去除 Windows 檔名不允許的字元。"""
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', '_', rows[0]['topic'])[:80].strip(' .') or '筆記'
+    return f'{name}等{len(rows)}講' if len(rows) > 1 else name
+
+
 def export_json(rows):
     return json.dumps({'course_notes': rows}, ensure_ascii=False, indent=2)
 

@@ -13,7 +13,7 @@ from tkinter import filedialog, font, messagebox, simpledialog, ttk
 from tkinter.scrolledtext import ScrolledText
 
 from browser import Browser
-from exporter import export_json, export_rows, export_zip
+from exporter import export_json, export_name, export_rows, export_zip
 from notes import DEFAULT_CHECK, DEFAULT_FOLLOW, DEFAULT_SELECTORS, EXAMPLE_STEPS, FIELDS, GEMINI_URL, GUIDED, MAX_REPEAT, NO_TOOL, THINKING, VERSION, Store, UserError, preview_parts
 from runner import Runner
 
@@ -518,8 +518,7 @@ class App:
         chosen = set(self.tree.selection())
         notes = [note for note in self.notes if note['id'] in chosen]
         rows = export_rows(notes, self.save_link.get())
-        name = re.sub(r'[\\/:*?"<>|]', '_', notes[0]['subject'])
-        path = filedialog.asksaveasfilename(parent=self.root, defaultextension='.zip', filetypes=[('壓縮檔（JSON、CSV、Markdown）', '*.zip'), ('只有 JSON', '*.json')], initialfile=f'{name}_{time.strftime("%Y%m%d%H%M")}')
+        path = filedialog.asksaveasfilename(parent=self.root, defaultextension='.zip', filetypes=[('壓縮檔（JSON、CSV、Markdown）', '*.zip'), ('只有 JSON', '*.json')], initialfile=export_name(rows) + '.zip')
         if path:
             only_json = path.lower().endswith('.json')
             Path(path).write_bytes(export_json(rows).encode() if only_json else export_zip(rows))
