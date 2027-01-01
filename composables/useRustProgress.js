@@ -28,7 +28,14 @@ export function useRustProgress() {
   const syncError = ref('');
   const migratedFromBrowser = ref(false);
 
+  // 讀取失敗時畫面上只有空白進度，絕不可寫回資料庫。
+  let canSave = false;
+
   async function saveProgress(value) {
+    if (!canSave) {
+      syncError.value = '尚未成功讀取資料庫進度，為避免覆蓋原有紀錄，這次沒有保存。請重新整理後再試。';
+      throw new Error('progress-not-loaded');
+    }
     isSaving.value = true;
     syncError.value = '';
     const progress = normalizeProgress(value);
@@ -50,6 +57,7 @@ export function useRustProgress() {
   }
 
   async function loadProgress() {
+    canSave = false;
     isLoading.value = true;
     syncError.value = '';
 
@@ -61,6 +69,7 @@ export function useRustProgress() {
         .maybeSingle();
 
       if (error) throw error;
+      canSave = true;
       if (data?.progress) return normalizeProgress(data.progress);
 
       const legacy = readLegacyProgress();
