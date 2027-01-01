@@ -4,7 +4,7 @@ import threading
 import time
 
 from browser import PageClosed
-from notes import END_MARK, FIELDS, GUIDED, NO_TOOL, THINKING, VERSION, UserError, covered, fill_prompt, lecture_text, new_note, parse_quiz, parse_topics, with_end_mark
+from notes import END_MARK, FIELDS, GUIDED, NO_TOOL, THINKING, VERSION, UserError, covered, fill_prompt, lecture_text, panel_answer, panel_question, panel_stem, new_note, parse_quiz, parse_topics, with_end_mark
 
 LIMIT = re.compile(r'(已達|達到|超過).{0,20}(上限|限制)|用量.{0,10}上限|reached.{0,30}limit|limit.{0,20}reset|稍後再試|try again (later|in)|發生錯誤|something went wrong', re.I)
 
@@ -60,6 +60,15 @@ def check_blocked(state):
 
 def apply(note, field, answer):
     """將回答放入指定欄位；同一欄位有多個步驟時依序接上。"""
+    known = {question['question_text'] for question in note['quiz_questions']}
+    questions = [question for question in answer.get('questions', []) if question['question_text'] not in known]
+    note['quiz_questions'] += questions
+    if missing := sum(not question['answer'] for question in questions):
+        note['warnings'].append(f'有 {missing} 題測驗無法取得正確答案，請匯入後補上')
+    if answer.get('analysis'):
+        note['summary'] += f'<h2>測驗重點分析</h2>{answer["analysis"]}'
+    if not answer['text'] or (field == 'quiz' and questions and not answer['code']):
+        return
     if field in ('summary', 'transcript'):
         note[field] += answer['html']
     elif field == 'personal_notes':
@@ -76,6 +85,10 @@ class Runner:
     unknown_settle = 45.0  # 看不到完成按鈕時，等待更久才視為完成
     no_answer = 60.0  # 提示仍留在輸入框多久視為沒有送出
     max_presses = 5  # 連續按幾次選項後，改送一次接續提示詞
+    quiz_wait = 1.0  # 測驗面板每個動作之間的間隔
+    quiz_reveal = 8.0  # 作答後等待顯示正確答案的時間
+    quiz_load = 30.0  # 等待下一題或結果頁載入的時間
+    quiz_result = 90.0  # 等待測驗分析完成的時間
     no_reaction = 20.0  # 按選項後多久沒有新回答視為沒有反應
     retry_wait = 30.0
     new_chats = 2  # 每個步驟最多換幾次新對話
@@ -249,7 +262,7 @@ class Runner:
             if finished:
                 answer['text'] = answer['text'].replace(END_MARK, '').strip(' 。\n')
                 answer['html'] = re.sub(r'<p>\s*。?\s*</p>', '', answer['html'].replace(END_MARK, ''))
-            if answer['text']:
+            if answer['text'] or answer.get('questions') or answer.get('analysis'):
                 self._apply_text(note, topic, step, answer)
             if finished:
                 # 檢查時沒有補充內容，或已檢查三次，就視為完整。
@@ -667,14 +680,89 @@ class Runner:
         """等待新的回答完成。optional：一段時間沒有反應時回傳 None，而不是視為錯誤。"""
         self.waiting = self.sent
         try:
-            self._wait_answer(page, settings, before, optional)
+            received = self._wait_answer(page, settings, before, optional)
         except NoReaction:
             return None
         finally:
             self.waiting = None
-        return self._checked_answer(page, settings)
+        # 只出現測驗面板、沒有文字回答時，不可重複擷取上一則。
+        answer = self._checked_answer(page, settings) if received else {'url': page.run('address'), 'html': '', 'text': '', 'code': []}
+        answer['questions'], answer['analysis'] = self._take_quiz(page)
+        return answer
+
+    def _take_quiz(self, page):
+        """出現測驗面板時逐題作答、保存題目與分析，再關閉面板讓對話繼續。"""
+        def read():
+            return page.run('quizPanel', self.selectors)
+        panel, questions, analysis = read(), [], ''
+        if not panel:
+            return questions, analysis
+        self.log('出現測驗，自動作答並保存題目。')
+        while panel and panel['options'] and len(questions) < 50:
+            before, stem = panel, panel_stem(panel)
+            for mouse in (False, True):
+                if panel_answer(panel):
+                    break
+                # 任選一個答案；作答後才會顯示正解與詳解。
+                target = page.run('quizOption', self.selectors, 0, mouse)
+                if mouse and target:
+                    page.click(target)
+                self._until(lambda: panel_answer(read() or before), self.quiz_reveal)
+                panel = read() or panel
+            self._wait(self.quiz_wait)
+            panel = read() or panel
+            questions.append(panel_question(before, panel))
+
+            def moved():
+                now = read()
+                return not now or not now['options'] or panel_stem(now) != stem
+            for mouse in (False, True):
+                target = page.run('quizNext', self.selectors, mouse)
+                if mouse and target:
+                    page.click(target)
+                if self._until(moved, self.quiz_reveal):
+                    break
+            else:
+                self.log('⚠ 測驗無法前往下一題，改為關閉測驗並繼續。')
+                self._save_outline(page)
+                break
+            self._wait(self.quiz_wait)
+            panel = self._until(read, self.quiz_load)  # 換題或產生分析時可能短暫空白
+        else:
+            analysis = self._quiz_analysis(read)
+        self._close_quiz(page, read)
+        self.log(f'已保存測驗 {len(questions)} 題' + ('與重點分析。' if analysis else '。'))
+        return questions, analysis
+
+    def _quiz_analysis(self, read):
+        """等待結果頁的分析寫完；「繼續學習」以下是其他功能，不保存。"""
+        started = changed = time.monotonic()
+        last = ''
+        while time.monotonic() - started < self.quiz_result:
+            source = (read() or {'html': ''})['html']
+            now = time.monotonic()
+            if source != last:
+                last, changed = source, now
+            if now - changed >= (self.settle if last else self.quiz_load):
+                break
+            self._wait(self.poll)
+        source = re.split(r'(?:<h[1-6]>)?\s*(?:繼續學習|Keep learning)\s*(?:</h[1-6]>)?', last, maxsplit=1)[0]
+        # 沒有條列或段落時只有分數，不算分析。
+        return re.sub(r'(?:<hr>)+$', '', source) if re.search(r'<(?:li|p)>', source) else ''
+
+    def _close_quiz(self, page, read):
+        for _ in range(3):
+            if not read():
+                return
+            if not page.run('closeQuiz', self.selectors):
+                page.press_escape()
+            self._until(lambda: not read(), 3)
+        if read():
+            self._save_outline(page)
+            raise UserError('測驗已作答，但無法關閉測驗面板，請自行關閉')
 
     def _wait_answer(self, page, settings, before, optional):
+        """回傳是否有新的文字回答；只有測驗面板或空白回答時為 False。"""
         changed, last = self.sent, None
         while True:
             self._wait(self.poll)
@@ -685,7 +773,13 @@ class Runner:
             answered = state['count'] > before and state['length'] > 0
             if not state['generating']:
                 if answered and now - changed >= (self.settle if state['finished'] else self.unknown_settle):
-                    break
+                    return True
+                if now - changed >= min(self.settle, 2) and page.run('quizPanel', self.selectors):
+                    return answered
+                if state['count'] > before and not answered and now - changed >= self.unknown_settle:
+                    self._save_outline(page)
+                    self.log('⚠ Gemini 的回答沒有文字，略過並繼續。')
+                    return False
                 if not answered and LIMIT.search(state['alerts']):
                     raise UserError(f'Gemini 顯示「{state["alerts"].splitlines()[0]}」')
                 if optional and state['count'] <= before and now - self.sent > self.no_reaction:
@@ -698,6 +792,7 @@ class Runner:
                 self._until(lambda: not self._inspect(page)['generating'], 10)
                 raise Refused(f'Gemini 思考超過 {settings["stall"]} 秒仍沒有任何內容，已停止')
             if now - self.sent > settings['timeout'] * 60:
+                self._save_outline(page)
                 raise UserError(f'等待超過 {settings["timeout"]} 分鐘')
 
     def _checked_answer(self, page, settings):

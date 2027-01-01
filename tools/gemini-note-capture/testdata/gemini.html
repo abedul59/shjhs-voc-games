@@ -60,6 +60,23 @@ function reply(prompt) {
   if (prompt.includes('達到上限')) return [el('p', {}, '你已達到今天的用量上限，請稍後再試。')];
   return lecture(prompt);
 }
+// 依實際畫面：選項按下後顯示正解與詳解，最後是分析頁；面板開啟時蓋住對話與輸入框。
+function quiz() {
+  const data = [['甲入監，何人為監護人？', ['丁', '甲', '戊', '己'], 0], ['何者有效？', ['買賣', '贈與', '清償稅捐', '設定抵押'], 2]];
+  const panel = el('div', { class: 'x1' }), body = el('div', {}), back = el('button', { 'aria-label': '關閉面板' }, icon('chevron_left'));
+  back.onclick = () => { panel.remove(); $('#chat').style.display = $('#input').style.display = ''; };
+  const show = index => {
+    if (index === data.length) {
+      const more = el('div', {}); body.replaceChildren(el('p', {}, '分析中'), el('h2', {}, '繼續學習'), el('div', { role: 'button' }, '學習', el('p', {}, '研讀指南')), el('button', {}, '檢視'), el('button', {}, '參加其他測驗'));
+      setTimeout(() => body.firstChild.replaceWith(el('ul', {}, el('li', {}, '第 1096 條消極資格')), el('hr', {})), 500); return;
+    }
+    const [stem, options, right] = data[index], next = el('button', {}, '繼續'); next.onclick = () => { body.replaceChildren(); setTimeout(() => show(index + 1), 1500); };
+    const boxes = options.map((text, n) => { const box = el('div', { class: 'o' }, el('button', { style: 'display:block' }, el('span', {}, 'ABCD'[n] + '.'), el('span', {}, text))); box.firstChild.onclick = () => { if (body.querySelector('.r')) return; for (const k of new Set([n, right])) boxes[k].append(...(k === n ? [el('span', {}, '(你的答案)')] : []), el('span', { class: 'r' }, k === right ? '正確答案' : '答錯題數'), el('p', {}, `理由${'ABCD'[k]}`)); }; return box; });
+    body.replaceChildren(el('div', {}, `${index + 1}/${data.length}`), el('span', {}, '0'), el('span', {}, '0'), el('div', {}, `第 ${index + 1} 題`), el('p', {}, stem), el('div', {}, ...boxes), el('button', {}, '提示'), el('button', { disabled: '' }, '返回'), next);
+  };
+  panel.append(back, el('button', { 'aria-label': '分享' }, icon('share')), body); document.body.append(panel); show(0);
+  $('#chat').style.display = $('#input').style.display = 'none';
+}
 async function send(_event, text) {
   const prompt = text || editor.innerText; editor.replaceChildren();
   const stop = el('button', { class: 'send-button stop', 'aria-label': '停止回覆' }, '停止'); $('#action').replaceChildren(stop);
@@ -69,6 +86,8 @@ async function send(_event, text) {
   history.replaceState(null, '', '/app/chat' + (++count));
   // 一直思考、沒有輸出，直到按下停止。
   if (prompt.includes('會卡住') && prompt.includes('請繼續') && !prompt.includes('已經講解過')) { await new Promise(r => { stop.onclick = r; }); document.title = '已停止'; $('#action').replaceChildren(); return; }
+  // 只出現測驗面板，沒有文字回答。
+  if (prompt.includes('出現測驗')) { await new Promise(r => setTimeout(r, 300)); $('#action').replaceChildren(); quiz(); return; }
   const nodes = reply(prompt);
   for (const node of nodes.length > 1 ? nodes.slice(0, -1) : nodes) { await new Promise(r => setTimeout(r, 400)); markdown.append(node); }
   // 產生途中停頓且停止鈕消失，仍不可視為完成。

@@ -345,6 +345,21 @@ class CaptureTest(unittest.TestCase):
         self.run_topics('提供建議')
         self.assertNotIn('按是', self.store.find('民法物權', '提供建議')['summary'])
 
+    def test_quiz_panel_is_answered(self):
+        steps = self.store.settings['steps'][:1]
+        steps[0].update(prompt='{{主題}}', repeat=2, follow='出現測驗，請繼續', check='')
+        self.change(steps=steps, model='', thinking='')
+        self.runner.quiz_wait, self.runner.quiz_reveal = 0.1, 3
+        log = self.run_topics('第 1 講')
+        note = self.store.notes[0]
+        # 第二次出現相同題目時不重複保存。
+        self.assertEqual([(q['question_text'], q['opt_c'], q['answer'], q['exp_a_text'], q['exp_b_text'], q['exp_c_text']) for q in note['quiz_questions']],
+                         [('甲入監，何人為監護人？', '戊', 'A', '理由A', '', ''), ('何者有效？', '清償稅捐', 'C', '理由A', '', '理由C')], log)
+        self.assertTrue(note['summary'].startswith('<h2>核心概念</h2>'))
+        self.assertIn('<h2>測驗重點分析</h2><ul><li>第 1096 條消極資格</li></ul>', note['summary'])
+        self.assertNotIn('繼續學習', note['summary'])
+        self.assertEqual(note['summary'].count('核心概念'), 1)
+
     def test_question_option_is_pressed(self):
         steps = self.store.settings['steps'][:1]
         steps[0].update(prompt='{{主題}}', repeat=2, check='')

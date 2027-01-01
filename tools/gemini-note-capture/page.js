@@ -257,6 +257,7 @@ function toolEvidence(selectors, names, chips, hints) {
   };
 }
 
+const address = () => location.href;
 function pressStop(selectors) {
   const button = firstVisible(selectors.stop);
   button?.click();
@@ -287,11 +288,95 @@ function pressOption(selectors, text) {
   return true;
 }
 
+// ---- 測驗面板 ----
+// 依畫面文字與結構辨識（A. B. C. D. 選項、「第 1 題」或「1/4」、「繼續」），不依賴 class 名稱。
+const NEXT_LABEL = /^(?:繼續|下一題|下一步|完成|提交|送出答案|檢查答案|查看結果|顯示結果|continue|next|finish|submit|check|see results)$/i;
+const RESULT_LABEL = /^(?:參加其他測驗|再測驗一次|重新測驗|重新作答|take another quiz|retake quiz|try again)$/i;
+const buttonText = node => lines(node).join(' ');
+const visibleTexts = (root, before = null) => {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const result = [];
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    if (before && (before.contains(node) || before.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) break;
+    if (node.data.trim() && visible(node.parentElement) && !node.parentElement.closest('mat-icon, [class*="google-symbols"], [class*="material-icons"], script, style')) result.push(node.data.replace(/\s+/g, ' '));
+  }
+  return result;
+};
+// 往外找到不含輸入框與其他回答的最外層，即測驗面板本身。
+function quizRoot(selectors, node) {
+  const outside = [...selectors.editor, ...selectors.response].flatMap(selector => { try { return [...document.querySelectorAll(selector)]; } catch { return []; } });
+  let root = node;
+  while (root.parentElement && root.parentElement !== document.body && !outside.some(item => root.parentElement.contains(item))) root = root.parentElement;
+  return root;
+}
+function findQuiz(selectors) {
+  const buttons = [...document.querySelectorAll('button, [role="button"]')].filter(visible);
+  const result = buttons.find(node => RESULT_LABEL.test(buttonText(node)));
+  if (result) return { root: quizRoot(selectors, result), options: [], result: true };
+  for (const next of buttons.filter(node => NEXT_LABEL.test(buttonText(node)))) {
+    const root = quizRoot(selectors, next);
+    const marks = [];
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const match = /^\s*([A-F])\s*[.．、)）](?:\s|$)/.exec(walker.currentNode.data);
+      const node = walker.currentNode.parentElement;
+      if (match && match[1] === 'ABCDEF'[marks.length] && visible(node)) marks.push({ letter: match[1], node });
+    }
+    if (marks.length < 2 || !/第\s*\d+\s*題|question\s*\d+|\d+\s*\/\s*\d+/i.test(visibleTexts(root).join(' '))) continue;
+    // 每個選項取「只包含自己標號」的最外層。
+    const options = marks.map(({ letter, node }) => {
+      let box = node;
+      while (box.parentElement && box.parentElement !== root && !marks.some(other => other.node !== node && box.parentElement.contains(other.node)) && !box.parentElement.contains(next)) box = box.parentElement;
+      return { letter, node, box };
+    });
+    return { root, options, next, result: false };
+  }
+  return null;
+}
+function quizPanel(selectors) {
+  const quiz = findQuiz(selectors);
+  if (!quiz) return null;
+  return {
+    result: quiz.result,
+    html: quiz.result ? tidy(clean(quiz.root)) : '',
+    heading: quiz.result ? '' : visibleTexts(quiz.root, quiz.options[0].box).join(''),
+    options: quiz.options.map(({ letter, box }) => ({ letter, texts: visibleTexts(box) }))
+  };
+}
+// 第一次以網頁事件點擊；mouse 為真時回傳位置，改由滑鼠點擊。
+function quizOption(selectors, index, mouse = false) {
+  const option = findQuiz(selectors)?.options[index];
+  if (!option) return null;
+  if (mouse) return point(option.node);
+  option.node.scrollIntoView({ block: 'center' });
+  option.node.click();
+  return true;
+}
+function quizNext(selectors, mouse = false) {
+  const next = findQuiz(selectors)?.next;
+  if (!next) return null;
+  if (mouse) return point(next);
+  next.click();
+  return true;
+}
+function closeQuiz(selectors) {
+  const quiz = findQuiz(selectors);
+  if (!quiz) return false;
+  const label = node => [buttonText(node), ...['aria-label', 'mattooltip', 'title'].map(name => node.getAttribute(name) || ''),
+    ...(node.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean).map(id => document.getElementById(id)?.textContent || '')].join(' ');
+  const buttons = [...quiz.root.querySelectorAll('button, [role="button"]')].filter(visible);
+  const button = buttons.find(node => /關閉面板|close panel/i.test(label(node))) || buttons.find(node => /關閉|close/i.test(label(node)))
+    || buttons.find(node => !buttonText(node) && !/分享|share/i.test(label(node)));
+  button?.click();
+  return Boolean(button);
+}
+
 // 上方模型按鈕目前的文字；設定的選擇器可能失效，因此取所有候選按鈕。
 const modelLabel = () => [...document.querySelectorAll('button, [role="button"], [aria-haspopup]')]
   .filter(node => visible(node) && node.getBoundingClientRect().top < 120).map(node => lines(node).join(' ')).filter(text => text.length < 60).join(' ');
 
-// 診斷用：只收集上方按鈕、輸入區與已展開選單的結構，不含對話內容、側邊欄與帳號。
+// 診斷用：只收集上方按鈕、輸入區、已展開選單與測驗面板的結構，不含對話內容、側邊欄與帳號。
 function outline(selectors) {
   const secret = /[^\s@]+@[^\s@]+/g;
   const dump = (node, depth = 0) => {
@@ -306,6 +391,9 @@ function outline(selectors) {
   };
   const top = [...document.querySelectorAll('button, [role="button"], [aria-haspopup]')].filter(node => visible(node) && node.getBoundingClientRect().top < 120);
   const menus = [...document.querySelectorAll('.cdk-overlay-container, [role="menu"], [role="listbox"], [popover], dialog')].filter(node => !node.parentElement.closest('.cdk-overlay-container, [role="menu"], [role="listbox"], [popover], dialog'));
+  const quiz = findQuiz(selectors);
+  const panels = quiz ? [quiz.root] : [...document.querySelectorAll('immersive-panel, [class*="immersive"], [class*="quiz"]')].filter((node, _index, list) => visible(node) && !list.some(other => other !== node && other.contains(node)));
   const area = composer(selectors);
-  return ['【上方按鈕】', ...top.map(node => dump(node)), '【輸入區】', area ? dump(area) : '找不到', '【選單】', ...menus.map(node => dump(node))].join('\n').slice(0, 200000);
+  return ['【上方按鈕】', ...top.map(node => dump(node)), '【輸入區】', area ? dump(area) : '找不到', '【選單】', ...menus.map(node => dump(node)),
+    '【測驗面板】', ...panels.map(node => dump(node))].join('\n').slice(0, 200000);
 }

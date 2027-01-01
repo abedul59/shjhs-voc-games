@@ -10,7 +10,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
 
-VERSION = '1.6'
+VERSION = '1.7'
 GEMINI_URL = 'https://gemini.google.com/app'
 FIELDS = {'summary': '摘要（講義）', 'introduction': '簡介', 'transcript': '逐字稿／補充', 'personal_notes': '個人筆記', 'quiz': '隨堂測驗'}
 
@@ -162,6 +162,38 @@ def read_questions(rows):
             raise UserError(f'第 {number} 題的答案「{answer}」不是有效選項')
         questions.append(question)
     return questions
+
+
+BADGE = re.compile(r'[\s(（]*(正確答案|正確解答|答對(了|題數)?|答錯(了|題數)?|錯誤答案|正確|不正確|錯誤|你的答案|correct( answer)?|incorrect|right answer|your answer|that.s right|not quite)[\s)）!！。]*', re.I)
+CORRECT = re.compile(r'\s*(正確答案|正確解答|答對(了|題數)?|正確|correct( answer)?|right answer|that.s right)[\s!！。]*', re.I)
+
+
+def _option_text(option, badges=False):
+    texts = [text for text in option['texts'] if badges or not BADGE.fullmatch(text)]
+    return re.sub(r'^\s*[A-F]\s*[.．、)）]\s*', '', ''.join(texts)).strip()
+
+
+def panel_answer(panel):
+    """作答後標示的正確選項；尚未作答時為空字串。"""
+    return next((option['letter'] for option in panel['options'] if any(CORRECT.fullmatch(text) for text in option['texts'])), '')
+
+
+def panel_stem(panel):
+    parts = re.split(r'第\s*\d+\s*題|question\s*\d+[:.]?', panel['heading'], maxsplit=1, flags=re.I)
+    return (parts[1] if len(parts) > 1 else re.sub(r'^.*?\d+\s*/\s*\d+[\s\d]*', '', panel['heading'])).strip()
+
+
+def panel_question(before, after):
+    """比對作答前後的測驗面板，取得題目、選項、正解與詳解。"""
+    question = {**dict.fromkeys(QUESTION_KEYS, ''), 'question_text': panel_stem(before), 'answer': panel_answer(after)}
+    for old, new in zip(before['options'], after['options']):
+        letter = old['letter'].lower()
+        if f'opt_{letter}' not in question:
+            continue
+        question[f'opt_{letter}'] = option = _option_text(old)
+        # 作答後，選項文字後面會接上詳解。
+        question[f'exp_{letter}_text'] = _option_text(new).removeprefix(option).strip()
+    return question
 
 
 # ---- 保存 ----
