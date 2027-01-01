@@ -8,7 +8,7 @@ import { pickNativeVoice } from '../utils/privateLanguageSpeech.js';
 const DAY = 86400000;
 const slugs = ['spanish', 'french', 'german', 'russian', 'korean'];
 const courses = await Promise.all(slugs.map(loadLanguageCourse));
-const spanish = courses[0];
+const rewritten = ['spanish', 'korean'];
 
 test('拼字比對忽略標點與大小寫，但會區分重音與 ñ', () => {
   assert.equal(compareAnswer('como estas', '¿Cómo estás?'), 'accent');
@@ -66,9 +66,18 @@ test('各語言課程編號與進度鍵不變，答案位置分散', () => {
   });
 });
 
-test('西語教材完整、沒有重複單字', () => {
+test('韓語填空保留助詞、接受變化形，分寫不同仍算對', () => {
+  assert.deepEqual(makeCloze({ term: '책', ex: '책상에 책을 놓았어요.' }), { sentence: '책상에 ____을 놓았어요.', answer: '책' });
+  assert.deepEqual(makeCloze({ term: '덥다', inflected: ['더워요'], ex: '오늘은 더워요.' }), { sentence: '오늘은 ____.', answer: '더워요' });
+  assert.equal(makeCloze({ term: '바', ex: '바다가 넓어요.' }), null);
+  assert.equal(compareAnswer('할수 있어요', '할 수 있어요'), 'spacing');
+  assert.equal(compareAnswer('할 수 없어요', '할 수 있어요'), 'wrong');
+});
+
+for (const slug of rewritten) test(`${slug} 教材完整、沒有重複單字`, () => {
+  const course = courses[slugs.indexOf(slug)];
   const seen = new Map();
-  for (const lesson of spanish.lessons) {
+  for (const lesson of course.lessons) {
     const at = `第 ${lesson.order} 課`;
     assert.ok(lesson.objectives.length >= 2 && lesson.grammar.length >= 2 && lesson.traps.length >= 2, `${at} 說明不足`);
     assert.ok(lesson.vocabulary.length >= 10, `${at} 詞彙 ${lesson.vocabulary.length}`);
