@@ -1,55 +1,261 @@
 <script setup>
-const arrangeOptions = useGameOptionOrder();
-import { computed, onMounted, ref } from 'vue';
-import { activatePrivateLanguageSpeech, primePrivateLanguageSpeech, speakPrivateLanguage } from '~/utils/privateLanguageSpeech';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { compareAnswer, makeCloze } from '~/lib/language/answers';
+import { orderGameOptions } from '~/lib/game-choice-order';
+import { isDue, isMistake, recordWord } from '~/lib/language/review';
+import { activatePrivateLanguageSpeech } from '~/utils/privateLanguageSpeech';
 
 const props = defineProps({ course: { type: Object, required: true }, progressApi: { type: Object, required: true } });
-const route = useRoute(); const progress = ref(props.course.createDefault());
-const levels = ['全部','A1','A2','B1','B2','C1','C2'];
-const modes = [
-  {id:'choice',engine:'choice',rounds:10,icon:'🎯',title:'看外語選中文',text:'快速建立詞義連結'}, {id:'reverse',engine:'reverse',rounds:10,icon:'🔄',title:'看中文選外語',text:'反向提取詞形'},
-  {id:'listen',engine:'listen',rounds:10,icon:'🎧',title:'聽音選詞義',text:'訓練目標語辨音'}, {id:'spell',engine:'spell',rounds:10,icon:'⌨️',title:'中文拼外語',text:'強化拼字與文字'},
-  {id:'dictation',engine:'dictation',rounds:10,icon:'🎙️',title:'外語聽寫',text:'只聽發音完成拼字'}, {id:'match-six',engine:'match',pairs:6,icon:'🧩',title:'經典翻牌 6 組',text:'配對外語與中文'},
-  {id:'match-four',engine:'match',pairs:4,icon:'🌱',title:'入門翻牌 4 組',text:'用較少卡片熟悉規則'}, {id:'match-eight',engine:'match',pairs:8,icon:'🧠',title:'進階翻牌 8 組',text:'挑戰工作記憶'},
-  {id:'flash',engine:'flash',rounds:10,icon:'🃏',title:'單字閃卡 10',text:'自行判斷熟悉程度'}, {id:'flash-long',engine:'flash',rounds:20,icon:'📚',title:'深度閃卡 20',text:'較長回合集中複習'},
-  {id:'a1-sprint',engine:'choice',rounds:10,levels:['A1'],icon:'🚲',title:'A1 生存衝刺',text:'鎖定初學詞彙'}, {id:'a2-sprint',engine:'reverse',rounds:10,levels:['A2'],icon:'🚌',title:'A2 日常挑戰',text:'反向練習生活用語'},
-  {id:'b1-listen',engine:'listen',rounds:15,levels:['B1'],icon:'🗣️',title:'B1 聽力闖關',text:'15 題獨立溝通'}, {id:'b2-choice',engine:'choice',rounds:15,levels:['B2'],icon:'📰',title:'B2 詞彙挑戰',text:'進階抽象概念'},
-  {id:'c-mastery',engine:'spell',rounds:15,levels:['C1','C2'],icon:'🏆',title:'C1／C2 精準拼字',text:'挑戰高階詞形'}, {id:'basics-lab',engine:'reverse',rounds:15,theme:'基礎溝通',icon:'⚙️',title:'基礎溝通實驗室',text:'熟練高頻表達'},
-  {id:'travel-lab',engine:'choice',rounds:15,theme:'旅行與城市',icon:'✈️',title:'旅行詞彙工坊',text:'練習交通與方向'}, {id:'mixed-twenty',engine:'choice',rounds:20,icon:'🎲',title:'混合挑戰 20',text:'跨程度隨機抽題'},
-  {id:'listening-marathon',engine:'listen',rounds:30,icon:'🏃',title:'聽力馬拉松 30',text:'長回合建立辨音耐力'}, {id:'spelling-boss',engine:'dictation',rounds:20,icon:'👑',title:'終極聽寫王',text:'20 題不顯示中文'}
-];
-const mode = ref('choice'); const level = ref(levels.includes(String(route.query.level)) ? String(route.query.level) : '全部');
-const started = ref(false); const finished = ref(false); const questionIndex = ref(0); const score = ref(0); const questions = ref([]); const options = ref([]);
-const locked = ref(false); const selected = ref(''); const spelling = ref(''); const revealed = ref(false); const cards = ref([]); const firstCard = ref(null); const secondCard = ref(null); const matched = ref([]); const speechError = ref('');
-const activeMode = computed(() => modes.find(item => item.id === mode.value) || modes[0]); const engine = computed(() => activeMode.value.engine);
-const targetTotal = computed(() => engine.value === 'match' ? activeMode.value.pairs : activeMode.value.rounds);
-const pool = computed(() => props.course.vocabulary.filter(word => { const allowed = activeMode.value.levels || (level.value === '全部' ? null : [level.value]); return (!allowed || allowed.includes(word.level)) && (!activeMode.value.theme || word.theme === activeMode.value.theme); }));
-const current = computed(() => questions.value[questionIndex.value]); const accuracy = computed(() => progress.value.games.played ? Math.round(progress.value.games.correct / progress.value.games.played * 100) : 0);
-const shuffle = values => [...values].sort(() => Math.random() - .5); const normalize = value => value.trim().toLocaleLowerCase(props.course.speech.lang);
-async function speak(text) { speechError.value=''; const result=await speakPrivateLanguage(text,props.course.speech,.82); if(!result.ok&&!['empty','superseded'].includes(result.reason)) speechError.value=result.reason==='missing-language-voice'?`這台裝置尚未安裝${props.course.name}語音，請在系統語音設定新增後再試。`:`${props.course.name}語音引擎載入失敗。`; }
-function prepareQuestion(){selected.value='';spelling.value='';revealed.value=false;locked.value=false;if(!current.value)return;options.value=arrangeOptions([current.value,...shuffle(pool.value.filter(word=>word.id!==current.value.id)).slice(0,3)]);if(engine.value==='listen'||engine.value==='dictation')window.setTimeout(()=>speak(current.value.term),150);}
-function prepareMatch(){const words=shuffle(pool.value).slice(0,activeMode.value.pairs);cards.value=shuffle(words.flatMap(word=>[{key:`${word.id}-target`,pair:word.id,text:word.term,lang:'target'},{key:`${word.id}-zh`,pair:word.id,text:word.zh,lang:'zh'}])).map((card,index)=>({...card,number:index+1}));firstCard.value=null;secondCard.value=null;matched.value=[];locked.value=false;}
-function start(){activatePrivateLanguageSpeech(props.course.speech);score.value=0;questionIndex.value=0;finished.value=false;started.value=true;if(engine.value==='match')prepareMatch();else{questions.value=shuffle(pool.value).slice(0,activeMode.value.rounds);prepareQuestion();}}
-async function finish(total){finished.value=true;started.value=false;const games=progress.value.games||props.course.createDefault().games;games.played+=total;games.correct+=score.value;games.best=Math.max(games.best,score.value);games.history=[{mode:mode.value,level:level.value,score:score.value,total,at:new Date().toISOString()},...(games.history||[])].slice(0,20);progress.value.games=games;try{await props.progressApi.saveProgress(progress.value);}catch{/* composable 顯示錯誤 */}}
-function next(correct){if(correct)score.value++;locked.value=true;window.setTimeout(()=>{if(questionIndex.value>=questions.value.length-1)finish(questions.value.length);else{questionIndex.value++;prepareQuestion();}},500);}
-function choose(option){if(!locked.value){selected.value=option.id;next(option.id===current.value.id);}} function submitSpelling(){if(!locked.value&&spelling.value.trim())next(normalize(spelling.value)===normalize(current.value.term));} function rateFlash(known){if(!locked.value)next(known);}
-function flip(card){if(locked.value||matched.value.includes(card.pair)||firstCard.value?.key===card.key)return;if(!firstCard.value){firstCard.value=card;if(card.lang==='target')speak(card.text);return;}secondCard.value=card;if(firstCard.value.pair===card.pair){matched.value.push(card.pair);score.value++;firstCard.value=null;secondCard.value=null;if(matched.value.length===activeMode.value.pairs)window.setTimeout(()=>finish(activeMode.value.pairs),400);}else{locked.value=true;window.setTimeout(()=>{firstCard.value=null;secondCard.value=null;locked.value=false;},650);}}
-function cardVisible(card){return matched.value.includes(card.pair)||firstCard.value?.key===card.key||secondCard.value?.key===card.key;}
-onMounted(async()=>{primePrivateLanguageSpeech(props.course.speech);progress.value=await props.progressApi.loadProgress();});
+const route = useRoute();
+const arrangeOptions = useGameOptionOrder();
+const shuffle = values => orderGameOptions(values);
+const name = props.course.name;
+const langCode = props.course.speech.lang;
+const { error: speechError, slow, speak } = useLanguageSpeech(props.course);
+const { syncError } = props.progressApi;
+const progress = ref(props.course.createDefault());
+const loaded = ref(false);
+
+const LEVELS = ['全部', 'A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
+const GENDERS = props.course.genders || [];
+const hasExample = word => Boolean(makeCloze(word));
+const words = computed(() => progress.value.words || {});
+const MODES = [
+  { id: 'due', engine: 'review', rounds: 20, icon: '🔁', title: '今日複習', text: '依間隔複習安排到期的單字', filter: word => isDue(words.value, word.term), empty: '目前沒有到期的單字。' },
+  { id: 'mistakes', engine: 'review', rounds: 20, icon: '📕', title: '錯題本', text: '連續答對兩次就會移出', filter: word => isMistake(words.value, word.term), empty: '錯題本是空的。' },
+  { id: 'new', engine: 'choice', rounds: 10, icon: '🌱', title: '認識新單字', text: '只出還沒練過的單字', filter: word => !words.value[word.term], empty: '這個範圍的單字都練過了。' },
+  { id: 'choice', engine: 'choice', rounds: 10, icon: '🎯', title: `看${name}選中文`, text: '快速建立詞義連結' },
+  { id: 'reverse', engine: 'reverse', rounds: 10, icon: '🔄', title: `看中文選${name}`, text: '反向提取詞形' },
+  { id: 'listen', engine: 'listen', rounds: 10, icon: '🎧', title: '聽音選詞義', text: '只靠聲音辨認單字' },
+  { id: 'spell', engine: 'spell', rounds: 10, icon: '⌨️', title: '看中文拼字', text: '強化拼字與特殊字母' },
+  { id: 'dictation', engine: 'dictation', rounds: 10, icon: '🎙️', title: '單字聽寫', text: '只聽發音完成拼字' },
+  { id: 'cloze', engine: 'cloze', rounds: 10, icon: '🧷', title: '例句填空', text: '在真實句子中選出單字', filter: hasExample },
+  { id: 'cloze-spell', engine: 'clozeSpell', rounds: 10, icon: '✍️', title: '例句拼字', text: '自己寫出句子缺少的字', filter: hasExample },
+  { id: 'sentence', engine: 'sentence', rounds: 8, icon: '🗣️', title: '句子聽力', text: '聽整句，選出中文意思', filter: word => Boolean(word.ex) },
+  { id: 'order', engine: 'order', rounds: 8, icon: '🧱', title: '句子重組', text: '把打散的字排回正確語序', filter: word => word.ex && word.ex.split(' ').length > 2 && word.ex.split(' ').length < 11 },
+  { id: 'gender', engine: 'gender', rounds: 15, icon: '⚖️', title: '名詞性別', text: '選出正確的冠詞', filter: word => GENDERS.some(item => item.id === word.gender), hidden: !GENDERS.length },
+  { id: 'match-four', engine: 'match', pairs: 4, icon: '🃏', title: '翻牌 4 組', text: '熟悉規則' },
+  { id: 'match-six', engine: 'match', pairs: 6, icon: '🧩', title: '翻牌 6 組', text: '標準難度' },
+  { id: 'match-eight', engine: 'match', pairs: 8, icon: '🧠', title: '翻牌 8 組', text: '挑戰記憶容量' },
+  { id: 'flash', engine: 'flash', rounds: 10, icon: '📇', title: '閃卡 10', text: '自行判斷熟悉程度' },
+  { id: 'flash-long', engine: 'flash', rounds: 20, icon: '📚', title: '閃卡 20', text: '較長回合集中複習' },
+  { id: 'listening-marathon', engine: 'listen', rounds: 30, icon: '🏃', title: '聽力馬拉松 30', text: '長回合建立辨音耐力' },
+  { id: 'spelling-boss', engine: 'dictation', rounds: 20, icon: '👑', title: '終極聽寫 20', text: '不顯示中文提示' }
+].filter(item => !item.hidden);
+
+const queryLesson = props.course.vocabulary.some(word => word.lesson === Number(route.query.lesson)) ? Number(route.query.lesson) : 0;
+const mode = ref(MODES.some(item => item.id === route.query.mode) ? String(route.query.mode) : queryLesson ? 'choice' : 'due');
+const level = ref(LEVELS.includes(String(route.query.level)) ? String(route.query.level) : '全部');
+const lessonOrder = ref(queryLesson);
+const lessonOptions = computed(() => props.course.lessons.filter(item => props.course.vocabulary.some(word => word.lesson === item.order)));
+const scope = computed(() => props.course.vocabulary.filter(word => (level.value === '全部' || word.level === level.value) && (!lessonOrder.value || word.lesson === lessonOrder.value)));
+const poolFor = item => item.filter ? scope.value.filter(item.filter) : scope.value;
+const counts = computed(() => Object.fromEntries(MODES.map(item => [item.id, poolFor(item).length])));
+const minimum = item => item.engine === 'match' ? item.pairs : 1;
+const activeMode = computed(() => MODES.find(item => item.id === mode.value));
+const pool = computed(() => poolFor(activeMode.value));
+const canStart = computed(() => loaded.value && pool.value.length >= minimum(activeMode.value));
+
+const started = ref(false); const finished = ref(false); const questionIndex = ref(0); const score = ref(0); const questions = ref([]);
+const engine = ref('choice'); const options = ref([]); const answered = ref(''); const selected = ref(''); const typed = ref(''); const picked = ref([]); const revealed = ref(false);
+const missed = ref([]); const input = ref(null);
+const cards = ref([]); const open = ref([]); const matched = ref([]); const flips = ref(0); const turned = ref([]);
+const current = computed(() => questions.value[questionIndex.value]);
+const cloze = computed(() => makeCloze(current.value));
+const tokens = ref([]);
+const total = computed(() => activeMode.value.engine === 'match' ? activeMode.value.pairs : questions.value.length);
+const games = computed(() => progress.value.games || props.course.createDefault().games);
+const accuracy = computed(() => games.value.played ? Math.round(games.value.correct / games.value.played * 100) : 0);
+const modeTitle = id => MODES.find(item => item.id === id)?.title || '舊版遊戲';
+const isOptions = computed(() => ['choice', 'reverse', 'listen', 'cloze', 'sentence', 'gender'].includes(engine.value));
+const isTyping = computed(() => ['spell', 'dictation', 'clozeSpell'].includes(engine.value));
+const REVIEW_ENGINES = ['choice', 'reverse', 'listen', 'spell', 'cloze'];
+let autoNext;
+
+/** 誘答的顯示文字不可與正解或彼此相同，並優先選同詞性，避免一眼看出答案。 */
+function buildOptions(field) {
+  const answer = current.value;
+  const seen = new Set([answer[field], ...(field === 'zh' ? [] : [answer.term])]);
+  const meanings = new Set(answer.zh.split(/[／、；]/));
+  const result = [answer];
+  const source = [...shuffle(scope.value), ...shuffle(props.course.vocabulary)];
+  const ranked = [...source.filter(word => word.pos === answer.pos && word.gender === answer.gender), ...source];
+  for (const word of ranked) {
+    if (result.length === 4) break;
+    if (!word[field] || seen.has(word[field]) || word.zh.split(/[／、；]/).some(item => meanings.has(item))) continue;
+    seen.add(word[field]); result.push(word);
+  }
+  return arrangeOptions(result.map(word => ({ id: word.id, text: word[field] })));
+}
+function prepareQuestion() {
+  selected.value = ''; typed.value = ''; picked.value = []; revealed.value = false; answered.value = '';
+  const item = current.value;
+  const base = activeMode.value.engine;
+  const reviewEngines = REVIEW_ENGINES.filter(id => id !== 'cloze' || makeCloze(item));
+  engine.value = base === 'review' ? reviewEngines[Math.floor(Math.random() * reviewEngines.length)] : base;
+  if (['choice', 'listen'].includes(engine.value)) options.value = buildOptions('zh');
+  else if (['reverse', 'cloze'].includes(engine.value)) options.value = buildOptions('term');
+  else if (engine.value === 'sentence') options.value = buildOptions('exZh');
+  else if (engine.value === 'gender') options.value = GENDERS.map(entry => ({ id: entry.id === item.gender ? item.id : entry.id, text: entry.label }));
+  else if (engine.value === 'order') tokens.value = shuffle(item.ex.replace(/[.,;:!?¡¿"«»“”]/g, '').split(/\s+/));
+  if (['listen', 'dictation', 'sentence'].includes(engine.value)) window.setTimeout(() => speak(engine.value === 'sentence' ? item.ex : item.term), 150);
+  if (isTyping.value) nextTick(() => input.value?.focus());
+}
+function start() {
+  activatePrivateLanguageSpeech();
+  score.value = 0; questionIndex.value = 0; missed.value = []; finished.value = false; started.value = true;
+  if (activeMode.value.engine === 'match') return prepareMatch();
+  questions.value = shuffle(pool.value).slice(0, activeMode.value.rounds);
+  prepareQuestion();
+}
+function settle(result) {
+  if (answered.value) return;
+  const correct = result !== 'wrong';
+  answered.value = result;
+  if (correct) score.value++; else missed.value.push(current.value);
+  progress.value.words ||= {};
+  recordWord(progress.value.words, current.value.term, correct);
+  if (result === 'exact') autoNext = window.setTimeout(next, 900);
+}
+function next() {
+  window.clearTimeout(autoNext);
+  if (!answered.value) return;
+  if (questionIndex.value >= questions.value.length - 1) return finish();
+  questionIndex.value++;
+  prepareQuestion();
+}
+function choose(option) { if (answered.value) return; selected.value = option.id; settle(option.id === current.value.id ? 'exact' : 'wrong'); }
+function submitTyped() {
+  if (answered.value) return next();
+  if (typed.value.trim()) settle(compareAnswer(typed.value, engine.value === 'clozeSpell' ? cloze.value.answer : current.value.term));
+}
+function submitOrder() { settle(compareAnswer(picked.value.map(index => tokens.value[index]).join(' '), current.value.ex)); }
+
+function prepareMatch() {
+  const list = [];
+  for (const word of shuffle(pool.value)) {
+    if (list.length === activeMode.value.pairs) break;
+    if (!list.some(item => item.zh === word.zh || item.term === word.term)) list.push(word);
+  }
+  cards.value = shuffle(list.flatMap(word => [{ key: `${word.id}-t`, word, text: word.term, target: true }, { key: `${word.id}-z`, word, text: word.zh, target: false }]));
+  open.value = []; matched.value = []; flips.value = 0; turned.value = [];
+}
+function flip(card) {
+  if (open.value.length === 2 || open.value.includes(card.key) || matched.value.includes(card.word.id)) return;
+  open.value.push(card.key);
+  if (card.target) speak(card.word.term);
+  if (open.value.length < 2) return;
+  flips.value++;
+  const [first, second] = open.value.map(key => cards.value.find(item => item.key === key));
+  if (first.word.id === second.word.id) {
+    matched.value.push(first.word.id); score.value++; open.value = [];
+    if (matched.value.length === activeMode.value.pairs) window.setTimeout(finish, 500);
+  } else window.setTimeout(() => { open.value = []; }, 900);
+}
+const visible = card => open.value.includes(card.key) || matched.value.includes(card.word.id);
+
+async function persist() { try { await props.progressApi.saveProgress(progress.value); } catch { /* composable 顯示錯誤 */ } }
+async function finish() {
+  finished.value = true; started.value = false;
+  // 翻牌一定會全部配對完成，不列入正確率，以免灌高成績。
+  if (activeMode.value.engine !== 'match') {
+    const record = games.value;
+    record.played += total.value; record.correct += score.value; record.best = Math.max(record.best, score.value);
+    record.history = [{ mode: mode.value, level: level.value, score: score.value, total: total.value, at: new Date().toISOString() }, ...(record.history || [])].slice(0, 20);
+    progress.value.games = record;
+  }
+  await persist();
+}
+function quit() { window.clearTimeout(autoNext); started.value = false; if (questionIndex.value || answered.value) persist(); }
+
+onMounted(async () => {
+  progress.value = await props.progressApi.loadProgress();
+  progress.value.words ||= {};
+  loaded.value = true;
+  if (!route.query.mode && mode.value === 'due' && !counts.value.due) mode.value = counts.value.new ? 'new' : 'choice';
+});
+onBeforeUnmount(() => { if (started.value) quit(); });
 </script>
 
 <template>
-  <main class="game-page" :style="{ '--accent': course.accent, '--secondary': course.secondary }">
-    <header><NuxtLink :to="course.base">← 回{{ course.name }}課程</NuxtLink><p>PRIVATE {{ course.nativeName.toUpperCase() }} ARCADE</p><h1>{{ course.flag }} {{ course.name }}單字遊戲室</h1><span>1,000 個練習項目、20 種模式與私人跨裝置成績。</span></header>
-    <section class="stats"><article><small>累計作答</small><b>{{ progress.games.played }}</b></article><article><small>總正確率</small><b>{{ accuracy }}%</b></article><article><small>單局最佳</small><b>{{ progress.games.best }}</b></article><article><small>詞庫規模</small><b>{{ course.vocabulary.length }}</b></article></section>
-    <p v-if="speechError" class="speech-error">⚠️ {{ speechError }}</p>
-    <section v-if="!started" class="setup"><div class="filters"><label>程度<select v-model="level"><option v-for="item in levels" :key="item">{{ item }}</option></select></label><span>20 種遊戲 · 可練習 {{ pool.length }} 個項目</span></div><div class="mode-grid"><button v-for="item in modes" :key="item.id" :class="{active:mode===item.id}" @click="mode=item.id"><i>{{ item.icon }}</i><strong>{{ item.title }}</strong><span>{{ item.text }}</span></button></div><button class="start" @click="start">{{ finished?'再玩一局':'開始練習' }}</button><div v-if="finished" class="result"><b>{{ score }}</b><span>/ {{ targetTotal }} 分</span><p>成績已同步至私人資料庫。</p></div><div v-if="progress.games.history?.length" class="history"><h2>最近紀錄</h2><p v-for="item in progress.games.history.slice(0,5)" :key="item.at">{{ item.mode }} · {{ item.level }}：{{ item.score }}/{{ item.total }}</p></div></section>
-    <section v-else-if="engine==='match'" class="play"><div class="play-head"><b>已配對 {{ matched.length }}/{{ activeMode.pairs }}</b><span>分數 {{ score }}</span></div><h2>找出{{ course.name }}與中文配對</h2><p class="match-help">紅色「{{ course.logo }}」是{{ course.name }}牌，藍色「中」是中文牌；編號只代表位置。</p><div class="match-grid"><button v-for="card in cards" :key="card.key" :class="['card-'+card.lang,{open:cardVisible(card),matched:matched.includes(card.pair)}]" @click="flip(card)"><span class="card-side">{{ card.lang==='target'?course.logo:'中' }}</span><b>{{ cardVisible(card)?card.text:`第 ${card.number} 號牌` }}</b></button></div></section>
-    <section v-else class="play"><div class="play-head"><b>第 {{ questionIndex+1 }}/{{ questions.length }} 題</b><span>分數 {{ score }}</span></div><template v-if="['choice','reverse','listen'].includes(engine)"><button v-if="engine==='listen'" class="speaker" @click="speak(current.term)">🔊 再聽一次</button><h2>{{ engine==='choice'?current.term:engine==='reverse'?current.zh:'請選出聽到詞彙的意思' }}</h2><div class="options"><button v-for="option in options" :key="option.id" :class="{selected:selected===option.id}" @click="choose(option)">{{ engine==='reverse'?option.term:option.zh }}</button></div></template><template v-else-if="engine==='spell'||engine==='dictation'"><p>{{ current.theme }} · {{ current.level }}</p><button v-if="engine==='dictation'" class="speaker" @click="speak(current.term)">🔊 播放題目</button><h2>{{ engine==='dictation'?`請輸入聽到的${course.name}`:current.zh }}</h2><form @submit.prevent="submitSpelling"><input v-model="spelling" autocomplete="off" :placeholder="`輸入${course.name}……`"><button>確認拼字</button></form></template><template v-else><div class="flash" @click="revealed=true"><small>{{ revealed?current.zh:current.level+' · '+current.theme }}</small><h2>{{ current.term }}</h2><p>{{ revealed?'點選下方熟悉度':'點卡片查看中文' }}</p></div><button class="speaker" @click="speak(current.term)">🔊 發音</button><div v-if="revealed" class="rating"><button @click="rateFlash(false)">需要複習</button><button @click="rateFlash(true)">已經熟悉</button></div></template></section>
-    <p v-if="progressApi.syncError.value" class="error">⚠️ {{ progressApi.syncError.value }}</p>
+  <main class="game-page" :style="{ '--accent': course.button || course.accent, '--secondary': course.secondary }">
+    <header><NuxtLink :to="course.base">← 回{{ name }}課程</NuxtLink><h1>{{ course.flag }} {{ name }}單字遊戲</h1><p>{{ course.vocabulary.length.toLocaleString() }} 個單字、{{ MODES.length }} 種練法。答錯的字會進錯題本，並自動安排複習。</p></header>
+    <section class="stats"><article><small>累計作答</small><b>{{ games.played }}</b></article><article><small>總正確率</small><b>{{ accuracy }}%</b></article><article><small>今日到期</small><b>{{ counts.due }}</b></article><article><small>錯題本</small><b>{{ counts.mistakes }}</b></article></section>
+    <p v-if="speechError" class="notice" role="alert">⚠️ {{ speechError }}</p>
+    <p v-if="syncError" class="notice" role="alert">⚠️ {{ syncError }}</p>
+
+    <section v-if="!started" class="board">
+      <div v-if="finished" class="result" role="status"><strong v-if="activeMode.engine === 'match'">{{ matched.length }} 組全部配對，用了 {{ flips }} 次翻牌</strong><strong v-else>{{ score }} / {{ total }} 題答對</strong>
+        <div v-if="missed.length"><p>這次答錯的單字（已加入錯題本）：</p><ul><li v-for="word in missed" :key="word.id"><button type="button" @click="speak(word.term)">🔊 <b :lang="langCode">{{ word.term }}</b></button> {{ word.zh }}<small v-if="word.ex" :lang="langCode">{{ word.ex }}</small></li></ul></div></div>
+      <div class="filters"><label>程度<select v-model="level"><option v-for="item in LEVELS" :key="item">{{ item }}</option></select></label><label v-if="lessonOptions.length">課程<select v-model.number="lessonOrder"><option :value="0">全部課程</option><option v-for="item in lessonOptions" :key="item.id" :value="item.order">{{ item.order }}. {{ item.title }}</option></select></label><label class="check"><input v-model="slow" type="checkbox"> 慢速朗讀</label></div>
+      <div class="mode-grid"><button v-for="item in MODES" :key="item.id" type="button" :class="{ active: mode === item.id }" :aria-pressed="mode === item.id" @click="mode = item.id"><i aria-hidden="true">{{ item.icon }}</i><strong>{{ item.title }}</strong><span>{{ item.text }}</span><em>{{ counts[item.id] }} 字</em></button></div>
+      <div class="start-row"><button type="button" class="primary" :disabled="!canStart" @click="start">{{ finished ? '再練一回' : '開始練習' }}：{{ activeMode.title }}</button><p v-if="loaded && !canStart">{{ pool.length ? '這個範圍的單字不夠，請放寬程度或課程。' : activeMode.empty || '這個範圍沒有適合這種練法的單字。' }}</p></div>
+      <div v-if="games.history?.length" class="history"><h2>最近紀錄</h2><p v-for="item in games.history.slice(0, 6)" :key="item.at">{{ modeTitle(item.mode) }}<template v-if="item.level !== '全部'"> · {{ item.level }}</template>：{{ item.score }}/{{ item.total }}</p></div>
+    </section>
+
+    <section v-else-if="activeMode.engine === 'match'" class="board play">
+      <div class="play-head"><b>已配對 {{ matched.length }}/{{ activeMode.pairs }}</b><span>翻牌 {{ flips }} 次</span><button type="button" @click="quit">結束</button></div>
+      <div class="match-grid"><button v-for="(card, cardIndex) in cards" :key="card.key" type="button" :class="{ open: visible(card), matched: matched.includes(card.word.id), target: card.target }" @click="flip(card)"><small>{{ card.target ? course.logo : '中' }}</small><b :lang="card.target && visible(card) ? langCode : undefined">{{ visible(card) ? card.text : cardIndex + 1 }}</b></button></div>
+    </section>
+
+    <section v-else class="board play">
+      <div class="play-head"><b>第 {{ questionIndex + 1 }}/{{ questions.length }} 題</b><span>答對 {{ score }}</span><button type="button" @click="quit">結束</button></div>
+
+      <template v-if="isOptions">
+        <div v-if="engine === 'listen' || engine === 'sentence'" class="speakers"><button type="button" @click="speak(engine === 'sentence' ? current.ex : current.term)">🔊 再聽一次</button><button type="button" @click="speak(engine === 'sentence' ? current.ex : current.term, 0.6)">🐢 慢速</button></div>
+        <h2 :lang="['choice', 'cloze', 'gender'].includes(engine) ? langCode : undefined">{{ engine === 'choice' ? current.term : engine === 'reverse' ? current.zh : engine === 'cloze' ? cloze.sentence : engine === 'gender' ? `____ ${current.bare}` : engine === 'sentence' ? '這句話是什麼意思？' : '聽到的是哪個意思？' }}</h2>
+        <p v-if="engine === 'cloze'" class="hint">{{ current.exZh }}</p><p v-if="engine === 'gender'" class="hint">{{ current.zh }}</p>
+        <div class="options"><button v-for="option in options" :key="option.id" type="button" :lang="['reverse', 'cloze', 'gender'].includes(engine) ? langCode : undefined" :class="{ correct: answered && option.id === current.id, wrong: answered && selected === option.id && option.id !== current.id }" :disabled="Boolean(answered)" @click="choose(option)">{{ option.text }}</button></div>
+      </template>
+
+      <template v-else-if="isTyping">
+        <div v-if="engine === 'dictation'" class="speakers"><button type="button" @click="speak(current.term)">🔊 播放題目</button><button type="button" @click="speak(current.term, 0.6)">🐢 慢速</button></div>
+        <h2 :lang="engine === 'clozeSpell' ? langCode : undefined">{{ engine === 'dictation' ? `寫下聽到的${name}` : engine === 'clozeSpell' ? cloze.sentence : current.zh }}</h2>
+        <p v-if="engine === 'clozeSpell'" class="hint">{{ current.exZh }}（{{ current.zh }}）</p><p v-else-if="engine === 'spell' && current.pos" class="hint">{{ current.pos }}</p>
+        <form @submit.prevent="submitTyped"><input ref="input" v-model="typed" :lang="langCode" autocomplete="off" autocapitalize="off" spellcheck="false" :readonly="Boolean(answered)" :aria-label="`輸入${name}`" :placeholder="`輸入${name}……`"><button v-if="!answered" class="primary" :disabled="!typed.trim()">確認</button></form>
+        <div v-if="course.letters && !answered" class="letters"><button v-for="letter in course.letters" :key="letter" type="button" @click="typed += letter; input?.focus()">{{ letter }}</button></div>
+      </template>
+
+      <template v-else-if="engine === 'order'">
+        <h2>{{ current.exZh }}</h2><p class="built" :lang="langCode">{{ picked.map(index => tokens[index]).join(' ') || '依序點選下方的字' }}</p>
+        <div class="tokens"><button v-for="(token, tokenIndex) in tokens" :key="tokenIndex" type="button" :lang="langCode" :disabled="Boolean(answered) || picked.includes(tokenIndex)" @click="picked.push(tokenIndex)">{{ token }}</button></div>
+        <div v-if="!answered" class="speakers"><button type="button" :disabled="!picked.length" @click="picked.pop()">↩ 退回</button><button type="button" class="primary" :disabled="picked.length !== tokens.length" @click="submitOrder">確認</button></div>
+      </template>
+
+      <template v-else>
+        <button type="button" class="flash" @click="revealed = true"><small>{{ current.level }}<template v-if="current.pos"> · {{ current.pos }}</template></small><b :lang="langCode">{{ current.term }}</b><span>{{ revealed ? current.zh : '點卡片看中文' }}</span><em v-if="revealed && current.ex"><i :lang="langCode">{{ current.ex }}</i>{{ current.exZh }}</em></button>
+        <div class="speakers"><button type="button" @click="speak(current.term)">🔊 發音</button><template v-if="revealed && !answered"><button type="button" @click="settle('wrong'); next()">還不熟</button><button type="button" class="primary" @click="settle('accent'); next()">已經熟了</button></template></div>
+      </template>
+
+      <div v-if="answered && engine !== 'flash'" class="feedback" :class="answered" role="status">
+        <p><b>{{ answered === 'exact' ? '✓ 答對了' : answered === 'accent' ? '✓ 拼字正確，但重音或變音符號不同' : '✗ 答錯了，已加入錯題本' }}</b></p>
+        <p><strong :lang="langCode">{{ engine === 'order' ? current.ex : current.term }}</strong>　{{ engine === 'order' ? '' : current.zh }}<template v-if="current.forms">（{{ current.forms }}）</template> <button type="button" aria-label="朗讀" @click="speak(engine === 'order' || engine === 'sentence' ? current.ex : current.term)">🔊</button></p>
+        <p v-if="current.ex && engine !== 'order'"><span :lang="langCode">{{ current.ex }}</span><br>{{ current.exZh }}</p>
+        <button type="button" class="primary" @click="next">{{ questionIndex >= questions.length - 1 ? '看結果' : '下一題' }}</button>
+      </div>
+    </section>
   </main>
 </template>
 
 <style scoped>
-.game-page{min-height:100vh;padding:28px;background:radial-gradient(circle at top,var(--secondary),#111827 55%);color:#fff;font-family:Inter,'Noto Sans TC',system-ui,sans-serif}.game-page>header,.setup,.play,.stats,.error,.speech-error{max-width:1000px;margin-left:auto;margin-right:auto}.game-page>header{padding:35px 0}.game-page>header a{color:#fde68a;text-decoration:none;font-weight:900}.game-page>header p{margin:30px 0 4px;color:#fbbf24;font-weight:900;letter-spacing:.12em}.game-page>header h1{margin:0;font-size:clamp(38px,7vw,68px)}.game-page>header span{color:#e5e7eb}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.stats article{padding:18px;border:1px solid #ffffff20;border-radius:14px;background:#ffffff0d}.stats small{display:block;color:#fde68a}.stats b{font-size:30px}.speech-error{padding:12px;border-radius:10px;background:#fffbeb;color:#92400e;font-weight:800}.setup,.play{margin-top:22px;padding:26px;border-radius:22px;background:#fff;color:#292524}.filters{display:flex;justify-content:space-between;align-items:center}.filters label{font-weight:900}.filters select{margin-left:8px;padding:9px;border-radius:8px}.mode-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin:20px 0}.mode-grid button{display:flex;flex-direction:column;gap:6px;min-height:150px;padding:17px;border:2px solid #dbeafe;border-radius:15px;background:#f8fafc;text-align:left}.mode-grid button.active{border-color:var(--accent);background:#eff6ff}.mode-grid i{font-size:32px;font-style:normal}.mode-grid strong{color:var(--secondary)}.mode-grid span{color:#64748b}.start,.play form button{padding:13px 25px;border:0;border-radius:10px;background:var(--accent);color:#fff;font-weight:900}.result{text-align:center}.result b{font-size:55px;color:var(--accent)}.history{margin-top:25px;padding-top:15px;border-top:1px solid #e7e5e4}.history p{display:inline-block;margin:5px;padding:7px 10px;border-radius:8px;background:#f5f5f4}.play{text-align:center}.play-head{display:flex;justify-content:space-between;color:var(--secondary)}.play h2{font-size:clamp(27px,5vw,45px)}.options{display:grid;grid-template-columns:1fr 1fr;gap:12px}.options button,.rating button,.match-grid button{padding:20px;border:2px solid #dbeafe;border-radius:12px;background:#f8fafc;font-size:17px;font-weight:900;cursor:pointer}.options button.selected{border-color:var(--accent);background:#eff6ff}.speaker{padding:12px 20px;border:0;border-radius:99px;background:#fef3c7}.play form{display:flex;justify-content:center;gap:10px}.play form input{min-width:260px;padding:13px;border:2px solid #dbeafe;border-radius:10px;font-size:18px}.flash{max-width:480px;margin:25px auto;padding:50px 25px;border-radius:22px;background:linear-gradient(135deg,#eff6ff,#fef3c7);cursor:pointer}.flash h2{color:var(--secondary)}.rating{display:flex;justify-content:center;gap:10px}.match-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.match-grid button{position:relative;display:grid;place-items:center;min-height:105px;padding-top:32px}.match-grid .card-target{border-color:#f87171;background:#fff1f2}.match-grid .card-zh{border-color:#60a5fa;background:#eff6ff}.card-side{position:absolute;top:7px;left:8px;padding:3px 7px;border-radius:6px;background:var(--secondary);color:#fff;font-size:12px}.card-zh .card-side{background:#2563eb}.match-grid button.open{box-shadow:0 0 0 3px #fbbf24}.match-grid button.matched{border-color:#16a34a;background:#dcfce7;color:#166534;opacity:.75}.match-help{padding:12px;border-radius:10px;background:#f5f5f4;color:#57534e}.error{padding:12px;color:#fecaca}@media(max-width:760px){.stats{grid-template-columns:1fr 1fr}.mode-grid{grid-template-columns:1fr 1fr}.match-grid{grid-template-columns:repeat(3,1fr)}.options{grid-template-columns:1fr}}@media(max-width:460px){.game-page{padding:12px}.mode-grid,.match-grid{grid-template-columns:1fr 1fr}.filters{display:block}.play form{display:grid}.play form input{min-width:0}.stats{grid-template-columns:1fr}}
+.game-page{min-height:100vh;box-sizing:border-box;padding:24px;background:#201a17;color:#fff;font-family:Inter,'Noto Sans TC',system-ui,sans-serif}
+.game-page>*{max-width:1000px;margin-left:auto;margin-right:auto}header{padding:12px 0 18px}header a{color:#fde68a;font-weight:800}h1{margin:16px 0 6px;font-size:clamp(30px,5vw,48px)}header p{margin:0;color:#e7e5e4;line-height:1.7}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.stats article{padding:14px 16px;border-radius:14px;background:#332b27}.stats small{display:block;color:#fde68a}.stats b{font-size:28px}
+.notice{margin-top:14px;padding:12px;border-radius:10px;background:#fffbeb;color:#7c3d0a;font-weight:700}
+.board{margin-top:18px;padding:24px;box-sizing:border-box;border-radius:20px;background:#fff;color:#27231d}
+button{padding:11px 16px;border:1px solid #d6d3d1;border-radius:10px;background:#fff;color:#27231d;cursor:pointer;font:inherit;font-weight:700}button:disabled{cursor:default}.primary{border-color:var(--accent);background:var(--accent);color:#fff}.primary:disabled{opacity:.45}
+.filters{display:flex;flex-wrap:wrap;gap:12px 20px;font-weight:800}select{max-width:300px;margin-left:8px;padding:9px;border:1px solid #a8a29e;border-radius:8px;font:inherit}.check{align-self:center}
+.mode-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:18px 0}.mode-grid button{display:flex;flex-direction:column;gap:4px;padding:15px;border:2px solid #e7ded2;text-align:left}.mode-grid button.active{border-color:var(--accent);background:#fff7ed}.mode-grid i{font-size:26px;font-style:normal}.mode-grid span{color:#57534e;font-size:14px;font-weight:400;line-height:1.5}.mode-grid em{margin-top:auto;color:#6b645d;font-size:13px;font-style:normal}
+.start-row{display:flex;flex-wrap:wrap;align-items:center;gap:12px}.start-row p{margin:0;color:#57534e}
+.result{margin-bottom:20px;padding:18px;border-radius:14px;background:#fff7ed}.result>strong{font-size:26px}.result ul{display:grid;gap:8px;margin:0;padding:0;list-style:none}.result li small{display:block;color:#57534e}.result li button{padding:5px 10px}
+.history{margin-top:22px;padding-top:12px;border-top:1px solid #e7ded2}.history h2{font-size:18px}.history p{display:inline-block;margin:4px;padding:7px 11px;border-radius:8px;background:#f5f2ee}
+.play{text-align:center}.play-head{display:flex;align-items:center;gap:16px}.play-head button{margin-left:auto;padding:7px 13px}.play h2{margin:26px 0 12px;font-size:clamp(23px,4vw,36px);line-height:1.45}.hint{color:#57534e}
+.options{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:20px}.options button{min-height:62px;padding:15px;border-width:2px;font-size:18px}.options .correct{border-color:#16a34a;background:#dcfce7;color:#14532d}.options .wrong{border-color:#dc2626;background:#fee2e2;color:#7f1d1d}
+.speakers,.letters,.tokens{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:18px}.letters{gap:6px}.letters button{padding:8px 12px}.tokens button{font-size:18px}.tokens button:disabled{opacity:.35}.built{min-height:30px;padding:14px;border-radius:10px;background:#faf7f2;font-size:20px}
+form{display:flex;justify-content:center;gap:10px;margin-top:18px}form input{flex:1;max-width:420px;min-width:0;padding:13px;border:2px solid #a8a29e;border-radius:10px;font-size:20px}
+.flash{display:grid;gap:10px;width:min(100%,520px);margin:24px auto 0;padding:36px 24px;border:2px solid var(--accent);border-radius:20px;background:#fffaf2}.flash b{font-size:36px}.flash small{color:#57534e}.flash em{color:#57534e;font-style:normal;font-weight:400}.flash em i{display:block;color:#27231d;font-weight:700}
+.feedback{margin-top:20px;padding:16px;border-radius:12px;background:#f0fdf4;color:#14532d}.feedback.wrong{background:#fef2f2;color:#7f1d1d}.feedback p{margin:4px 0;line-height:1.7}.feedback button{margin-top:6px}.feedback strong{font-size:20px}
+.match-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:20px}.match-grid button{position:relative;min-height:100px;padding:28px 8px 10px;border:2px solid #93c5fd;background:#eff6ff;overflow-wrap:anywhere}.match-grid button.target{border-color:#fdba74;background:#fff7ed}.match-grid small{position:absolute;top:6px;left:9px;font-weight:900}.match-grid .open{background:#fff;box-shadow:0 0 0 3px #fbbf24}.match-grid .matched{border-color:#16a34a;background:#dcfce7;box-shadow:none}
+@media(max-width:760px){.game-page{padding:14px}.board{padding:16px}.mode-grid{grid-template-columns:1fr 1fr}.stats{grid-template-columns:1fr 1fr}.options{grid-template-columns:1fr}}
+@media(max-width:460px){.match-grid{grid-template-columns:repeat(3,1fr)}form{flex-wrap:wrap}form input{flex-basis:100%}}
 </style>

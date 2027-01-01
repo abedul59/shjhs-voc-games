@@ -1,60 +1,181 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue';
-import { primePrivateLanguageSpeech, speakPrivateLanguage } from '~/utils/privateLanguageSpeech';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import LanguageExercises from '~/components/language/LanguageExercises.vue';
+import { isLessonDue, scheduleLesson } from '~/lib/language/review';
 
 const props = defineProps({ course: { type: Object, required: true }, progressApi: { type: Object, required: true } });
 const route = useRoute();
 const lesson = computed(() => props.course.lessons.find(item => item.id === route.params.id));
 const index = computed(() => props.course.lessons.findIndex(item => item.id === lesson.value?.id));
-const previous = computed(() => index.value > 0 ? props.course.lessons[index.value - 1] : null);
-const next = computed(() => index.value >= 0 && index.value < props.course.lessons.length - 1 ? props.course.lessons[index.value + 1] : null);
+const previous = computed(() => props.course.lessons[index.value - 1]);
+const next = computed(() => props.course.lessons[index.value + 1]);
 const stage = computed(() => props.course.stages.find(item => item.id === lesson.value?.stage));
-const progress = ref(props.course.createDefault());
-const notes = ref(''); const answer = ref(''); const status = ref('learning'); const minutes = ref(0);
-const selected = ref(null); const checked = ref(false); const showModel = ref(false); const saved = ref(false); const loaded = ref(false); const speechError = ref('');
-const { isSaving, syncError, loadProgress: loadCloudProgress, saveProgress: saveCloudProgress } = props.progressApi;
+const langCode = computed(() => props.course.speech.lang);
 
-async function speak(text, rate = 0.85) {
-  speechError.value = '';
-  const result = await speakPrivateLanguage(text, props.course.speech, rate);
-  if (!result.ok && !['empty', 'superseded'].includes(result.reason)) speechError.value = result.reason === 'missing-language-voice'
-    ? `這台裝置尚未安裝${props.course.name}語音，請先在 macOS「系統設定 → 輔助使用 → 朗讀內容」新增語音。`
-    : `${props.course.name}語音引擎載入失敗，請重新整理後再試。`;
-}
-async function loadProgress() {
-  loaded.value = false; progress.value = await loadCloudProgress();
+const progress = ref(props.course.createDefault());
+const entry = computed(() => progress.value.lessons[lesson.value?.id]);
+const notes = ref(''); const answer = ref(''); const status = ref('learning'); const minutes = ref(0);
+const loaded = ref(false); const dirty = ref(false); const savedAt = ref('');
+const showModel = ref(false); const hideDialogue = ref(false); const showReading = ref(false); const menuOpen = ref(false); const search = ref('');
+const { isSaving, syncError, loadProgress: loadCloudProgress, saveProgress: saveCloudProgress } = props.progressApi;
+const { error: speechError, slow, playing, voiceName, synthetic, canSwitch, speak, playAll, toggleVoice } = useLanguageSpeech(props.course);
+
+const groups = computed(() => {
+  const keyword = search.value.trim().toLowerCase();
+  return props.course.stages.map(item => ({
+    ...item, lessons: props.course.lessons.filter(entry => entry.stage === item.id && (!keyword || `${entry.order} ${entry.title} ${entry.subtitle}`.toLowerCase().includes(keyword)))
+  })).filter(item => item.lessons.length);
+});
+
+let loadedId = '';
+let timer;
+async function load() {
+  loaded.value = false;
+  progress.value = await loadCloudProgress();
   const current = progress.value.lessons[lesson.value?.id] || {};
   notes.value = current.notes || ''; answer.value = current.answer || ''; status.value = current.status || 'learning'; minutes.value = Number(current.minutes || 0);
-  progress.value.lastLesson = lesson.value?.id || progress.value.lastLesson; loaded.value = true;
+  loadedId = lesson.value?.id || '';
+  await nextTick();
+  dirty.value = false; loaded.value = true;
 }
-async function saveProgress(flash = true) {
-  if (!lesson.value || !import.meta.client) return;
-  progress.value.lessons[lesson.value.id] = { ...progress.value.lessons[lesson.value.id], notes: notes.value, answer: answer.value, status: status.value, minutes: Math.max(0, Number(minutes.value) || 0), updatedAt: new Date().toISOString() };
-  progress.value.lastLesson = lesson.value.id;
-  try { await saveCloudProgress(progress.value); if (flash) { saved.value = true; window.setTimeout(() => { saved.value = false; }, 1600); } } catch { /* composable 顯示錯誤 */ }
+/** 寫入已載入的那一課；換課時 route 已經改變，所以不能用目前網址的課程。 */
+async function save() {
+  window.clearTimeout(timer);
+  if (!loadedId) return;
+  dirty.value = false;
+  progress.value.lessons[loadedId] = { ...progress.value.lessons[loadedId], notes: notes.value, answer: answer.value, status: status.value, minutes: Math.max(0, Number(minutes.value) || 0), updatedAt: new Date().toISOString() };
+  progress.value.lastLesson = loadedId;
+  try {
+    await saveCloudProgress(progress.value);
+    savedAt.value = new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
+  } catch { dirty.value = true; /* composable 顯示錯誤 */ }
 }
-async function complete() { status.value = 'completed'; await saveProgress(); }
-watch(() => route.params.id, async () => { selected.value = null; checked.value = false; showModel.value = false; await loadProgress(); window.scrollTo({ top: 0, behavior: 'smooth' }); });
-onMounted(async () => { primePrivateLanguageSpeech(props.course.speech); if (!lesson.value) return navigateTo(props.course.base); await loadProgress(); });
+function flush() { if (dirty.value) save(); }
+function setStatus(value) {
+  progress.value.lessons[loadedId] = scheduleLesson(progress.value.lessons[loadedId], value);
+  status.value = value;
+  save();
+}
+function saveExercises(result) {
+  progress.value.lessons[loadedId] = { ...progress.value.lessons[loadedId], exercise: { ...result, at: new Date().toISOString() } };
+  save();
+}
+watch([notes, answer, minutes], () => {
+  if (!loaded.value) return;
+  dirty.value = true;
+  window.clearTimeout(timer);
+  timer = window.setTimeout(save, 1500);
+});
+const reviewDate = computed(() => entry.value?.reviewAt && status.value === 'completed' ? new Date(entry.value.reviewAt).toLocaleDateString('zh-TW') : '');
+const due = computed(() => loaded.value && isLessonDue(entry.value));
+const saveLabel = computed(() => isSaving.value ? '同步中…' : dirty.value ? '尚未保存' : savedAt.value ? `✓ ${savedAt.value} 已自動保存` : '輸入後會自動保存');
+
+const onHidden = () => { if (document.visibilityState === 'hidden') flush(); };
+watch(() => route.params.id, async () => {
+  flush(); menuOpen.value = false; showModel.value = false; showReading.value = false; hideDialogue.value = false; savedAt.value = '';
+  await load(); window.scrollTo({ top: 0 });
+});
+onMounted(async () => {
+  if (!lesson.value) return navigateTo(props.course.base);
+  document.addEventListener('visibilitychange', onHidden);
+  await load();
+});
+onBeforeUnmount(() => { document.removeEventListener('visibilitychange', onHidden); window.clearTimeout(timer); flush(); });
 </script>
 
 <template>
-  <main v-if="lesson" class="language-page" :style="{ '--accent': stage?.color || course.accent, '--secondary': course.secondary }">
-    <aside><NuxtLink :to="course.base" class="brand"><b>{{ course.logo }}</b><span>{{ course.name }}<br><small>私人學習專區</small></span></NuxtLink><NuxtLink :to="`${course.base}/games`" class="games-link">🎮 {{ course.name }}單字遊戲</NuxtLink><nav><NuxtLink v-for="item in course.lessons" :key="item.id" :to="`${course.base}/lesson/${item.id}`" :class="{ active: item.id === lesson.id, done: progress.lessons[item.id]?.status === 'completed' }"><span>{{ String(item.order).padStart(3, '0') }}</span>{{ item.title }}</NuxtLink></nav><NuxtLink to="/admin/law-exam" class="back">← 回司律專區</NuxtLink></aside>
+  <main v-if="lesson" class="language-page" :style="{ '--accent': stage?.color || course.accent, '--button': course.button || course.accent, '--label': course.button || course.accent }">
+    <aside :class="{ open: menuOpen }">
+      <div class="side-top"><NuxtLink :to="course.base" class="brand"><b>{{ course.logo }}</b><span>{{ course.name }}<small>私人學習專區</small></span></NuxtLink><button type="button" class="menu" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">{{ menuOpen ? '收起' : '課程目錄' }}</button></div>
+      <div class="side-body">
+        <NuxtLink :to="`${course.base}/games`" class="games-link">🎮 單字遊戲與錯題本</NuxtLink>
+        <input v-model="search" type="search" placeholder="搜尋課名或課號" aria-label="搜尋課程">
+        <nav aria-label="課程目錄">
+          <details v-for="group in groups" :key="group.id" :open="Boolean(search.trim()) || group.id === lesson.stage"><summary>{{ group.icon }} {{ group.title }}</summary>
+            <NuxtLink v-for="item in group.lessons" :key="item.id" :to="`${course.base}/lesson/${item.id}`" :class="{ active: item.id === lesson.id, done: progress.lessons[item.id]?.status === 'completed' }"><span>{{ progress.lessons[item.id]?.status === 'completed' ? '✓' : item.order }}</span>{{ item.title }}</NuxtLink>
+          </details>
+          <p v-if="!groups.length">找不到符合的課程。</p>
+        </nav>
+        <NuxtLink to="/admin/law-exam" class="back">← 回司律專區</NuxtLink>
+      </div>
+    </aside>
+
     <div class="content">
-      <p v-if="speechError" class="speech-error">⚠️ {{ speechError }}</p>
-      <header><div><p>{{ stage?.icon }} {{ lesson.level }} · 第 {{ lesson.order }} 課</p><h1>{{ lesson.title }}</h1><span>{{ lesson.subtitle }}</span></div><button @click="speak(lesson.sections[0].speech || lesson.sections[0].body)">🔊 聆聽發音示範</button></header>
-      <section class="objectives"><h2>本課目標</h2><ul><li v-for="item in lesson.objectives" :key="item">{{ item }}</li></ul></section>
-      <section class="vocabulary"><div class="section-title"><div><span>VOCABULARY</span><h2>本課核心詞彙</h2></div><NuxtLink :to="`${course.base}/games?level=${lesson.level}`">用遊戲複習 →</NuxtLink></div><div class="word-grid"><button v-for="word in lesson.vocabulary" :key="word.id" @click="speak(word.term)"><strong>{{ word.term }}</strong><span>{{ word.zh }}</span><i>🔊</i></button></div></section>
-      <article v-for="(section, sectionIndex) in lesson.sections" :key="section.title" class="chapter"><div>{{ String(sectionIndex + 1).padStart(2, '0') }}</div><section><h2>{{ section.title }}</h2><p class="target" :class="{ dialogue: sectionIndex === 2 }">{{ section.body }}</p><p>{{ section.note }}</p><button v-if="section.speech || sectionIndex === 0 || sectionIndex === 2" @click="speak(section.speech || section.body)">🔊 朗讀示範</button></section></article>
-      <section class="panel practice"><span>PRODUCTION</span><h2>本課輸出練習</h2><p>{{ lesson.practice.prompt }}</p><div class="required"><b>挑戰詞彙：</b><em v-for="word in lesson.practice.required" :key="word">{{ word }}</em></div><textarea v-model="answer" :placeholder="`在這裡用${course.name}作答……`"></textarea><div class="actions"><button @click="showModel = !showModel">{{ showModel ? '隱藏參考句' : '查看參考句' }}</button><button @click="speak(answer)">🔊 朗讀我的答案</button></div><p v-if="showModel" class="model">參考句：{{ lesson.practice.model }}</p></section>
-      <section class="panel quiz"><span>COMPREHENSION</span><h2>{{ lesson.quiz.question }}</h2><div class="choices"><button v-for="(choice, choiceIndex) in lesson.quiz.choices" :key="choice" :class="{ selected: selected === choiceIndex, correct: checked && choiceIndex === lesson.quiz.answer, wrong: checked && selected === choiceIndex && choiceIndex !== lesson.quiz.answer }" @click="selected = choiceIndex; checked = false">{{ String.fromCharCode(65 + choiceIndex) }}. {{ choice }}</button></div><button class="primary" :disabled="selected === null" @click="checked = true">確認答案</button><p v-if="checked"><b>{{ selected === lesson.quiz.answer ? '答對了。' : '請重新判斷。' }}</b> {{ lesson.quiz.explanation }}</p></section>
-      <section class="panel notes"><span>MY NOTEBOOK</span><h2>私人筆記與學習紀錄</h2><textarea v-model="notes" :disabled="!loaded || isSaving || !!syncError" placeholder="記下文法、發音、句型或文化觀察……"></textarea><div class="note-actions"><label>狀態<select v-model="status"><option value="learning">學習中</option><option value="review">待複習</option><option value="completed">已掌握</option></select></label><label>分鐘<input v-model.number="minutes" type="number" min="0" step="5"></label><button class="primary" :disabled="!loaded || isSaving || !!syncError" @click="saveProgress()">{{ isSaving ? '同步中…' : saved ? '✓ 已保存' : '保存至資料庫' }}</button></div><p v-if="syncError" class="error">⚠️ {{ syncError }}</p></section>
-      <footer><NuxtLink v-if="previous" :to="`${course.base}/lesson/${previous.id}`">← {{ previous.title }}</NuxtLink><span v-else></span><button v-if="status !== 'completed'" class="primary" @click="complete">標記為已掌握</button><NuxtLink v-if="next" :to="`${course.base}/lesson/${next.id}`">{{ next.title }} →</NuxtLink><NuxtLink v-else :to="course.base">完成課程 →</NuxtLink></footer>
+      <header><p>{{ stage?.icon }} {{ lesson.level }} · 第 {{ lesson.order }} 課 · 約 {{ lesson.duration }} 分鐘</p><h1>{{ lesson.title }}</h1><span>{{ lesson.subtitle }}</span></header>
+      <div class="voice-bar"><label><input v-model="slow" type="checkbox"> 🐢 慢速朗讀</label><span>目前聲音：{{ voiceName }}</span><button v-if="canSwitch" type="button" @click="toggleVoice">{{ synthetic ? '改用裝置語音' : '改用合成語音' }}</button></div>
+      <p v-if="speechError" class="notice" role="alert">⚠️ {{ speechError }}</p>
+      <p v-if="due" class="notice">🔁 這一課到了複習時間。看完後按最下方的「完成這次複習」，系統會安排下一次。</p>
+
+      <section class="panel"><h2>本課目標</h2><ul><li v-for="item in lesson.objectives" :key="item">{{ item }}</li></ul></section>
+
+      <article v-for="section in lesson.sections" :key="section.title" class="panel prose"><h2>{{ section.title }}</h2><p class="target" :class="{ foreign: section.speech }">{{ section.body }}</p><p>{{ section.note }}</p><button v-if="section.speech" type="button" @click="speak(section.speech)">🔊 朗讀示範</button></article>
+
+      <article v-for="block in lesson.grammar" :key="block.title" class="panel prose"><h2>{{ block.title }}</h2>
+        <div v-if="block.type === 'table'" class="table"><table><thead><tr><th v-for="cell in block.head" :key="cell" scope="col">{{ cell }}</th></tr></thead><tbody><tr v-for="(row, rowIndex) in block.rows" :key="rowIndex"><td v-for="(cell, cellIndex) in row" :key="cellIndex">{{ cell }}</td></tr></tbody></table></div>
+        <template v-else><template v-for="(line, lineIndex) in block.lines" :key="lineIndex"><p v-if="line.body">{{ line.body }}</p><button v-else type="button" class="example" @click="speak(line.text)"><b :lang="langCode">{{ line.text }}</b><span>{{ line.zh }}</span><i aria-hidden="true">🔊</i></button></template></template>
+      </article>
+
+      <section v-if="lesson.traps?.length" class="panel"><h2>臺灣學習者常見錯誤</h2><div v-for="trap in lesson.traps" :key="trap.wrong" class="trap"><p><del>{{ trap.wrong }}</del> → <strong>{{ trap.right }}</strong></p><p>{{ trap.why }}</p></div></section>
+
+      <section class="panel"><div class="row"><h2>本課詞彙（{{ lesson.vocabulary.length }}）</h2><NuxtLink :to="`${course.base}/games?lesson=${lesson.order}`">用遊戲練這一課 →</NuxtLink></div>
+        <div class="words"><div v-for="word in lesson.vocabulary" :key="word.id" class="word"><button type="button" :aria-label="`朗讀 ${word.term}`" @click="speak(word.term)"><strong :lang="langCode">{{ word.term }}</strong> 🔊</button><p><b>{{ word.zh }}</b><small v-if="word.pos">{{ word.pos }}<template v-if="word.forms"> · {{ word.forms }}</template></small></p><button v-if="word.ex" type="button" class="sample" @click="speak(word.ex)"><span :lang="langCode">{{ word.ex }}</span><small>{{ word.exZh }}</small></button></div></div>
+      </section>
+
+      <section v-if="lesson.dialogue" class="panel"><div class="row"><h2>情境對話：{{ lesson.dialogue.title }}</h2><div class="actions"><button type="button" @click="playAll(lesson.dialogue.lines.map(line => line.text))">{{ playing >= 0 ? '⏹ 停止' : '▶ 播放整段' }}</button><button type="button" @click="hideDialogue = !hideDialogue">{{ hideDialogue ? '顯示中文' : '遮住中文' }}</button></div></div>
+        <button v-for="(line, lineIndex) in lesson.dialogue.lines" :key="lineIndex" type="button" class="line" :class="{ playing: playing === lineIndex }" @click="speak(line.text)"><em>{{ line.who }}</em><span><b :lang="langCode">{{ line.text }}</b><small v-if="!hideDialogue">{{ line.zh }}</small></span></button>
+      </section>
+
+      <section v-if="lesson.reading" class="panel"><div class="row"><h2>閱讀短文：{{ lesson.reading.title }}</h2><div class="actions"><button type="button" @click="speak(lesson.reading.lines.map(line => line.text).join(' '))">🔊 朗讀全文</button><button type="button" @click="showReading = !showReading">{{ showReading ? '隱藏逐句中文' : '顯示逐句中文' }}</button></div></div>
+        <p v-if="!showReading" class="passage" :lang="langCode">{{ lesson.reading.lines.map(line => line.text).join(' ') }}</p>
+        <template v-else><button v-for="(line, lineIndex) in lesson.reading.lines" :key="lineIndex" type="button" class="example" @click="speak(line.text)"><b :lang="langCode">{{ line.text }}</b><span>{{ line.zh }}</span><i aria-hidden="true">🔊</i></button></template>
+      </section>
+
+      <LanguageExercises :exercises="lesson.exercises" :language-name="course.name" :lang-code="langCode" :saved="entry?.exercise" @speak="speak" @result="saveExercises" />
+
+      <section v-if="lesson.practice" class="panel"><h2>寫作與口說</h2><p>{{ lesson.practice.prompt }}</p><p v-if="lesson.practice.required.length">請用到：{{ lesson.practice.required.join('、') }}</p>
+        <textarea v-model="answer" :lang="langCode" :disabled="!loaded" :aria-label="`${course.name}作答`" :placeholder="`在這裡用${course.name}作答……`"></textarea>
+        <div class="actions"><button type="button" :disabled="!answer.trim()" @click="speak(answer)">🔊 朗讀我的答案</button><button type="button" @click="showModel = !showModel">{{ showModel ? '隱藏參考寫法' : '寫完後看參考寫法' }}</button></div>
+        <div v-if="showModel" class="model"><p :lang="langCode">{{ lesson.practice.model }}</p><p>對照檢查：動詞變化是否配合主詞、名詞與形容詞是否一致、重音符號是否齊全、句子是否回應了題目。</p></div></section>
+
+      <section class="panel"><div class="row"><h2>私人筆記</h2><span class="save-state" role="status">{{ saveLabel }}</span></div><textarea v-model="notes" :disabled="!loaded" aria-label="私人筆記" placeholder="記下文法、發音、句型或文化觀察……"></textarea>
+        <div class="actions"><label>狀態<select :value="status" :disabled="!loaded" @change="setStatus($event.target.value)"><option value="learning">學習中</option><option value="review">待複習</option><option value="completed">已掌握</option></select></label><label>累計分鐘<input v-model.number="minutes" type="number" min="0" step="5" :disabled="!loaded"></label><button type="button" :disabled="!loaded || isSaving" @click="save">立即保存</button></div>
+        <p v-if="reviewDate">下次複習：{{ reviewDate }}</p><p v-if="syncError" class="notice" role="alert">⚠️ {{ syncError }}</p></section>
+
+      <footer><NuxtLink v-if="previous" :to="`${course.base}/lesson/${previous.id}`">← {{ previous.title }}</NuxtLink><span v-else></span><button v-if="status !== 'completed' || due" type="button" class="primary" :disabled="!loaded" @click="setStatus('completed')">{{ due ? '完成這次複習' : '標記為已掌握' }}</button><NuxtLink v-if="next" :to="`${course.base}/lesson/${next.id}`">{{ next.title }} →</NuxtLink><NuxtLink v-else :to="course.base">完成課程 →</NuxtLink></footer>
     </div>
   </main>
 </template>
 
 <style scoped>
-.language-page{min-height:100vh;background:#fffaf2;color:#27231d;font-family:Inter,'Noto Sans TC',system-ui,sans-serif}.language-page>aside{position:fixed;inset:0 auto 0 0;width:280px;display:flex;flex-direction:column;box-sizing:border-box;padding:22px 16px;background:#201a17;color:#fff}.brand{display:flex;align-items:center;gap:12px;color:#fff;text-decoration:none}.brand b{display:grid;place-items:center;width:48px;height:48px;border-radius:50%;background:var(--accent);color:#fff;font-size:20px}.brand span{font-weight:900}.brand small{color:#d6d3d1}.games-link{margin:20px 0 12px;padding:12px;border-radius:10px;background:var(--secondary);color:#fff;text-align:center;text-decoration:none;font-weight:900}nav{flex:1;display:grid;gap:3px;overflow:auto}nav a{display:flex;gap:9px;padding:8px;border-radius:7px;color:#d6d3d1;text-decoration:none;font-size:12px}nav a span{color:#78716c;font-weight:900}nav a.active{background:var(--accent);color:#fff;font-weight:900}nav a.done:not(.active){color:#86efac}.back{margin-top:12px;color:#a8a29e;text-decoration:none}.content{max-width:980px;margin-left:280px;padding:38px clamp(24px,5vw,70px) 70px}.speech-error{padding:12px;border:1px solid #f59e0b;border-radius:10px;background:#fffbeb;color:#92400e;font-weight:800}.content>header{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:34px;border-radius:22px;background:linear-gradient(135deg,var(--secondary),var(--accent));color:#fff}.content>header p,.panel>span,.section-title span{color:#fde68a;font-weight:900;letter-spacing:.1em}.content>header h1{margin:7px 0;font-size:clamp(34px,5vw,54px)}button{padding:10px 13px;border:1px solid #d6d3d1;border-radius:9px;background:#fff;cursor:pointer;font-weight:800}.objectives,.vocabulary,.panel{margin-top:24px;padding:25px;border:1px solid #eadfce;border-radius:18px;background:#fff}.objectives ul{line-height:1.9}.section-title{display:flex;justify-content:space-between;align-items:end}.section-title h2{margin:4px 0}.section-title a{color:var(--secondary);font-weight:900;text-decoration:none}.word-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:17px}.word-grid button{display:grid;grid-template-columns:1fr auto;text-align:left}.word-grid strong{font-size:17px;color:var(--secondary)}.word-grid span{grid-row:2;color:#78716c}.word-grid i{grid-row:1/3;grid-column:2;align-self:center;font-style:normal}.chapter{display:grid;grid-template-columns:44px 1fr;gap:18px;padding:34px 0;border-bottom:1px solid #e7ded2}.chapter>div{color:var(--accent);font-weight:900}.chapter h2{margin-top:0}.chapter p{line-height:1.85;color:#57534e}.chapter .target{padding:18px;border-left:5px solid var(--accent);border-radius:8px;background:#fff;color:#292524;font-size:20px;white-space:pre-line}.required{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.required em{padding:4px 9px;border-radius:99px;background:#fef3c7;color:#713f12;font-style:normal}.panel textarea{width:100%;min-height:130px;box-sizing:border-box;padding:14px;border:1px solid #d6d3d1;border-radius:10px;font-size:16px}.actions,.note-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}.model{padding:12px;border-radius:9px;background:#fef3c7}.choices{display:grid;gap:8px;margin:14px 0}.choices button{text-align:left}.choices .selected{border-color:var(--accent)}.choices .correct{background:#dcfce7;border-color:#16a34a}.choices .wrong{background:#fee2e2;border-color:#dc2626}.primary{border-color:var(--accent)!important;background:var(--accent)!important;color:#fff!important}.note-actions label{display:flex;align-items:center;gap:6px}.note-actions select,.note-actions input{padding:8px;border:1px solid #d6d3d1;border-radius:7px}.error{color:#991b1b}footer{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px;margin-top:30px}footer a{color:var(--secondary);text-decoration:none;font-weight:900}footer a:last-child{text-align:right}@media(max-width:900px){.language-page>aside{position:static;width:auto;max-height:340px}.content{margin-left:0;padding:18px}.word-grid{grid-template-columns:repeat(2,1fr)}}@media(max-width:560px){.content>header,.section-title{display:block}.word-grid{grid-template-columns:1fr}.chapter{grid-template-columns:1fr}.chapter>div{display:none}footer{grid-template-columns:1fr}}
+.language-page{min-height:100vh;background:#fffaf2;color:#27231d;font-family:Inter,'Noto Sans TC',system-ui,sans-serif}
+aside{position:fixed;inset:0 auto 0 0;width:290px;display:flex;flex-direction:column;box-sizing:border-box;padding:20px 14px;background:#201a17;color:#fff}
+.side-top{display:flex;justify-content:space-between;align-items:center}.side-body{flex:1;min-height:0;display:flex;flex-direction:column}
+.brand{display:flex;align-items:center;gap:12px;color:#fff;text-decoration:none;font-weight:900}.brand b{display:grid;place-items:center;width:46px;height:46px;border-radius:50%;background:var(--button)}.brand small{display:block;color:#d6d3d1;font-weight:400}.menu{display:none}
+.games-link{margin:18px 0 10px;padding:12px;border-radius:10px;background:var(--button);color:#fff;text-align:center;text-decoration:none;font-weight:900}
+aside input{padding:10px;border:1px solid #57534e;border-radius:8px;background:#2c2521;color:#fff}aside input::placeholder{color:#b8b0aa}
+nav{flex:1;min-height:0;margin-top:10px;overflow:auto}summary{padding:9px 6px;color:#fde68a;font-weight:800;cursor:pointer}
+nav a{display:flex;gap:10px;padding:8px;border-radius:7px;color:#e7e5e4;text-decoration:none;font-size:14px;line-height:1.45}nav a span{min-width:24px;color:#b8b0aa;font-weight:900}nav a.active{background:#fff;color:#201a17;font-weight:900}nav a.active span{color:#57534e}nav a.done:not(.active){color:#86efac}
+.back{margin-top:12px;color:#d6d3d1;text-decoration:none}
+.content{max-width:960px;margin-left:290px;padding:34px clamp(20px,5vw,64px) 70px}
+header{padding:30px;border-radius:20px;background:#201a17;color:#fff;border-bottom:6px solid var(--accent)}header p{margin:0;color:#fde68a;font-weight:800}h1{margin:8px 0;font-size:clamp(28px,4.4vw,46px);line-height:1.25}
+.voice-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;margin-top:14px;color:#57534e;font-size:14px}.voice-bar label{font-weight:800}
+.notice{padding:12px 14px;border:1px solid #f59e0b;border-radius:10px;background:#fffbeb;color:#7c3d0a;font-weight:700}
+button{padding:10px 14px;border:1px solid #d6d3d1;border-radius:9px;background:#fff;color:#27231d;cursor:pointer;font:inherit;font-weight:700}button:disabled{opacity:.5;cursor:default}
+.panel{margin-top:22px;padding:25px;border:1px solid #eadfce;border-radius:18px;background:#fff}.panel h2{margin:0 0 12px;font-size:23px}.panel ul{margin:0;padding-left:22px;line-height:1.9}
+.row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px}.row h2{margin:0}.row>a{color:#7c2d12;font-weight:900}
+.prose p{margin:0 0 12px;line-height:1.9;white-space:pre-line}.target{padding:16px;border-left:5px solid var(--accent);border-radius:8px;background:#fffaf2;font-size:18px}
+.table{overflow-x:auto}table{width:100%;border-collapse:collapse}th,td{padding:10px 12px;border:1px solid #e7ded2;text-align:left;line-height:1.6}th{background:#faf3e7;white-space:nowrap}
+.example{display:grid;grid-template-columns:1fr auto;gap:2px 10px;width:100%;margin:0 0 8px;text-align:left;border-color:#eadfce;background:#fffcf7}.example b{font-size:18px}.example span{color:#57534e;font-weight:400}.example i{grid-row:1/3;grid-column:2;align-self:center;font-style:normal}
+.trap{padding:12px 0;border-top:1px solid #f0e7da}.trap p{margin:3px 0;line-height:1.7}.trap del{color:#b91c1c}.trap strong{color:#166534}
+.words{display:grid;grid-template-columns:1fr 1fr;gap:12px}.word{padding:14px;border:1px solid #eadfce;border-radius:12px}.word>button:first-child{padding:0;border:0;background:none;font-size:19px;text-align:left}.word p{margin:5px 0 9px}.word p small{display:block;margin-top:2px;color:#6b645d}
+.sample{width:100%;padding:9px 11px;border:0;background:#faf7f2;text-align:left;font-weight:400}.sample span{display:block;font-weight:700}.sample small{color:#57534e;font-size:14px}
+.line{display:grid;grid-template-columns:84px 1fr;gap:10px;width:100%;margin-bottom:8px;text-align:left;border-color:#eadfce}.line em{color:#7c2d12;font-style:normal;overflow-wrap:anywhere}.line b{display:block;font-size:17px}.line small{color:#57534e;font-size:15px;font-weight:400}.line.playing{border-color:var(--accent);background:#fff7e8}
+.passage{margin:0;font-size:19px;line-height:1.95}
+textarea{width:100%;min-height:130px;box-sizing:border-box;padding:14px;border:1px solid #a8a29e;border-radius:10px;font:inherit;line-height:1.7}
+.actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:10px}.row .actions{margin:0}label select,label input[type=number]{margin-left:7px;padding:9px;border:1px solid #a8a29e;border-radius:8px;font:inherit}label input[type=number]{width:80px}
+.model{margin-top:12px;padding:14px;border-radius:9px;background:#fef3c7;line-height:1.8}.model p{margin:0 0 6px}.model p:first-child{font-size:18px;font-weight:700;white-space:pre-line}.save-state{color:#57534e;font-size:14px}
+.primary{border-color:var(--button);background:var(--button);color:#fff}
+footer{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:14px;margin-top:28px}footer a{color:#7c2d12;font-weight:800}footer a:last-child{text-align:right}
+@media(max-width:900px){aside{position:static;width:auto;padding:12px 16px}.menu{display:block}.side-body{display:none}aside.open .side-body{display:flex}nav{max-height:55vh}.content{margin:0;padding:18px 14px 50px}.panel{padding:18px}.words{grid-template-columns:1fr}footer{grid-template-columns:1fr 1fr}footer button{grid-column:1/3;grid-row:1}}
+@media(max-width:480px){.line{grid-template-columns:1fr;gap:2px}header{padding:22px}}
 </style>
