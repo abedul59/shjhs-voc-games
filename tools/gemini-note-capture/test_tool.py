@@ -216,8 +216,10 @@ class AppTest(unittest.TestCase):
         window = self.open()
         self.assertEqual(len(window.tree.get_children()), 2)
         path = Path(self.folder) / 'out.zip'
+        window.tabs.select(3)  # Mac 不會對尚未顯示的元件送出選取事件
+        window.root.update()
         window.tree.selection_set(window.tree.get_children()[1])
-        for _ in range(30):  # Mac 較晚送出選取事件
+        for _ in range(30):
             window.root.update()
             if '標題二' in window.preview.get('1.0', 'end'):
                 break
