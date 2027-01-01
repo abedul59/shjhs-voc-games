@@ -1,0 +1,100 @@
+<!DOCTYPE html><html lang="zh-Hant"><meta charset="utf-8"><title>模擬 Gemini</title>
+<body><button id="model" aria-haspopup="menu"><span>Gemini</span> <span id="name">Hydrogen</span><mat-icon>expand_more</mat-icon></button><div id="chat"></div>
+<div id="input"><div id="chip"></div><div><button id="plus" aria-label="新增">＋</button>
+<rich-textarea><div class="ql-editor" contenteditable="true" role="textbox" style="min-height:40px;border:1px solid"></div><div class="ql-clipboard" contenteditable="true" style="display:none"></div></rich-textarea>
+<div id="action"></div><button aria-label="麥克風">麥</button></div></div><div class="cdk-overlay-container"></div>
+<script nonce="t">
+// 模擬 Gemini 的主要結構：有文字才出現送出鈕、逐步輸出、產生期間顯示停止鈕。
+const $ = s => document.querySelector(s), el = (tag, props = {}, ...kids) => { const n = document.createElement(tag); for (const k in props) n.setAttribute(k, props[k]); n.append(...kids); return n; };
+const editor = $('.ql-editor');
+let count = 0, guided = false, unit = 0;
+// 兩層選單：第二層在滑鼠移入時展開。
+const overlay = $('.cdk-overlay-container');
+const item = (text, action, note) => { const n = el('div', { role: 'menuitem', style: 'padding:6px' }, el('mat-icon', {}, 'icon_name'), el('span', {}, text), ...(note ? [el('small', {}, note)] : [])); n.onclick = action; return n; };
+const close = () => overlay.replaceChildren();
+const submenu = (text, items) => { const n = item(text, () => {}); n.onmouseenter = () => setTimeout(() => { if (overlay.children.length === 1) overlay.append(slide(el('div', { role: 'menu' }, ...items()))); }, 150); return n; };
+const slide = node => { node.animate?.([{ transform: 'translateY(60px)' }, { transform: 'none' }], 250); return node; };
+const loaded = performance.now();
+const menu = items => { if (performance.now() - loaded > 700) setTimeout(() => overlay.replaceChildren(slide(el('div', { role: 'menu' }, ...items))), 150); };
+// 依實際畫面：名稱下有代號、部分模型上鎖、思考程度要再展開。
+let model = '4 Hydrogen', level = '低';
+const icon = name => el('span', { class: 'google-symbols' }, name);
+const svg = () => { const n = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); n.setAttribute('width', 16); n.setAttribute('height', 16); return n; };
+const label = () => { const code = model.split(' ').at(-1); $('#model').replaceChildren(...(level === '低' ? [el('span', {}, 'Gemini'), el('span', {}, code)] : [el('span', {}, code), el('span', {}, level)])); };
+const row2 = (title, note, mark, action) => { const n = el('button', { role: 'menuitem', style: 'display:block;width:260px;text-align:left' }, ...(mark ? [mark === 'lock' ? svg() : icon(mark)] : []), el('span', {}, title), el('span', {}, note)); n.onclick = action; return n; };
+const pick = (title, note) => row2(title, note, model === note ? 'check' : '', () => { model = note; label(); close(); });
+const locked = (title, note) => row2(title, note, 'lock', () => { document.title = '升級'; close(); });
+function thinking() {
+  const box = el('div', {}), head = el('button', { role: 'menuitem', style: 'display:block' }, el('span', {}, '思考程度'), icon('expand_more'));
+  head.onclick = () => setTimeout(() => (box.children.length ? box.replaceChildren() : box.append(...[['低', '快速高效'], ['中等', '適中'], ['高', '詳盡']].map(([name, note]) => row2(name, note, level === name ? 'check' : '', () => { level = name; label(); close(); })))), 150);
+  return [head, box];
+}
+$('#model').onclick = () => menu([pick('自動', '根據需求調整回覆'), pick('全天候貼心協助', '4 Hydrogen'), pick('日常任務', 'Helium'), locked('深入分析', 'Neon'), ...thinking()]);
+$('#plus').onclick = () => menu([item('檔案', close), item('搜尋 Google', close), submenu('更多工具', () => [item('Canvas', close), item('引導式學習', () => { guided = true; $('#chip').replaceChildren(el('button', {}, icon('book'), '學習', icon('close'))); if (!location.search.includes('plain')) editor.setAttribute('data-placeholder', '你想學習什麼？'); close(); })])]);
+addEventListener('keydown', event => { if (event.key === 'Escape') close(); });
+editor.addEventListener('input', () => { if (!$('.send-button')) { const b = el('button', { class: 'send-button', 'aria-label': '傳送訊息' }, '送出'); b.onclick = send; $('#action').replaceChildren(b); } });
+const cell = (tag, text) => el(tag, {}, el('span', {}, text));
+function lecture(prompt) {
+  const link = el('a', { href: 'https://www.google.com/url?q=https%3A%2F%2Flaw.moj.gov.tw%2F&sa=D' }, '民法');
+  return [
+    el('h2', {}, '核心概念'), el('p', {}, '第 758 條 ', el('b', {}, '登記生效'), ' <b>不是標籤</b> ', link, el('source-footnote', {}, el('button', {}, '來源圖示'))),
+    el('response-element', {}, el('table-block', {}, el('div', { class: 'table-content' }, el('table', {}, el('thead', {}, el('tr', {}, cell('td', '學說'), cell('td', '內容'))), el('tbody', {}, el('tr', {}, cell('td', '甲說'), cell('td', '肯定'))))), el('div', { class: 'table-footer' }, el('button', {}, '匯出到試算表')))),
+    el('ul', {}, el('li', {}, el('p', {}, '要件一'))), el('span', { class: 'math-inline', 'data-math': 'a+b' }, 'ab'), el('p', {}, `${model.split(' ').at(-1)}／思考${level}／${guided ? '引導式' : '一般'}`)
+  ];
+}
+const row = n => ({ question_text: `第 ${n} 題`, opt_a: '甲', opt_b: '乙', opt_c: '丙', opt_d: '丁', answer: 'B', exp_a_text: '錯', exp_b_text: '對', exp_c_text: '錯', exp_d_text: '錯' });
+let refused = 0;
+function reply(prompt) {
+  if (prompt.startsWith('請完整比較')) return [el('p', {}, '選項取得的內容')];
+  if (prompt === '是') return [el('p', {}, '按是取得的內容')];
+  // 同一個對話中拒答；開新對話並說明進度後才回答。
+  if (prompt.includes('會拒答') && prompt.includes('請繼續') && !prompt.includes('已經講解過')) { refused += 1; return [el('p', {}, '我是語言模型，這件事超出我的能力範圍了。')]; }
+  // 引導式學習拒絕出題；一般對話並附上講義時才出題。
+  if (prompt.includes('拒絕出題') && (guided || !prompt.includes('核心概念') || !prompt.includes('（講義結束）'))) return [el('p', {}, '我只是文字型 AI，這件事無法幫忙。')];
+  if (prompt.includes('永遠拒答')) return [el('p', {}, '我是語言模型，這件事超出我的能力範圍了。')];
+  if (prompt.includes('已經講解過')) return [el('p', {}, '新對話接續：' + (prompt.includes('- 核心概念') ? '有進度' : '沒有進度') + (prompt.includes('只回覆【完】') ? '，有結束說明' : '')), el('p', {}, guided ? '引導式' : '一般')];
+  if (prompt.includes('逐項檢查')) { unit += 1; return [el('p', {}, unit > 4 ? '【完】' : prompt.includes('範圍大綱') ? '補充單元' : '補充（沒有範圍）')]; }
+  if (prompt.includes('請繼續')) { unit += 1; return [el('p', {}, unit > 2 ? '【完】' : `第 ${unit + 1} 單元`)]; }
+  if (prompt.includes('JSON')) return [el('p', {}, '以下是測驗：'), el('code-block', {}, el('div', { class: 'code-block-decoration' }, 'JSON', el('button', {}, '複製')), el('pre', {}, el('code', {}, prompt.includes('壞掉') ? '[{"question_text": ' : JSON.stringify([row(1), row(2)], null, 2))))];
+  if (prompt.includes('簡介')) return [el('p', {}, '這是簡介。')];
+  if (prompt.includes('達到上限')) return [el('p', {}, '你已達到今天的用量上限，請稍後再試。')];
+  return lecture(prompt);
+}
+// 依實際畫面：選項按下後顯示正解與詳解，最後是分析頁；面板開啟時蓋住對話與輸入框。
+function quiz() {
+  const data = [['甲入監，何人為監護人？', ['丁', '甲', '戊', '己'], 0], ['何者有效？', ['買賣', '贈與', '清償稅捐', '設定抵押'], 2]];
+  const panel = el('div', { class: 'x1' }), body = el('div', {}), back = el('button', { 'aria-label': '關閉面板' }, icon('chevron_left'));
+  back.onclick = () => { panel.remove(); $('#chat').style.display = $('#input').style.display = ''; };
+  const show = index => {
+    if (index === data.length) {
+      const more = el('div', {}); body.replaceChildren(el('p', {}, '分析中'), el('h2', {}, '繼續學習'), el('div', { role: 'button' }, '學習', el('p', {}, '研讀指南')), el('button', {}, '檢視'), el('button', {}, '參加其他測驗'));
+      setTimeout(() => body.firstChild.replaceWith(el('ul', {}, el('li', {}, '第 1096 條消極資格')), el('hr', {})), 500); return;
+    }
+    const [stem, options, right] = data[index], next = el('button', {}, '繼續'); next.onclick = () => { body.replaceChildren(); setTimeout(() => show(index + 1), 1500); };
+    const boxes = options.map((text, n) => { const box = el('div', { class: 'o' }, el('button', { style: 'display:block' }, el('span', {}, 'ABCD'[n] + '.'), el('span', {}, text))); box.firstChild.onclick = () => { if (body.querySelector('.r')) return; for (const k of new Set([n, right])) boxes[k].append(...(k === n ? [el('span', {}, '(你的答案)')] : []), el('span', { class: 'r' }, k === right ? '正確答案' : '答錯題數'), el('p', {}, `理由${'ABCD'[k]}`)); }; return box; });
+    body.replaceChildren(el('div', {}, `${index + 1}/${data.length}`), el('span', {}, '0'), el('span', {}, '0'), el('div', {}, `第 ${index + 1} 題`), el('p', {}, stem), el('div', {}, ...boxes), el('button', {}, '提示'), el('button', { disabled: '' }, '返回'), next);
+  };
+  panel.append(back, el('button', { 'aria-label': '分享' }, icon('share')), body); document.body.append(panel); show(0);
+  $('#chat').style.display = $('#input').style.display = 'none';
+}
+async function send(_event, text) {
+  const prompt = text || editor.innerText; editor.replaceChildren();
+  const stop = el('button', { class: 'send-button stop', 'aria-label': '停止回覆' }, '停止'); $('#action').replaceChildren(stop);
+  const markdown = el('div', { class: 'markdown' });
+  await new Promise(r => setTimeout(r, 200));
+  $('#chat').append(el('user-query', {}, prompt), el('model-response', {}, el('model-thoughts', {}, '思考過程'), el('message-content', {}, markdown)));
+  history.replaceState(null, '', '/app/chat' + (++count));
+  // 一直思考、沒有輸出，直到按下停止。
+  if (prompt.includes('會卡住') && prompt.includes('請繼續') && !prompt.includes('已經講解過')) { await new Promise(r => { stop.onclick = r; }); document.title = '已停止'; $('#action').replaceChildren(); return; }
+  // 只出現測驗面板，沒有文字回答。
+  if (prompt.includes('出現測驗')) { await new Promise(r => setTimeout(r, 300)); $('#action').replaceChildren(); quiz(); return; }
+  const nodes = reply(prompt);
+  for (const node of nodes.length > 1 ? nodes.slice(0, -1) : nodes) { await new Promise(r => setTimeout(r, 400)); markdown.append(node); }
+  // 產生途中停頓且停止鈕消失，仍不可視為完成。
+  $('#action').replaceChildren(); await new Promise(r => setTimeout(r, 1000)); if (nodes.length > 1) markdown.append(nodes.at(-1));
+  if (prompt.includes('提供建議') || prompt === '是') { const yes = el('button', {}, icon('subdirectory_arrow_right'), '是'); yes.onclick = () => { if (!prompt.includes('沒反應')) send(null, '是'); }; $('#chat').lastElementChild.append(yes); }
+  // 問題選項：按下後只填入輸入框。
+  if (prompt.includes('問題選項')) $('#chat').lastElementChild.append(...['開始進行選擇題測驗', '顯示來源', '什麼是監護', '請完整比較監護與輔助宣告的差異'].map(text => { const n = el('button', {}, text); n.onclick = () => { editor.textContent = text; editor.dispatchEvent(new Event('input')); }; return n; }));
+  $('#chat').lastElementChild.append(el('message-actions', {}, el('button', { 'aria-label': '複製' }, '複製')));
+}
+</script></body></html>
