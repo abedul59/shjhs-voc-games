@@ -12,11 +12,12 @@ from pathlib import Path
 from tkinter import filedialog, font, messagebox, simpledialog, ttk
 from tkinter.scrolledtext import ScrolledText
 
-from browser import Browser
+from browser import CLOSE_LOGIN, Browser
 from exporter import export_json, export_name, export_rows, export_zip
 from notes import DEFAULT_CHECK, DEFAULT_FOLLOW, DEFAULT_SELECTORS, EXAMPLE_STEPS, FIELDS, GEMINI_URL, GUIDED, MAX_REPEAT, NO_TOOL, THINKING, VERSION, Store, UserError, preview_parts
 from runner import Runner
 
+MAC = sys.platform == 'darwin'
 TITLE = 'Gemini 筆記擷取工具'
 SAME_MODEL = '（沿用 Gemini 目前的模型）'
 SAME_THINKING = '（沿用）'
@@ -24,6 +25,8 @@ SELECTOR_NAMES = {'editor': '輸入框', 'send': '送出按鈕', 'stop': '停止
 
 
 def data_folder():
+    if sys.platform == 'darwin':
+        return Path.home() / 'Library/Application Support/GeminiNoteCapture'
     base = os.environ.get('LOCALAPPDATA') or Path.home() / '.cache'
     return Path(base) / 'GeminiNoteCapture'
 
@@ -42,9 +45,11 @@ class App:
         self.notes = []
 
         root.title(f'{TITLE} {VERSION}')
-        root.geometry('1080x820')
+        root.geometry(f'1080x{min(820, root.winfo_screenheight() - 120)}')
         root.minsize(820, 600)
         root.protocol('WM_DELETE_WINDOW', self.close)
+        if MAC:
+            root.createcommand('tk::mac::Quit', self.close)  # Command＋Q 也要先存檔
         self._style()
         self.tabs = ttk.Notebook(root)
         self.tabs.pack(fill='both', expand=True, padx=10, pady=(10, 0))
@@ -63,12 +68,14 @@ class App:
     # ---- 共用 ----
 
     def _style(self):
-        family = 'Microsoft JhengHei UI' if 'Microsoft JhengHei UI' in font.families() else font.nametofont('TkDefaultFont').actual('family')
+        families = font.families()
+        family = next((name for name in ('Microsoft JhengHei UI', 'PingFang TC') if name in families), font.nametofont('TkDefaultFont').actual('family'))
+        self.size = 13 if MAC else 11  # Mac 以 72 dpi 計算字級，相同數字看起來較小
         for name in ('TkDefaultFont', 'TkTextFont', 'TkHeadingFont', 'TkMenuFont'):
-            font.nametofont(name).configure(family=family, size=11)
+            font.nametofont(name).configure(family=family, size=self.size)
         self.family = family
         style = ttk.Style()
-        if 'vista' not in style.theme_names():
+        if not {'vista', 'aqua'} & set(style.theme_names()):
             style.theme_use('clam')
         style.configure('TButton', padding=(10, 5))
         style.configure('TNotebook.Tab', padding=(14, 6))
@@ -82,7 +89,7 @@ class App:
 
     def _text(self, parent, height, value=''):
         """可復原的多行輸入；內容改變時自動暫存。"""
-        text = ScrolledText(parent, height=height, wrap='word', undo=True, maxundo=-1, font=(self.family, 11), padx=8, pady=6)
+        text = ScrolledText(parent, height=height, wrap='word', undo=True, maxundo=-1, font=(self.family, self.size), padx=8, pady=6)
         self._set_text(text, value)
 
         def changed(_event):
@@ -93,7 +100,8 @@ class App:
         menu = tk.Menu(text, tearoff=False)
         for label, event in (('復原', '<<Undo>>'), ('取消復原', '<<Redo>>'), ('剪下', '<<Cut>>'), ('複製', '<<Copy>>'), ('貼上', '<<Paste>>'), ('全選', '<<SelectAll>>')):
             menu.add_command(label=label, command=lambda event=event: text.event_generate(event))
-        text.bind('<Button-3>', lambda event: (text.focus_set(), menu.tk_popup(event.x_root, event.y_root)))
+        for button in ('<Button-2>', '<Control-Button-1>') if MAC else ('<Button-3>',):
+            text.bind(button, lambda event: (text.focus_set(), menu.tk_popup(event.x_root, event.y_root)))
         return text
 
     @staticmethod
@@ -177,7 +185,7 @@ class App:
 
         left = ttk.Frame(tab)
         left.grid(row=2, column=0, sticky='ns', padx=(0, 12))
-        self.step_list = tk.Listbox(left, width=20, exportselection=False, font=(self.family, 11), activestyle='none')
+        self.step_list = tk.Listbox(left, width=20, exportselection=False, font=(self.family, self.size), activestyle='none')
         self.step_list.pack(fill='both', expand=True)
         self.step_list.bind('<<ListboxSelect>>', self._select_step)
         buttons = ttk.Frame(left)
@@ -330,7 +338,7 @@ class App:
         tab = self._tab('3 執行')
         login = ttk.LabelFrame(tab, text='第一次使用：登入', padding=10)
         login.pack(fill='x')
-        ttk.Label(login, wraplength=900, text='按「登入 Google」後會開啟一般的瀏覽器視窗。請在該視窗登入，看到 Gemini 後關閉視窗。之後不必每次登入。').pack(anchor='w', pady=(0, 8))
+        ttk.Label(login, wraplength=900, text=f'按「登入 Google」後會開啟一般的瀏覽器視窗。請在該視窗登入，看到 Gemini 後{CLOSE_LOGIN}。之後不必每次登入。').pack(anchor='w', pady=(0, 8))
         self.login_button = ttk.Button(login, text='登入 Google', command=lambda: self.background(self.runner.login))
         self.login_button.pack(anchor='w')
 
@@ -369,7 +377,7 @@ class App:
         self.progress.pack(fill='x')
         self.state = tk.StringVar(value='尚未開始')
         ttk.Label(tab, textvariable=self.state).pack(anchor='w', pady=6)
-        self.log_box = ScrolledText(tab, height=8, wrap='word', state='disabled', font=(self.family, 10), padx=8, pady=6)
+        self.log_box = ScrolledText(tab, height=8, wrap='word', state='disabled', font=(self.family, self.size - 1), padx=8, pady=6)
         self.log_box.pack(fill='both', expand=True)
 
         manual = ttk.LabelFrame(tab, text='手動擷取：自行在 Gemini 視窗學習後，把內容存成筆記', padding=10)
@@ -471,9 +479,9 @@ class App:
         scroll.pack(side='right', fill='y')
         self.tree.pack(fill='both', expand=True)
         self.tree.bind('<<TreeviewSelect>>', lambda _event: self.show_preview())
-        self.preview = ScrolledText(pane, height=14, wrap='word', state='disabled', font=(self.family, 11), padx=12, pady=10, spacing3=4)
-        self.preview.tag_configure('heading', font=(self.family, 13, 'bold'), spacing1=8)
-        self.preview.tag_configure('bold', font=(self.family, 11, 'bold'))
+        self.preview = ScrolledText(pane, height=14, wrap='word', state='disabled', font=(self.family, self.size), padx=12, pady=10, spacing3=4)
+        self.preview.tag_configure('heading', font=(self.family, self.size + 2, 'bold'), spacing1=8)
+        self.preview.tag_configure('bold', font=(self.family, self.size, 'bold'))
         pane.add(holder, weight=1)
         pane.add(self.preview, weight=2)
 
@@ -565,10 +573,10 @@ class App:
         if sys.platform == 'win32':
             os.startfile(self.store.folder)
         else:
-            subprocess.Popen(['xdg-open', self.store.folder])
+            subprocess.Popen(['open' if MAC else 'xdg-open', self.store.folder])
 
     def pick_browser(self):
-        if path := filedialog.askopenfilename(parent=self.root, title='選擇 chrome.exe 或 msedge.exe'):
+        if path := filedialog.askopenfilename(parent=self.root, title='選擇 Chrome 或 Edge', **({'initialdir': '/Applications'} if MAC else {})):
             self.browser_path.set(path)
 
     def reset_advanced(self):

@@ -2,7 +2,7 @@
 
 依預先設定的主題與提示詞，逐題操作 Gemini 網頁，將回答存成筆記，並匯出成後台「個人讀書筆記專區」可匯入的檔案。以 Python 與 Tkinter 製作。
 
-## 使用方式（Windows 10／11）
+## 使用方式（Windows 10／11；Mac 的不同處見下方）
 
 需要電腦已安裝 Chrome 或 Edge；使用執行檔不必安裝 Python。
 
@@ -19,6 +19,15 @@
 引導式學習有時會改開測驗面板，必須作答才能繼續。程式會每題任選第一個答案，保存題目、選項、正解與畫面顯示的詳解，按「繼續」直到結果頁，再把重點分析加入講義、關閉面板並接續。
 
 Gemini 只顯示正解與所選答案的詳解，因此其他選項的詳解會是空白。自動作答的分數會留在該則 Gemini 對話中，不代表實際程度。
+
+## Mac
+
+1. 依電腦選擇檔案：左上角蘋果選單 →「關於這台 Mac」，晶片為 Apple M 系列用 `AppleSilicon`，處理器為 Intel 用 `Intel`。
+2. 解壓縮後，把 `GeminiNoteCapture.app` 移到「應用程式」，再開啟。
+3. 程式沒有經過 Apple 公證，第一次會被擋下。確認檔案來源後，到「系統設定 → 隱私權與安全性」，在下方按「強制打開」（或「仍要打開」）並輸入密碼；之後可直接開啟。
+4. 登入 Google 後，必須按 **Command＋Q 結束該瀏覽器**；只按紅色關閉鈕時，瀏覽器仍在執行，程式會繼續等待。
+
+其他操作與 Windows 相同。資料位置是 `~/Library/Application Support/GeminiNoteCapture`（設定與筆記不會與 Windows 同步）。
 
 ## 匯出檔
 
@@ -105,7 +114,7 @@ python -m pip install -r requirements.txt
 python app.py
 ```
 
-製作執行檔（必須在 Windows 執行）：雙擊 `build.bat`。推送到 GitHub 時，`.github/workflows/gemini-note-capture.yml` 也會在 Windows 測試並製作執行檔。
+製作執行檔：在 Windows 雙擊 `build.bat`；在 Mac 執行 `sh build-mac.sh`。執行檔只能在相同的作業系統製作。推送到 GitHub 時，`.github/workflows/gemini-note-capture.yml` 也會在 Windows 與 Mac 測試並製作執行檔。
 
 測試使用模擬的 Gemini 網頁；專案根目錄已執行 `npm install` 時，會一併以網站的匯入程式檢查匯出檔：
 

@@ -13,6 +13,8 @@ import websocket
 
 from notes import UserError
 
+# Mac 關閉視窗後瀏覽器仍在執行，登入狀態也還沒寫入，必須結束瀏覽器。
+CLOSE_LOGIN = '按 Command＋Q 結束該瀏覽器' if sys.platform == 'darwin' else '關閉該視窗'
 PAGE_SCRIPT = (Path(getattr(sys, '_MEIPASS', Path(__file__).parent)) / 'page.js').read_text('utf-8')
 _local = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # 本機連線不經過代理
 
@@ -25,6 +27,8 @@ class PageClosed(UserError):
 def find_browser(custom=''):
     custom = custom.strip().strip('"')
     if custom:
+        if custom.rstrip('/').endswith('.app'):  # Mac 的程式是資料夾，真正的執行檔在裡面
+            custom = next((str(path) for path in Path(custom).glob('Contents/MacOS/*') if path.stem == Path(custom).stem), custom)
         if not Path(custom).is_file():
             raise UserError(f'找不到指定的瀏覽器：{custom}')
         return custom
@@ -33,6 +37,12 @@ def find_browser(custom=''):
             for root in ('ProgramFiles', 'ProgramFiles(x86)', 'LocalAppData'):
                 path = Path(os.environ.get(root, '')) / relative
                 if os.environ.get(root) and path.is_file():
+                    return str(path)
+    elif sys.platform == 'darwin':
+        for name in ('Google Chrome', 'Microsoft Edge'):
+            for root in (Path('/Applications'), Path.home() / 'Applications'):
+                path = root / f'{name}.app/Contents/MacOS/{name}'
+                if path.is_file():
                     return str(path)
     else:
         for name in ('google-chrome', 'microsoft-edge', 'chromium'):
@@ -80,7 +90,7 @@ class Browser:
 
     def open_login(self, custom, url):
         if self.login_open():
-            raise UserError('登入視窗已經開啟；登入後請關閉該視窗')
+            raise UserError(f'登入視窗已經開啟；登入後請{CLOSE_LOGIN}')
         self.close()
         self.login = self._start(custom, url)
 
@@ -105,7 +115,7 @@ class Browser:
 
     def open_page(self, custom, url):
         if self.login_open():
-            raise UserError('登入視窗還開著；請確認已登入，並關閉該視窗後再試')
+            raise UserError(f'登入視窗還開著；請確認已登入，並{CLOSE_LOGIN}後再試')
         port = self.port()
         if not port:
             (self.profile / 'DevToolsActivePort').unlink(missing_ok=True)
@@ -115,7 +125,7 @@ class Browser:
             deadline = time.monotonic() + 30
             while not (port := self.port()):
                 if time.monotonic() > deadline:
-                    raise UserError('瀏覽器沒有回應；請關閉先前由本工具開啟的 Gemini 視窗後重試')
+                    raise UserError('瀏覽器沒有回應；請結束先前由本工具開啟的瀏覽器後重試')
                 time.sleep(0.2)
         try:
             root = f'http://127.0.0.1:{port}/json'

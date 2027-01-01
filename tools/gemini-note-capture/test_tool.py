@@ -130,6 +130,17 @@ class NotesTest(unittest.TestCase):
         self.assertEqual(text, '標題\n內容\n1. 甲\n　• 子\n2. 乙\n一　│　二\n')
 
 
+class BrowserTest(unittest.TestCase):
+    def test_mac_application_folder(self):
+        with tempfile.TemporaryDirectory() as folder:
+            program = Path(folder) / 'Google Chrome.app/Contents/MacOS/Google Chrome'
+            program.parent.mkdir(parents=True)
+            program.touch()
+            self.assertEqual(find_browser(str(Path(folder) / 'Google Chrome.app')), str(program))
+            with self.assertRaises(UserError):
+                find_browser(str(Path(folder) / 'Other.app'))
+
+
 class AppTest(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.mkdtemp()

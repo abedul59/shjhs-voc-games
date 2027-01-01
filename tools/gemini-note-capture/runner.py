@@ -3,7 +3,7 @@ import re
 import threading
 import time
 
-from browser import PageClosed
+from browser import CLOSE_LOGIN, PageClosed
 from notes import END_MARK, FIELDS, GUIDED, NO_TOOL, THINKING, VERSION, UserError, covered, fill_prompt, lecture_text, panel_answer, panel_question, panel_stem, new_note, parse_quiz, parse_topics, with_end_mark
 
 LIMIT = re.compile(r'(已達|達到|超過).{0,20}(上限|限制)|用量.{0,10}上限|reached.{0,30}limit|limit.{0,20}reset|稍後再試|try again (later|in)|發生錯誤|something went wrong', re.I)
@@ -147,7 +147,7 @@ class Runner:
         settings = self.store.checked_settings()
         self.page = None
         self.browser.open_login(settings['browser'], settings['startUrl'])
-        self.log('已開啟登入視窗。請登入 Google、確認能看到 Gemini，再關閉該視窗。')
+        self.log(f'已開啟登入視窗。請登入 Google、確認能看到 Gemini，再{CLOSE_LOGIN}。')
         while self.browser.login_open():
             self._wait(self.poll)
         self.log('登入視窗已關閉，正在讀取可用的模型…')
