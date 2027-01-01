@@ -217,7 +217,11 @@ class AppTest(unittest.TestCase):
         self.assertEqual(len(window.tree.get_children()), 2)
         path = Path(self.folder) / 'out.zip'
         window.tree.selection_set(window.tree.get_children()[1])
-        window.root.update()
+        for _ in range(30):  # Mac 較晚送出選取事件
+            window.root.update()
+            if '標題二' in window.preview.get('1.0', 'end'):
+                break
+            time.sleep(0.1)
         self.assertIn('標題二', window.preview.get('1.0', 'end'))
         with mock.patch.object(app.filedialog, 'asksaveasfilename', return_value=str(path)) as dialog, mock.patch.object(app.messagebox, 'showinfo'):
             window.export()
