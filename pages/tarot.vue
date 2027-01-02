@@ -1,4 +1,5 @@
 <script setup>
+import { loadAllPages } from '~/lib/block-match-report';
 import { ref, onMounted, computed, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { vocabularyPublisher } from '~/lib/vocabulary-version-family';
@@ -93,8 +94,8 @@ onMounted(async () => {
   if (!volumes.value.includes(selectedVolume.value)) selectedVolume.value = volumes.value[0] || '';
   if (!unitOptions.value.includes(selectedUnit.value)) selectedUnit.value = unitOptions.value[0] || '';
   
-  const { data: records } = await supabase.from('game_records').select('version, volume, unit_played, score').eq('student_id', targetStudentId.value);
-  if (records) gameRecords.value = records;
+  try { gameRecords.value = await loadAllPages(() => supabase.from('game_records').select('id, version, volume, unit_played, score').eq('student_id', targetStudentId.value).order('id')); }
+  catch (error) { console.error('遊戲紀錄讀取失敗', error); }
 
   // 讀取所有版本的抽獎解鎖紀錄
   const { data: studentData } = await supabase.from('students')

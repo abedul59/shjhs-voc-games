@@ -8,6 +8,7 @@ import { formatVocabScope } from '~/lib/vocab-scope-access';
 import { schoolHoursLabel, isRemedialClassName, isTaipeiSchoolHours } from '~/lib/school-hours-access';
 import { evaluateGameUnlockRule, unlockProgressText, unlockRequirementText } from '~/lib/game-unlock-access';
 import { readVocabularyCatalog, resolveVocabularyUnits, resolveVocabularyVolumes, visibleVocabularyVersion, visibleVocabularyUnit, catalogVocabularyVersionLabel } from '~/lib/vocabulary-catalog';
+import { loadAllPages } from '~/lib/block-match-report';
 import { withVocabularyRanges } from '~/lib/vocabulary-menu';
 import { isJuniorGrammarVersion } from '~/lib/vocabulary-version-family';
 
@@ -168,7 +169,8 @@ const loadGameUnlockTasks = async () => {
   const ruleIds = rules.map(rule => rule.id);
   const [overrideResult, recordResult] = await Promise.all([
     supabase.from('student_game_unlock_overrides').select('*').eq('student_id', String(studentCookie.value.id)).in('rule_id', ruleIds),
-    supabase.from('game_records').select('game_type,version,volume,unit_played,score,attempt_number').eq('student_id', studentCookie.value.id).limit(10000)
+    loadAllPages(() => supabase.from('game_records').select('id,game_type,version,volume,unit_played,score,attempt_number').eq('student_id', studentCookie.value.id).order('id'))
+      .then(data => ({ data }), error => ({ error }))
   ]);
   if (recordResult.error) return;
   const overrides = new Map((overrideResult.data || []).map(item => [item.rule_id, item]));

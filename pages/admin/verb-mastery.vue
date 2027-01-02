@@ -1,5 +1,6 @@
 <script setup>
 definePageMeta({ middleware: 'auth' });
+import { loadAllPages } from '~/lib/block-match-report';
 import { ref, onMounted, computed } from 'vue';
 
 const supabase = useSupabaseClient();
@@ -50,7 +51,7 @@ const isLoading = ref(true);
 onMounted(async () => {
   await loadSpecialClasses();
   // 1. 抓取學生資料
-  const { data: sData } = await supabase.from('students').select('id, student_id, class_name, real_name, hidden_name').limit(10000);
+  const sData = await loadAllPages(() => supabase.from('students').select('id, student_id, class_name, real_name, hidden_name').order('id')).catch(() => null);
   if (sData) {
     const cSet = new Set();
     sData.forEach(s => {
@@ -65,8 +66,8 @@ onMounted(async () => {
   if (vData) rawVerbData.value = vData;
 
   // 3. 抓取精熟度總表
-  const { data: mData } = await supabase.from('verb_mastery').select('*').limit(10000);
-  if (mData) rawMasteryData.value = mData;
+  try { rawMasteryData.value = await loadAllPages(() => supabase.from('verb_mastery').select('*').order('id')); }
+  catch (error) { console.error('動詞精熟度讀取失敗', error); }
 
   isLoading.value = false;
 });

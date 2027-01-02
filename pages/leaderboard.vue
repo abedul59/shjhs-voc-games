@@ -1,9 +1,10 @@
 <script setup>
 import { ref, onMounted, computed } from 'vue';
-import { BLOCK_MODE_FILTERS, blockModeLabel, isBlockGame, matchesBlockMode } from '~/lib/block-match-report';
+import { BLOCK_MODE_FILTERS, blockModeLabel, isBlockGame, loadAllPages, matchesBlockMode } from '~/lib/block-match-report';
+import { REPORT_GAMES, VERB_MONOPOLY_TYPES as verbMonopolyTypes, filterGameType, needsLesson, recordOutcome, recordUnits } from '~/lib/game-report';
 import { rankDuels } from '~/lib/monopoly-duel';
-import { readVocabularyCatalog, visibleVocabularyVersion } from '~/lib/vocabulary-catalog';
-import { loadVocabularyMenu } from '~/lib/vocabulary-menu';
+import { readVocabularyCatalog, visibleVocabularyUnit, visibleVocabularyVersion } from '~/lib/vocabulary-catalog';
+import { loadVocabularyMenu, withVocabularyRanges } from '~/lib/vocabulary-menu';
 import { vocabularyVersionLabel } from '~/lib/vocabulary-version-names';
 
 const supabase = useSupabaseClient();
@@ -13,8 +14,7 @@ const vocabularyCatalog = ref(null);
 const studentsMap = ref({});
 
 const route = useRoute();
-const verbMonopolyTypes = ['動詞變化大富翁（八年級）', '動詞變化大富翁（九年級）'];
-const fromMonopoly = ['單字大富翁', '單字開心農場', '單字異世界悠閒農莊', '單字鍊金工房', '單字城市建造家', '單字模擬動物園', '單字小朋友下樓梯', '單字馬戲團', '單字Candy Crush', '單字地鐵跑酷', '單字便利商店', '單字西洋棋', '單字圍棋', '單字象棋', '單字鐵路旅遊高手', '單字大富翁（雙人）', '單字皮卡丘排球（雙人）', '單字憤怒鳥（雙人）', ...verbMonopolyTypes].includes(route.query.game);
+const fromMonopoly = REPORT_GAMES.some(item => item.type === route.query.game);
 const selectedGameType = ref(fromMonopoly ? route.query.game : '單字方塊消消樂');
 const selectedBlockMode = ref('');
 const identityMode = ref('student'); 
@@ -22,6 +22,13 @@ const selectedVersion = ref(fromMonopoly && typeof route.query.version === 'stri
 const selectedVolume = ref(fromMonopoly && typeof route.query.volume === 'string' ? route.query.volume : '');
 const selectedUnit = ref(fromMonopoly && typeof route.query.unit === 'string' ? route.query.unit : '');
 const isLoading = ref(false);
+const loadError = ref('');
+const lessonGame = computed(() => needsLesson(selectedGameType.value));
+// 不使用課本範圍的遊戲，改以紀錄中的單元篩選。
+const recordUnit = ref('');
+const recordUnitOptions = ref([]);
+const hasScope = computed(() => !lessonGame.value || Boolean(selectedUnit.value));
+let request = 0;
 const rankedList = ref([]);
 
 const pvpSortMode = ref('wins'); 
@@ -31,14 +38,17 @@ const pvpGames = ['單字大富翁（雙人）', '單字皮卡丘排球（雙人
 const scoredWordDuels = ['單字皮卡丘排球（雙人）', '單字憤怒鳥（雙人）'];
 
 onMounted(async () => {
-  const { data: sData } = await supabase.from('students').select('student_id, class_name, hidden_name').limit(10000);
+  let sData = null;
+  try { sData = await loadAllPages(() => supabase.from('students').select('id, student_id, class_name, hidden_name').order('id')); }
+  catch (error) { loadError.value = '玩家名單讀取失敗，請重新整理。'; }
   if (sData) sData.forEach(s => { studentsMap.value[s.student_id] = `${s.class_name} - ${s.hidden_name}`; });
 
   const { data: settings } = await supabase.from('system_settings').select('locked_units').eq('id', 1).maybeSingle();
   vocabularyCatalog.value = readVocabularyCatalog(settings?.locked_units);
-  try { vocabMenu.value = (await loadVocabularyMenu(supabase)).filter(item => visibleVocabularyVersion(item.version, vocabularyCatalog.value)); }
+  try { vocabMenu.value = withVocabularyRanges(await loadVocabularyMenu(supabase))
+    .filter(item => visibleVocabularyVersion(item.version, vocabularyCatalog.value) && visibleVocabularyUnit(item.unit, vocabularyCatalog.value, item.volume)); }
   catch (error) { console.error('單字版本載入失敗', error); }
-  if (fromMonopoly && (selectedUnit.value || verbMonopolyTypes.includes(selectedGameType.value))) await fetchLeaderboard();
+  if (fromMonopoly && hasScope.value) await fetchLeaderboard();
 });
 
 const availableVersions = computed(() => [...new Set(vocabMenu.value.map(item => item.version))].filter(Boolean));
@@ -49,28 +59,29 @@ const onVersionChange = () => { selectedVolume.value = ''; selectedUnit.value = 
 const onVolumeChange = () => { selectedUnit.value = ''; rankedList.value = []; };
 
 const fetchLeaderboard = async () => {
-  const isNoUnitGame = ['動詞變化大師', '動詞對戰大師', ...verbMonopolyTypes].includes(selectedGameType.value);
-  if (!isNoUnitGame && !selectedUnit.value) return;
+  if (!hasScope.value) { request++; isLoading.value = false; rankedList.value = []; return; }
+  const current = ++request;
+  const isCurrent = () => current === request;
+  loadError.value = '';
+  rankedList.value = [];
   isLoading.value = true;
-
-  let query = supabase.from('game_records').select('*').limit(10000); 
-
-  if (isNoUnitGame) {
-    query = query.eq('game_type', selectedGameType.value);
-  } else {
-    query = query
-      .eq('version', selectedVersion.value)
-      .eq('volume', selectedVolume.value)
-      .eq('unit_played', selectedUnit.value);
-
-    if (selectedGameType.value === '單字方塊消消樂') {
-      query = query.or('game_type.eq.單字方塊消消樂,game_type.is.null');
-    } else {
-      query = query.eq('game_type', selectedGameType.value);
-    }
+  let data = null;
+  try {
+    // 逐頁讀完；資料庫單次回傳有筆數上限。
+    data = await loadAllPages(() => {
+      let query = filterGameType(supabase.from('game_records').select('*'), selectedGameType.value);
+      if (lessonGame.value) query = query.eq('version', selectedVersion.value).eq('volume', selectedVolume.value).eq('unit_played', selectedUnit.value);
+      return query.order('id');
+    }, isCurrent);
+  } catch (error) {
+    console.error('遊戲紀錄讀取失敗', error);
+    if (isCurrent()) loadError.value = '紀錄讀取失敗，請重新整理。';
   }
-
-  const { data } = await query;
+  if (!isCurrent()) return;
+  if (data && !lessonGame.value) {
+    recordUnitOptions.value = recordUnits(data);
+    if (recordUnit.value) data = data.filter(record => record.unit_played === recordUnit.value);
+  }
 
   if (data) {
     const filteredData = data.filter(r => {
@@ -173,6 +184,13 @@ const fetchLeaderboard = async () => {
   isLoading.value = false;
 };
 
+const selectGame = type => {
+  selectedGameType.value = type;
+  recordUnit.value = '';
+  recordUnitOptions.value = [];
+  return fetchLeaderboard();
+};
+
 const getPlayerName = (id) => {
   if (id.startsWith('anon_')) return `🕵️ 匿名訪客 (${id.split('_')[1]?.substring(0,4)})`;
   return studentsMap.value[id] || '未知玩家';
@@ -188,67 +206,7 @@ const getPlayerName = (id) => {
 
     <div class="filter-box retro-element">
       <div class="game-type-tabs">
-        <button class="type-btn" :class="{ active: selectedGameType === '單字大富翁' }" @click="selectedGameType = '單字大富翁'; fetchLeaderboard()">🏘️ 大富翁</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字開心農場' }" @click="selectedGameType = '單字開心農場'; fetchLeaderboard()">🌻 開心農場</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字異世界悠閒農莊' }" @click="selectedGameType = '單字異世界悠閒農莊'; fetchLeaderboard()">✧ 異世界農莊</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字鍊金工房' }" @click="selectedGameType = '單字鍊金工房'; fetchLeaderboard()">⚗️ 鍊金工房</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字城市建造家' }" @click="selectedGameType = '單字城市建造家'; fetchLeaderboard()">🏙️ 城市建造家</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字模擬動物園' }" @click="selectedGameType = '單字模擬動物園'; fetchLeaderboard()">🦁 模擬動物園</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字小朋友下樓梯' }" @click="selectedGameType = '單字小朋友下樓梯'; fetchLeaderboard()">🪜 小朋友下樓梯</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字馬戲團' }" @click="selectedGameType = '單字馬戲團'; fetchLeaderboard()">🎪 單字馬戲團</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字Candy Crush' }" @click="selectedGameType = '單字Candy Crush'; fetchLeaderboard()">🍬 單字 Candy Crush</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字地鐵跑酷' }" @click="selectedGameType = '單字地鐵跑酷'; fetchLeaderboard()">🚇 地鐵跑酷</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字便利商店' }" @click="selectedGameType = '單字便利商店'; fetchLeaderboard()">🏪 便利商店</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字西洋棋' }" @click="selectedGameType = '單字西洋棋'; fetchLeaderboard()">♔ 西洋棋</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字圍棋' }" @click="selectedGameType = '單字圍棋'; fetchLeaderboard()">⚫ 圍棋</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字象棋' }" @click="selectedGameType = '單字象棋'; fetchLeaderboard()">帥 象棋</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字鐵路旅遊高手' }" @click="selectedGameType = '單字鐵路旅遊高手'; fetchLeaderboard()">🚂 鐵路旅遊</button>
-        <button v-for="(type, index) in verbMonopolyTypes" :key="type" class="type-btn" :class="{ active: selectedGameType === type }" @click="selectedGameType = type; fetchLeaderboard()">🏘️ 動詞大富翁（{{ index === 0 ? '八' : '九' }}）</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字方塊消消樂' }" @click="selectedGameType = '單字方塊消消樂'; fetchLeaderboard()">🟦 方塊</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '方塊消消樂 改' }" @click="selectedGameType = '方塊消消樂 改'; fetchLeaderboard()">🧩 方塊消消樂 改</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字神移動' }" @click="selectedGameType = '單字神移動'; fetchLeaderboard()">🔠 移動</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字選選樂' }" @click="selectedGameType = '單字選選樂'; fetchLeaderboard()">✅ 選擇</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字填一填' }" @click="selectedGameType = '單字填一填'; fetchLeaderboard()">⌨️ 填空</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字例句神絕配' }" @click="selectedGameType = '單字例句神絕配'; fetchLeaderboard()">📝 例句</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字例句順風耳' }" @click="selectedGameType = '單字例句順風耳'; fetchLeaderboard()">🎧 聽力</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字拼起來' }" @click="selectedGameType = '單字拼起來'; fetchLeaderboard()">🧩 拼圖</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字口說測一測' }" @click="selectedGameType = '單字口說測一測'; fetchLeaderboard()">🎙️ 口說</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字填字FUN' }" @click="selectedGameType = '單字填字FUN'; fetchLeaderboard()">🔠 填字</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字複習趣' }" @click="selectedGameType = '單字複習趣'; fetchLeaderboard()">✍️ 複習</button>
-        
-        <button class="type-btn" :class="{ active: selectedGameType === '單字撲克牌接龍' }" @click="selectedGameType = '單字撲克牌接龍'; fetchLeaderboard()">🃏 接龍</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字踩地雷' }" @click="selectedGameType = '單字踩地雷'; fetchLeaderboard()">💣 踩地雷</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字9x9數獨' }" @click="selectedGameType = '單字9x9數獨'; fetchLeaderboard()">🔢 數獨</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單人塔羅21點' }" @click="selectedGameType = '單人塔羅21點'; fetchLeaderboard()">🃏 塔羅21(單)</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字塔羅鍊金術(單人)' }" @click="selectedGameType = '單字塔羅鍊金術(單人)'; fetchLeaderboard()">🔮 鍊金術(單)</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字塔羅UNO(單人)' }" @click="selectedGameType = '單字塔羅UNO(單人)'; fetchLeaderboard()">🃏 塔羅UNO(單)</button>
-
-        <button class="type-btn" :class="{ active: selectedGameType === '單字大富翁（雙人）' }" @click="selectedGameType = '單字大富翁（雙人）'; fetchLeaderboard()">🏘️ 大富翁（雙人）</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字方塊陣' }" @click="selectedGameType = '單字方塊陣'; fetchLeaderboard()">⚔️ 對戰方塊</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字吞食天地' }" @click="selectedGameType = '單字吞食天地'; fetchLeaderboard()">🐎 吞食天地</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字塔羅21點' }" @click="selectedGameType = '單字塔羅21點'; fetchLeaderboard()">🃏 塔羅21(雙)</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字塔羅鍊金術' }" @click="selectedGameType = '單字塔羅鍊金術'; fetchLeaderboard()">🔮 鍊金術(雙)</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字塔羅UNO對決' }" @click="selectedGameType = '單字塔羅UNO對決'; fetchLeaderboard()">⚔️ 塔羅UNO(雙)</button>
-
-        <button class="type-btn" :class="{ active: selectedGameType === '單字小精靈' }" @click="selectedGameType = '單字小精靈'; fetchLeaderboard()">👻 小精靈</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字俄羅斯方塊' }" @click="selectedGameType = '單字俄羅斯方塊'; fetchLeaderboard()">🧱 俄羅斯</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字皮卡丘排球' }" @click="selectedGameType = '單字皮卡丘排球'; fetchLeaderboard()">🏐 皮卡排球</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字皮卡丘排球（雙人）' }" @click="selectedGameType = '單字皮卡丘排球（雙人）'; fetchLeaderboard()">🏐 皮卡排球（雙人）</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字彈珠台' }" @click="selectedGameType = '單字彈珠台'; fetchLeaderboard()">🎰 彈珠台</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字憤怒鳥' }" @click="selectedGameType = '單字憤怒鳥'; fetchLeaderboard()">🐦 憤怒鳥</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字憤怒鳥（雙人）' }" @click="selectedGameType = '單字憤怒鳥（雙人）'; fetchLeaderboard()">🐦 憤怒鳥（雙人）</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字看圖辨義' }" @click="selectedGameType = '單字看圖辨義'; fetchLeaderboard()">🖼️ 看圖辨義</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字音節忍者' }" @click="selectedGameType = '單字音節忍者'; fetchLeaderboard()">🥷 音節忍者</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '英語口說學霸' }" @click="selectedGameType = '英語口說學霸'; fetchLeaderboard()">🗣️ 口說學霸</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '仿會考辨識句意' }" @click="selectedGameType = '仿會考辨識句意'; fetchLeaderboard()">💯 會考聽力</button>     
-        <button class="type-btn" :class="{ active: selectedGameType === '單字搖搖杯' }" @click="selectedGameType = '單字搖搖杯'; fetchLeaderboard()">🧋 搖搖杯</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字天平' }" @click="selectedGameType = '單字天平'; fetchLeaderboard()">⚖️ 天平</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字迷宮滾滾球' }" @click="selectedGameType = '單字迷宮滾滾球'; fetchLeaderboard()">🔮 迷宮</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '霍格華茲單字杖' }" @click="selectedGameType = '霍格華茲單字杖'; fetchLeaderboard()">🪄 單字杖</button>
-        <button class="type-btn" :class="{ active: selectedGameType === 'AR實境單字狙擊手' }" @click="selectedGameType = 'AR實境單字狙擊手'; fetchLeaderboard()">🔫 狙擊手</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字地圖 GO' }" @click="selectedGameType = '單字地圖 GO'; fetchLeaderboard()">🌍 地圖GO</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '動詞變化大師' }" @click="selectedGameType = '動詞變化大師'; fetchLeaderboard()">🌀 動詞變化大師</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '動詞對戰大師' }" @click="selectedGameType = '動詞對戰大師'; fetchLeaderboard()">⚔️ 動詞對戰大師</button>
+        <button v-for="item in REPORT_GAMES" :key="item.type" class="type-btn" :class="{ active: selectedGameType === item.type }" @click="selectGame(item.type)">{{ item.label }}</button>
       </div>
 
       <div v-if="pvpGames.includes(selectedGameType)" class="sub-tabs">
@@ -274,12 +232,12 @@ const getPlayerName = (id) => {
         <button class="id-btn" :class="{active: identityMode === 'anon'}" @click="identityMode = 'anon'; fetchLeaderboard()">🕵️ 匿名榜</button>
       </div>
       <div class="form-group" style="margin-top: 15px;">
-        <template v-if="!['動詞變化大師', '動詞對戰大師', ...verbMonopolyTypes].includes(selectedGameType)">
+        <template v-if="lessonGame">
           <select v-model="selectedVersion" @change="onVersionChange" class="retro-input"><option value="" disabled>版本...</option><option v-for="v in availableVersions" :key="v" :value="v">{{ vocabularyVersionLabel(v) }}</option></select>
           <select v-model="selectedVolume" @change="onVolumeChange" class="retro-input" :disabled="!selectedVersion"><option value="" disabled>冊數...</option><option v-for="vol in availableVolumes" :key="vol" :value="vol">{{ vol }}</option></select>
           <select v-model="selectedUnit" @change="fetchLeaderboard" class="retro-input" :disabled="!selectedVolume"><option value="" disabled>單元...</option><option v-for="u in availableUnits" :key="u" :value="u">{{ u }}</option></select>
         </template>
-        <div v-else class="empty-msg retro-element" style="width: 100%; padding: 10px; margin: 0;">✨ 總表模式：無需選擇單元，直接顯示排行。</div>
+        <select v-else v-model="recordUnit" @change="fetchLeaderboard" class="retro-input" aria-label="單元"><option value="">全部單元</option><option v-for="u in recordUnitOptions" :key="u" :value="u">{{ u }}</option></select>
       </div>
     </div>
 
@@ -291,8 +249,9 @@ const getPlayerName = (id) => {
     <p v-if="selectedGameType === '單字鐵路旅遊高手'" class="monopoly-note">🚂 經營分綜合旅費、車站章、答對單字、車站升級與目的地任務；每人取本單元最高分。</p>
     <p v-if="verbMonopolyTypes.includes(selectedGameType)" class="monopoly-note">🏘️ 動詞變化大富翁以結束時現金計分；每人取該年級最佳分數，對錯動詞對應該筆成績。</p>
     <p v-if="selectedGameType === '單字大富翁（雙人）'" class="monopoly-note">🏘️ 可依勝、敗、逃、平或最高現金排名；單字明細對應該學生的最佳現金紀錄。</p>
+    <p v-if="loadError" role="alert">{{ loadError }}</p>
     <p v-if="isLoading" class="loading-msg">⏳ 統計中...</p>
-    <div v-else-if="rankedList.length === 0 && (selectedUnit || verbMonopolyTypes.includes(selectedGameType))" class="empty-msg retro-element">目前還沒有紀錄！</div>
+    <div v-else-if="rankedList.length === 0 && hasScope && !loadError" class="empty-msg retro-element">目前還沒有紀錄！</div>
 
     <div class="rank-list" v-if="rankedList.length > 0">
       <div class="rank-card retro-element" v-for="(record, index) in rankedList" :key="record.id" :class="{'top-1': index===0, 'top-2': index===1, 'top-3': index===2}">

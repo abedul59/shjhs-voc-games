@@ -1,5 +1,6 @@
 <script setup>
 definePageMeta({ middleware: 'auth' });
+import { loadAllPages } from '~/lib/block-match-report';
 import { ref, onMounted, computed } from 'vue';
 
 const supabase = useSupabaseClient();
@@ -10,18 +11,24 @@ const questionsData = ref([]);
 const logsData = ref([]);
 const isLoading = ref(true);
 
+// 逐頁讀完；資料庫單次回傳有筆數上限。無法分頁時退回單次讀取。
+const readAll = async build => {
+  try { return await loadAllPages(() => build().order('id')); }
+  catch (error) { console.error('會考紀錄分頁讀取失敗', error); return (await build()).data; }
+};
+
 onMounted(async () => {
   isLoading.value = true;
   
   // 1. 取得學生測驗紀錄 (從 exam2_history 抓取題組測驗總紀錄)
-  const { data: hData } = await supabase.from('exam2_history').select('*').order('created_at', { ascending: false });
+  const hData = await readAll(() => supabase.from('exam2_history').select('*').order('created_at', { ascending: false }));
   if (hData) historyData.value = hData;
 
   // 2. 取得所有題組題目 (從 exam2_questions 抓取)
-  const { data: qData } = await supabase.from('exam2_questions').select('id, year, group_id, question_num, question_text');
+  const qData = await readAll(() => supabase.from('exam2_questions').select('id, year, group_id, question_num, question_text'));
   
   // 3. 取得所有子題的作答日誌 (從 exam2_question_logs 抓取)
-  const { data: lData } = await supabase.from('exam2_question_logs').select('q_id, is_correct, time_spent');
+  const lData = await readAll(() => supabase.from('exam2_question_logs').select('q_id, is_correct, time_spent'));
   
   if (qData) questionsData.value = qData;
   if (lData) logsData.value = lData;

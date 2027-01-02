@@ -32,9 +32,9 @@ test('games do not send columns that game_records lacks', () => {
   assert.deepEqual(bad, []);
 });
 
-test('the three admin pages share the list', () => {
-  for (const page of ['records', 'leaderboard', 'stats']) {
-    const source = read(`pages/admin/${page}.vue`);
+test('admin and student result pages share the list', () => {
+  for (const page of ['admin/records', 'admin/leaderboard', 'admin/stats', 'leaderboard', 'history']) {
+    const source = read(`pages/${page}.vue`);
     assert.match(source, /v-for="item in REPORT_GAMES"/);
     assert.doesNotMatch(source, /limit\(10000\)/);
   }

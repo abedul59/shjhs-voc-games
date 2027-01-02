@@ -1,4 +1,5 @@
 <script setup>
+import { loadAllPages } from '~/lib/block-match-report';
 import { ref, onMounted, computed, watch } from 'vue';
 import { isJuniorGrammarVersion, vocabularyPublisher } from '~/lib/vocabulary-version-family';
 import { vocabularyVersionLabel } from '~/lib/vocabulary-version-names';
@@ -81,11 +82,10 @@ const fetchStats = async () => {
   allQuestions.value = (qData || []).filter(row => isJuniorGrammarVersion(row.version, row.volume));
 
   // 2. 抓取該單元所有學生的作答紀錄
-  let answerQuery = supabase.from('grammar_student_answers')
-    .select('*')
-    .eq('volume', volume).eq('unit', unit);
-  answerQuery = publisher ? answerQuery.ilike('version', `%${publisher}%`) : answerQuery.eq('version', version);
-  const { data: aData } = await answerQuery;
+  const aData = await loadAllPages(() => {
+    const query = supabase.from('grammar_student_answers').select('*').eq('volume', volume).eq('unit', unit);
+    return (publisher ? query.ilike('version', `%${publisher}%`) : query.eq('version', version)).order('id');
+  }).catch(error => { console.error('文法作答讀取失敗', error); return []; });
   allAnswers.value = (aData || []).filter(row => isJuniorGrammarVersion(row.version, row.volume));
 
   const studentIds = [...new Set(allAnswers.value.map(answer => answer.student_id).filter(Boolean))];

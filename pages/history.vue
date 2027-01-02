@@ -1,41 +1,41 @@
 <script setup>
 import { ref, onMounted, computed } from 'vue';
-import { BLOCK_MODE_FILTERS, blockModeLabel, isBlockGame, matchesBlockMode } from '~/lib/block-match-report';
+import { REPORT_GAMES, VERB_MONOPOLY_TYPES as verbMonopolyTypes, filterGameType, recordOutcome, recordWords } from '~/lib/game-report';
+import { BLOCK_MODE_FILTERS, blockModeLabel, isBlockGame, loadAllPages, matchesBlockMode } from '~/lib/block-match-report';
 
 const supabase = useSupabaseClient();
 const studentCookie = useCookie('currentStudent');
 const historyRecords = ref([]);
 const isLoading = ref(true);
+const loadError = ref('');
+let request = 0;
 const selectedBlockMode = ref('');
 const shownRecords = computed(() => isBlockGame(selectedGameType.value)
   ? historyRecords.value.filter(record => matchesBlockMode(record, selectedBlockMode.value)) : historyRecords.value);
 
 const route = useRoute();
-const verbMonopolyTypes = ['動詞變化大富翁（八年級）', '動詞變化大富翁（九年級）'];
-const selectedGameType = ref(['單字例句排列組合', '方塊消消樂 改', '單字大富翁', '單字開心農場', '單字異世界悠閒農莊', '單字鍊金工房', '單字城市建造家', '單字模擬動物園', '單字小朋友下樓梯', '單字馬戲團', '單字Candy Crush', '單字地鐵跑酷', '單字便利商店', '單字西洋棋', '單字圍棋', '單字象棋', '單字鐵路旅遊高手', '單字大富翁（雙人）', '單字皮卡丘排球（雙人）', '單字憤怒鳥（雙人）', ...verbMonopolyTypes].includes(route.query.game) ? route.query.game : '單字方塊消消樂');
+const selectedGameType = ref(REPORT_GAMES.some(item => item.type === route.query.game) ? route.query.game : '單字方塊消消樂');
 
 // 🌟 統一定義所有 PvP 對戰遊戲
-const pvpGames = ['單字大富翁（雙人）', '單字皮卡丘排球（雙人）', '單字憤怒鳥（雙人）', '單字方塊陣', '單字吞食天地', '單字塔羅21點', '單字塔羅鍊金術', '單字塔羅UNO對決'];
+const pvpGames = ['單字大富翁（雙人）', '單字皮卡丘排球（雙人）', '單字憤怒鳥（雙人）', '單字方塊陣', '單字吞食天地', '單字塔羅21點', '單字塔羅鍊金術', '單字塔羅UNO對決', '動詞對戰大師'];
 
 const fetchHistory = async () => {
   if (!studentCookie.value) return;
+  const current = ++request;
+  const isCurrent = () => current === request;
   isLoading.value = true;
-  historyRecords.value = []; 
-  
-  let query = supabase.from('game_records')
-    .select('*')
-    .eq('student_id', studentCookie.value.id)
-    .order('played_at', { ascending: false });
-
-  if (selectedGameType.value === '單字方塊消消樂') {
-    query = query.or('game_type.eq.單字方塊消消樂,game_type.is.null');
-  } else {
-    query = query.eq('game_type', selectedGameType.value);
+  loadError.value = '';
+  historyRecords.value = [];
+  try {
+    const rows = await loadAllPages(() => filterGameType(supabase.from('game_records').select('*'), selectedGameType.value)
+      .eq('student_id', studentCookie.value.id).order('played_at', { ascending: false }).order('id', { ascending: false }), isCurrent);
+    if (isCurrent()) historyRecords.value = rows;
+  } catch (error) {
+    console.error('歷史紀錄讀取失敗', error);
+    if (isCurrent()) loadError.value = '紀錄讀取失敗，請重新整理。';
+  } finally {
+    if (isCurrent()) isLoading.value = false;
   }
-
-  const { data, error } = await query;
-  if (data) historyRecords.value = data;
-  isLoading.value = false;
 };
 
 onMounted(() => {
@@ -58,15 +58,14 @@ const formatIntervals = (jsonObj) => {
     .map(([word, time]) => ({ word, time: parseFloat(time) })).sort((a, b) => b.time - a.time);
 };
 
+const rangeLabel = item => verbMonopolyTypes.includes(item.game_type) || !item.version
+  ? item.unit_played : `${item.version} ${item.volume || ''} - ${item.unit_played}`;
+// 口說評量的 correct_words 是明細資料，改列出說對的單字。
+const correctText = item => String(item.correct_words || '').startsWith('SPEAKING_V2:')
+  ? [...new Set(recordWords(item).correct)].join(', ') : item.correct_words;
+
 // 🌟 解析對戰結果
-const getBattleResult = (record) => {
-  const cw = record.correct_words || '';
-  if (['單字大富翁（雙人）', '單字皮卡丘排球（雙人）', '單字憤怒鳥（雙人）'].includes(record.game_type)) return cw.match(/^【(勝|敗|逃|平)】/)?.[1] || '';
-  if (cw.includes('【勝】') || cw.includes('結果: 勝')) return '勝';
-  if (cw.includes('【敗】') || cw.includes('結果: 敗')) return '敗';
-  if (cw.includes('【逃】') || cw.includes('逃跑') || cw.includes('逃走')) return '逃';
-  return '';
-};
+const getBattleResult = recordOutcome;
 
 // 🌟 計算對戰總計
 const pvpTotalWins = computed(() => historyRecords.value.filter(r => getBattleResult(r) === '勝').length);
@@ -84,69 +83,7 @@ const pvpTotalEscapes = computed(() => historyRecords.value.filter(r => getBattl
 
     <div class="filter-box retro-element">
 <div class="game-type-tabs">
-        <button class="type-btn" :class="{ active: selectedGameType === '單字大富翁' }" @click="selectedGameType = '單字大富翁'; fetchHistory()">🏘️ 大富翁</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字開心農場' }" @click="selectedGameType = '單字開心農場'; fetchHistory()">🌻 開心農場</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字異世界悠閒農莊' }" @click="selectedGameType = '單字異世界悠閒農莊'; fetchHistory()">✧ 異世界農莊</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字鍊金工房' }" @click="selectedGameType = '單字鍊金工房'; fetchHistory()">⚗️ 鍊金工房</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字城市建造家' }" @click="selectedGameType = '單字城市建造家'; fetchHistory()">🏙️ 城市建造家</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字模擬動物園' }" @click="selectedGameType = '單字模擬動物園'; fetchHistory()">🦁 模擬動物園</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字小朋友下樓梯' }" @click="selectedGameType = '單字小朋友下樓梯'; fetchHistory()">🪜 小朋友下樓梯</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字馬戲團' }" @click="selectedGameType = '單字馬戲團'; fetchHistory()">🎪 單字馬戲團</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字Candy Crush' }" @click="selectedGameType = '單字Candy Crush'; fetchHistory()">🍬 單字 Candy Crush</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字地鐵跑酷' }" @click="selectedGameType = '單字地鐵跑酷'; fetchHistory()">🚇 地鐵跑酷</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字便利商店' }" @click="selectedGameType = '單字便利商店'; fetchHistory()">🏪 便利商店</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字西洋棋' }" @click="selectedGameType = '單字西洋棋'; fetchHistory()">♔ 西洋棋</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字圍棋' }" @click="selectedGameType = '單字圍棋'; fetchHistory()">⚫ 圍棋</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字象棋' }" @click="selectedGameType = '單字象棋'; fetchHistory()">帥 象棋</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字鐵路旅遊高手' }" @click="selectedGameType = '單字鐵路旅遊高手'; fetchHistory()">🚂 鐵路旅遊</button>
-        <button v-for="(type, index) in verbMonopolyTypes" :key="type" class="type-btn" :class="{ active: selectedGameType === type }" @click="selectedGameType = type; fetchHistory()">🏘️ 動詞大富翁（{{ index === 0 ? '八' : '九' }}）</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字方塊消消樂' }" @click="selectedGameType = '單字方塊消消樂'; fetchHistory()">🟦 方塊</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '方塊消消樂 改' }" @click="selectedGameType = '方塊消消樂 改'; fetchHistory()">🧩 方塊消消樂 改</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字神移動' }" @click="selectedGameType = '單字神移動'; fetchHistory()">🔠 移動</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字選選樂' }" @click="selectedGameType = '單字選選樂'; fetchHistory()">✅ 選擇</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字填一填' }" @click="selectedGameType = '單字填一填'; fetchHistory()">⌨️ 填空</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字例句排列組合' }" @click="selectedGameType = '單字例句排列組合'; fetchHistory()">🔤 單字例句排列組合</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字例句神絕配' }" @click="selectedGameType = '單字例句神絕配'; fetchHistory()">📝 例句</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字例句順風耳' }" @click="selectedGameType = '單字例句順風耳'; fetchHistory()">🎧 聽力</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字拼起來' }" @click="selectedGameType = '單字拼起來'; fetchHistory()">🧩 拼圖</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字口說測一測' }" @click="selectedGameType = '單字口說測一測'; fetchHistory()">🎙️ 口說</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字填字FUN' }" @click="selectedGameType = '單字填字FUN'; fetchHistory()">🔠 填字</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字複習趣' }" @click="selectedGameType = '單字複習趣'; fetchHistory()">✍️ 複習</button>
-        
-        <button class="type-btn" :class="{ active: selectedGameType === '單字撲克牌接龍' }" @click="selectedGameType = '單字撲克牌接龍'; fetchHistory()">🃏 接龍</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字踩地雷' }" @click="selectedGameType = '單字踩地雷'; fetchHistory()">💣 踩地雷</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字9x9數獨' }" @click="selectedGameType = '單字9x9數獨'; fetchHistory()">🔢 數獨</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單人塔羅21點' }" @click="selectedGameType = '單人塔羅21點'; fetchHistory()">🃏 塔羅21(單)</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字塔羅鍊金術(單人)' }" @click="selectedGameType = '單字塔羅鍊金術(單人)'; fetchHistory()">🔮 鍊金術(單)</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字塔羅UNO(單人)' }" @click="selectedGameType = '單字塔羅UNO(單人)'; fetchHistory()">🃏 塔羅UNO(單)</button>
-
-        <button class="type-btn" :class="{ active: selectedGameType === '單字大富翁（雙人）' }" @click="selectedGameType = '單字大富翁（雙人）'; fetchHistory()">🏘️ 大富翁（雙人）</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字皮卡丘排球（雙人）' }" @click="selectedGameType = '單字皮卡丘排球（雙人）'; fetchHistory()">🏐 皮卡排球（雙人）</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字憤怒鳥（雙人）' }" @click="selectedGameType = '單字憤怒鳥（雙人）'; fetchHistory()">🐦 憤怒鳥（雙人）</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字方塊陣' }" @click="selectedGameType = '單字方塊陣'; fetchHistory()">⚔️ 對戰方塊</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字吞食天地' }" @click="selectedGameType = '單字吞食天地'; fetchHistory()">🐎 吞食天地</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字塔羅21點' }" @click="selectedGameType = '單字塔羅21點'; fetchHistory()">🃏 塔羅21(雙)</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字塔羅鍊金術' }" @click="selectedGameType = '單字塔羅鍊金術'; fetchHistory()">🔮 鍊金術(雙)</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字塔羅UNO對決' }" @click="selectedGameType = '單字塔羅UNO對決'; fetchHistory()">⚔️ 塔羅UNO(雙)</button>
-
-        <button class="type-btn" :class="{ active: selectedGameType === '單字小精靈' }" @click="selectedGameType = '單字小精靈'; fetchHistory()">👻 小精靈</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字俄羅斯方塊' }" @click="selectedGameType = '單字俄羅斯方塊'; fetchHistory()">🧱 俄羅斯</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字皮卡丘排球' }" @click="selectedGameType = '單字皮卡丘排球'; fetchHistory()">🏐 皮卡排球</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字彈珠台' }" @click="selectedGameType = '單字彈珠台'; fetchHistory()">🎰 彈珠台</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字憤怒鳥' }" @click="selectedGameType = '單字憤怒鳥'; fetchHistory()">🐦 憤怒鳥</button>
- <button class="type-btn" :class="{ active: selectedGameType === '單字看圖辨義' }" @click="selectedGameType = '單字看圖辨義'; fetchHistory()">🖼️ 看圖辨義</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字音節忍者' }" @click="selectedGameType = '單字音節忍者'; fetchHistory()">🥷 音節忍者</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '英語口說學霸' }" @click="selectedGameType = '英語口說學霸'; fetchHistory()">🗣️ 口說學霸</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '仿會考辨識句意' }" @click="selectedGameType = '仿會考辨識句意'; fetchHistory()">💯 會考聽力</button>     
-
-        
-        
-        <button class="type-btn" :class="{ active: selectedGameType === '單字搖搖杯' }" @click="selectedGameType = '單字搖搖杯'; fetchHistory()">🧋 搖搖杯</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字天平' }" @click="selectedGameType = '單字天平'; fetchHistory()">⚖️ 天平</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字迷宮滾滾球' }" @click="selectedGameType = '單字迷宮滾滾球'; fetchHistory()">🔮 迷宮</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '霍格華茲單字杖' }" @click="selectedGameType = '霍格華茲單字杖'; fetchHistory()">🪄 單字杖</button>
-        <button class="type-btn" :class="{ active: selectedGameType === 'AR實境單字狙擊手' }" @click="selectedGameType = 'AR實境單字狙擊手'; fetchHistory()">🔫 狙擊手</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字地圖 GO' }" @click="selectedGameType = '單字地圖 GO'; fetchHistory()">🌍 地圖GO</button>        
+        <button v-for="item in REPORT_GAMES" :key="item.type" class="type-btn" :class="{ active: selectedGameType === item.type }" @click="selectedGameType = item.type; fetchHistory()">{{ item.label }}</button>
       </div>
       <div v-if="isBlockGame(selectedGameType)" class="mode-tabs" role="group" aria-label="遊戲模式">
         <button v-for="mode in BLOCK_MODE_FILTERS" :key="mode.value" type="button" class="type-btn" :class="{ active: selectedBlockMode === mode.value }" :aria-pressed="selectedBlockMode === mode.value" @click="selectedBlockMode = mode.value">{{ mode.label }}</button>
@@ -164,13 +101,14 @@ const pvpTotalEscapes = computed(() => historyRecords.value.filter(r => getBattl
     </div>
 
     <p v-if="isLoading" class="loading-msg">⏳ 紀錄讀取中...</p>
+    <p v-else-if="loadError" class="empty-msg retro-element" role="alert">{{ loadError }}</p>
     <div v-else-if="historyRecords.length === 0" class="empty-msg retro-element">目前還沒有「{{ selectedGameType }}」的紀錄喔！趕快去挑戰吧！</div>
     <div v-else-if="shownRecords.length === 0" class="empty-msg retro-element">這個模式還沒有紀錄。</div>
 
     <div class="history-list" v-else>
       <div class="history-card retro-element" v-for="item in shownRecords" :key="item.id">
         <div class="card-header">
-          <span class="unit-badge">{{ verbMonopolyTypes.includes(item.game_type) ? item.unit_played : `${item.version} ${item.volume} - ${item.unit_played}` }}<template v-if="isBlockGame(selectedGameType)">｜{{ blockModeLabel(item) }}</template></span>
+          <span class="unit-badge">{{ rangeLabel(item) }}<template v-if="isBlockGame(selectedGameType)">｜{{ blockModeLabel(item) }}</template></span>
           <span class="time-text">{{ formatDateTime(item.played_at) }}</span>
         </div>
         <div class="card-body">
@@ -216,7 +154,7 @@ const pvpTotalEscapes = computed(() => historyRecords.value.filter(r => getBattl
             
             <template v-else>
               <div v-if="item.wrong_words" class="word-box wrong"><strong>⚠️ {{ verbMonopolyTypes.includes(item.game_type) ? '待加強動詞' : '待加強單字' }}：</strong>{{ item.wrong_words }}</div>
-              <div v-if="item.correct_words" class="word-box correct"><strong>🌟 {{ verbMonopolyTypes.includes(item.game_type) ? '答對動詞' : '戰況與熟練單字' }}：</strong>{{ item.correct_words }}</div>
+              <div v-if="correctText(item)" class="word-box correct"><strong>🌟 {{ verbMonopolyTypes.includes(item.game_type) ? '答對動詞' : '戰況與熟練單字' }}：</strong>{{ correctText(item) }}</div>
               <div v-if="item.word_intervals && Object.keys(item.word_intervals).length > 0" class="word-box intervals"><strong>⏱️ 各單字耗時：</strong>
                 <span v-for="i in formatIntervals(item.word_intervals)" :key="i.word" class="time-tag">{{ i.word }}({{ i.time }}s)</span>
               </div>
