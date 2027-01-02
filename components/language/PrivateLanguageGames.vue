@@ -178,7 +178,7 @@ onBeforeUnmount(() => { if (started.value) quit(); });
 </script>
 
 <template>
-  <main class="game-page" :style="{ '--accent': course.button || course.accent, '--secondary': course.secondary }">
+  <main class="game-page" :style="{ '--course-font': course.font, '--accent': course.button || course.accent, '--secondary': course.secondary }">
     <header><NuxtLink :to="course.base">← 回{{ name }}課程</NuxtLink><h1>{{ course.flag }} {{ name }}單字遊戲</h1><p>{{ course.vocabulary.length.toLocaleString() }} 個單字、{{ MODES.length }} 種練法。答錯的字會進錯題本，並自動安排複習。</p></header>
     <section class="stats"><article><small>累計作答</small><b>{{ games.played }}</b></article><article><small>總正確率</small><b>{{ accuracy }}%</b></article><article><small>今日到期</small><b>{{ counts.due }}</b></article><article><small>錯題本</small><b>{{ counts.mistakes }}</b></article></section>
     <p v-if="speechError" class="notice" role="alert">⚠️ {{ speechError }}</p>
@@ -238,7 +238,7 @@ onBeforeUnmount(() => { if (started.value) quit(); });
 </template>
 
 <style scoped>
-.game-page{min-height:100vh;box-sizing:border-box;padding:24px;background:#201a17;color:#fff;font-family:Inter,'Noto Sans TC',system-ui,sans-serif}
+.game-page{min-height:100vh;box-sizing:border-box;padding:24px;background:#201a17;color:#fff;font-family:var(--course-font,Inter),'Noto Sans TC',system-ui,sans-serif}
 .game-page>*{max-width:1000px;margin-left:auto;margin-right:auto}header{padding:12px 0 18px}header a{color:#fde68a;font-weight:800}h1{margin:16px 0 6px;font-size:clamp(30px,5vw,48px)}header p{margin:0;color:#e7e5e4;line-height:1.7}
 .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.stats article{padding:14px 16px;border-radius:14px;background:#332b27}.stats small{display:block;color:#fde68a}.stats b{font-size:28px}
 .notice{margin-top:14px;padding:12px;border-radius:10px;background:#fffbeb;color:#7c3d0a;font-weight:700}

@@ -84,7 +84,7 @@ onBeforeUnmount(() => { document.removeEventListener('visibilitychange', onHidde
 </script>
 
 <template>
-  <main v-if="lesson" class="language-page" :style="{ '--accent': stage?.color || course.accent, '--button': course.button || course.accent, '--label': course.button || course.accent }">
+  <main v-if="lesson" class="language-page" :style="{ '--course-font': course.font, '--accent': stage?.color || course.accent, '--button': course.button || course.accent, '--label': course.button || course.accent }">
     <aside :class="{ open: menuOpen }">
       <div class="side-top"><NuxtLink :to="course.base" class="brand"><b>{{ course.logo }}</b><span>{{ course.name }}<small>私人學習專區</small></span></NuxtLink><button type="button" class="menu" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">{{ menuOpen ? '收起' : '課程目錄' }}</button></div>
       <div class="side-body">
@@ -147,7 +147,7 @@ onBeforeUnmount(() => { document.removeEventListener('visibilitychange', onHidde
 </template>
 
 <style scoped>
-.language-page{min-height:100vh;background:#fffaf2;color:#27231d;font-family:Inter,'Noto Sans TC',system-ui,sans-serif}
+.language-page{min-height:100vh;background:#fffaf2;color:#27231d;font-family:var(--course-font,Inter),'Noto Sans TC',system-ui,sans-serif}
 aside{position:fixed;inset:0 auto 0 0;width:290px;display:flex;flex-direction:column;box-sizing:border-box;padding:20px 14px;background:#201a17;color:#fff}
 .side-top{display:flex;justify-content:space-between;align-items:center}.side-body{flex:1;min-height:0;display:flex;flex-direction:column}
 .brand{display:flex;align-items:center;gap:12px;color:#fff;text-decoration:none;font-weight:900}.brand b{display:grid;place-items:center;width:46px;height:46px;border-radius:50%;background:var(--button)}.brand small{display:block;color:#d6d3d1;font-weight:400}.menu{display:none}
