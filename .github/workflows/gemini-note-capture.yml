@@ -57,8 +57,6 @@ jobs:
         include:
           - runner: macos-15
             name: AppleSilicon
-          - runner: macos-15-intel
-            name: Intel
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     defaults:

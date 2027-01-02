@@ -14,6 +14,7 @@ from tkinter.scrolledtext import ScrolledText
 
 from browser import CLOSE_LOGIN, Browser
 from exporter import export_json, export_name, export_rows, export_zip
+from law import LAWS, LEVELS, read_outline
 from notes import DEFAULT_CHECK, DEFAULT_FOLLOW, DEFAULT_SELECTORS, EXAMPLE_STEPS, FIELDS, GEMINI_URL, GUIDED, MAX_REPEAT, NO_TOOL, THINKING, VERSION, Store, new_account, UserError, preview_parts
 from runner import Runner
 
@@ -131,7 +132,7 @@ class App:
         self._keep_step()
         self.settings.update({
             'subject': self.subject.get(), 'topics': self.topics.get('1.0', 'end-1c'), 'scope': self.scope.get('1.0', 'end-1c'), 'startUrl': self.start_url.get(), 'browser': self.browser_path.get(),
-            'interval': self.interval.get(), 'timeout': self.timeout.get(), 'stall': self.stall.get(), 'saveLink': self.save_link.get(), 'strict': self.strict.get(), 'pressYes': self.press_yes.get(), 'tool': self.tool.get(), 'thinking': self.thinking.get() if self.thinking.get() in THINKING else '', 'model': '' if self.model.get() == SAME_MODEL else self.model.get(), 'steps': self.steps, 'library': self.library,
+            'interval': self.interval.get(), 'rest': self.rest.get(), 'timeout': self.timeout.get(), 'stall': self.stall.get(), 'saveLink': self.save_link.get(), 'strict': self.strict.get(), 'pressYes': self.press_yes.get(), 'tool': self.tool.get(), 'thinking': self.thinking.get() if self.thinking.get() in THINKING else '', 'model': '' if self.model.get() == SAME_MODEL else self.model.get(), 'steps': self.steps, 'library': self.library,
             'selectors': {key: [line.strip() for line in box.get('1.0', 'end-1c').splitlines() if line.strip()] for key, box in self.selectors.items()},
         })
         self.account.update({key: copy.copy(self.settings[key]) for key in ('model', 'modelList', 'thinking')})
@@ -159,6 +160,7 @@ class App:
         ttk.Entry(tab, textvariable=self.subject).pack(fill='x', pady=(4, 14))
         ttk.Label(tab, text='主題清單').pack(anchor='w')
         ttk.Label(tab, style='Hint.TLabel', text='每行一個主題，會成為筆記標題。需要補充時在後面加「｜」，例如：第 1 講 物權行為｜請著重無因性').pack(anchor='w', pady=(2, 4))
+        ttk.Button(tab, text='由法規目錄加入各編、章、節…', command=self.open_outline).pack(anchor='w', pady=(0, 6))
         self.topics = self._text(tab, 8, self.settings['topics'])
         self.topics.pack(fill='both', expand=True)
         ttk.Label(tab, text='共同範圍（可留白）').pack(anchor='w', pady=(12, 0))
@@ -167,6 +169,98 @@ class App:
         self.scope.pack(fill='both', expand=True)
 
     # ---- 2. 提示詞 ----
+
+    def open_outline(self):
+        """貼上法規目錄，勾選要批次擷取的編、章、節。"""
+        window = tk.Toplevel(self.root)
+        window.title('由法規目錄加入主題')
+        window.transient(self.root)
+        window.minsize(720, 560)
+        body = ttk.Frame(window, padding=14)
+        body.pack(fill='both', expand=True)
+        body.columnconfigure(1, weight=1)
+        body.rowconfigure(2, weight=1)
+        body.rowconfigure(5, weight=2)
+        law = tk.StringVar(value=next(iter(LAWS)))
+        ttk.Label(body, text='法律名稱').grid(row=0, column=0, sticky='w')
+        names = ttk.Combobox(body, textvariable=law, values=list(LAWS))
+        names.grid(row=0, column=1, sticky='ew', padx=(8, 0))
+        ttk.Label(body, style='Hint.TLabel', text='刑事訴訟法已內建。其他法律：輸入名稱，再到全國法規資料庫的「編章節」頁複製目錄，貼到下方取代。').grid(row=1, column=0, columnspan=2, sticky='w', pady=(6, 4))
+        source = self._text(body, 7, LAWS[law.get()])
+        source.grid(row=2, column=0, columnspan=2, sticky='nsew')
+        level, message = tk.IntVar(value=1), tk.StringVar()
+        row = ttk.Frame(body)
+        row.grid(row=3, column=0, columnspan=2, sticky='w', pady=(8, 4))
+        ttk.Label(row, text='每個主題為一').pack(side='left')
+        for index, name in enumerate(LEVELS[:3]):
+            ttk.Radiobutton(row, text=name, value=index, variable=level, command=lambda: show()).pack(side='left', padx=(8, 0))
+        ttk.Label(row, style='Hint.TLabel', text='沒有再細分的編、章會保留為一個主題。').pack(side='left', padx=(14, 0))
+        ttk.Label(body, textvariable=message).grid(row=4, column=0, columnspan=2, sticky='w', pady=(0, 4))
+        frame = ttk.Frame(body)
+        frame.grid(row=5, column=0, columnspan=2, sticky='nsew')
+        chosen = tk.Listbox(frame, selectmode='multiple', height=10, exportselection=False, font=(self.family, self.size), activestyle='none')
+        bar = ttk.Scrollbar(frame, command=chosen.yview)
+        chosen.configure(yscrollcommand=bar.set)
+        bar.pack(side='right', fill='y')
+        chosen.pack(side='left', fill='both', expand=True)
+        topics, notice = [], ['']
+
+        def count(_event=None):
+            message.set(f'共 {len(topics)} 個主題，已選 {len(chosen.curselection())} 個（點一下可選取或取消）{notice[0]}')
+
+        def show(_event=None):
+            topics.clear()
+            notice[0] = ''
+            chosen.delete(0, 'end')
+            try:
+                found, unknown = read_outline(source.get('1.0', 'end-1c'), law.get(), level.get())
+            except UserError as error:
+                message.set(str(error))
+                return
+            topics.extend(found)
+            notice[0] = f'；有 {len(unknown)} 行不是目錄，已略過' if unknown else ''
+            chosen.insert('end', *(title for title, _ in topics))
+            chosen.selection_set(0, 'end')
+            count()
+
+        def choose_law(_event=None):
+            self._set_text(source, LAWS[law.get()])
+            show()
+
+        def select(every):
+            (chosen.selection_set if every else chosen.selection_clear)(0, 'end')
+            count()
+
+        def add(replace):
+            picked = [topics[index] for index in chosen.curselection()]
+            if not law.get().strip() or not picked:
+                messagebox.showinfo(TITLE, '請輸入法律名稱，並至少選擇一個主題。', parent=window)
+                return
+            current = '' if replace else self.topics.get('1.0', 'end-1c').strip()
+            if replace and self.topics.get('1.0', 'end-1c').strip() and not messagebox.askyesno(TITLE, '要以選取的主題取代目前的主題清單嗎？已擷取的筆記不受影響。', parent=window):
+                return
+            present = {line.replace('|', '｜').partition('｜')[0].strip() for line in current.splitlines()}
+            lines = [title + (f'｜{extra}' if extra else '') for title, extra in picked if title not in present]
+            self._set_text(self.topics, '\n'.join(([current] if current else []) + lines))
+            if replace or not self.subject.get().strip():
+                self.subject.set(law.get().strip())
+            self.changed()
+            self.messages.put(f'已加入 {len(lines)} 個主題。')
+            window.destroy()
+
+        names.bind('<<ComboboxSelected>>', choose_law)
+        names.bind('<KeyRelease>', show)
+        source.bind('<<Modified>>', lambda _event: (source.edit_modified(False), show()) if source.edit_modified() else None)
+        chosen.bind('<<ListboxSelect>>', count)
+        buttons = ttk.Frame(body)
+        buttons.grid(row=6, column=0, columnspan=2, sticky='ew', pady=(10, 0))
+        ttk.Button(buttons, text='全選', command=lambda: select(True)).pack(side='left')
+        ttk.Button(buttons, text='全不選', command=lambda: select(False)).pack(side='left', padx=6)
+        ttk.Button(buttons, text='取代主題清單', command=lambda: add(True)).pack(side='right')
+        ttk.Button(buttons, text='加到清單後面', command=lambda: add(False)).pack(side='right', padx=6)
+        show()
+        # 供測試操作。
+        self.outline = {'window': window, 'law': law, 'source': source, 'level': level, 'list': chosen, 'show': show, 'add': add, 'message': message}
 
     def _prompt_tab(self):
         tab = self._tab('2 提示詞')
@@ -369,6 +463,12 @@ class App:
 
         self.press_yes = self._variable(self.settings['pressYes'], tk.BooleanVar)
         ttk.Checkbutton(mode, text='回答附有「是」時優先按下；有問題選項時，選可帶出更多內容的一項', variable=self.press_yes).grid(row=1, column=0, columnspan=7, sticky='w', pady=(8, 0))
+        rest = ttk.Frame(mode)
+        rest.grid(row=2, column=0, columnspan=7, sticky='w', pady=(6, 0))
+        self.rest = self._variable(str(self.settings['rest']))
+        ttk.Label(rest, text='每個主題完成後休息').pack(side='left')
+        ttk.Spinbox(rest, from_=0, to=3600, increment=30, width=6, textvariable=self.rest).pack(side='left', padx=4)
+        ttk.Label(rest, text='秒，再開始下一個主題').pack(side='left')
 
         row = ttk.Frame(tab)
         row.pack(fill='x', pady=(12, 6))
