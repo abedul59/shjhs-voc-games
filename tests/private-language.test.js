@@ -8,7 +8,6 @@ import { pickNativeVoice } from '../utils/privateLanguageSpeech.js';
 const DAY = 86400000;
 const slugs = ['spanish', 'french', 'german', 'russian', 'korean'];
 const courses = await Promise.all(slugs.map(loadLanguageCourse));
-const rewritten = ['spanish', 'french', 'german', 'korean'];
 
 test('拼字比對忽略標點與大小寫，但會區分重音與 ñ', () => {
   assert.equal(compareAnswer('como estas', '¿Cómo estás?'), 'accent');
@@ -101,7 +100,22 @@ test('德語可用 ae／oe／ue／ss 輸入，填空接受字尾與可分動詞'
   }
 });
 
-for (const slug of rewritten) test(`${slug} 教材完整、沒有重複單字`, () => {
+test('俄語忽略重音符號，ё 可用 е 輸入，填空接受變化形', async () => {
+  assert.equal(await loadLanguageCourse('klingon'), null);
+  assert.equal(compareAnswer('вода', 'вода́'), 'exact');
+  assert.equal(compareAnswer('еще', 'ещё'), 'accent');
+  assert.equal(compareAnswer('мои', 'мой'), 'wrong');
+  assert.equal(speakableText('вода́'), 'вода');
+  const words = courses[slugs.indexOf('russian')].lessons.flatMap(lesson => lesson.vocabulary);
+  assert.ok(words.every(word => !word.term.includes('\u0301')), '單字本體不應含重音符號');
+  assert.equal(makeCloze(words.find(word => word.term === 'гордость')).answer, 'гордостью');
+  assert.deepEqual(words.filter(word => !makeCloze(word)).map(word => word.term), [], '有單字無法出填空題');
+  for (const lesson of courses[slugs.indexOf('russian')].lessons) for (const item of lesson.exercises.filter(item => item.type === 'order')) {
+    assert.ok(item.tokens.every(token => /\p{L}|\d/u.test(token)), `第 ${lesson.order} 課重組題有空字或單獨標點`);
+  }
+});
+
+for (const slug of slugs) test(`${slug} 教材完整、沒有重複單字`, () => {
   const course = courses[slugs.indexOf(slug)];
   const seen = new Map();
   for (const lesson of course.lessons) {

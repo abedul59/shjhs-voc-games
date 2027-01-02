@@ -33,7 +33,7 @@ const MODES = [
   { id: 'cloze-spell', engine: 'clozeSpell', rounds: 10, icon: '✍️', title: '例句拼字', text: '自己寫出句子缺少的字', filter: hasExample },
   { id: 'sentence', engine: 'sentence', rounds: 8, icon: '🗣️', title: '句子聽力', text: '聽整句，選出中文意思', filter: word => Boolean(word.ex) },
   { id: 'order', engine: 'order', rounds: 8, icon: '🧱', title: '句子重組', text: '把打散的字排回正確語序', filter: word => word.ex && word.ex.split(' ').length > 2 && word.ex.split(' ').length < 11 },
-  { id: 'gender', engine: 'gender', rounds: 15, icon: '⚖️', title: '名詞性別', text: '選出正確的冠詞', filter: word => GENDERS.some(item => item.id === word.gender), hidden: !GENDERS.length },
+  { id: 'gender', engine: 'gender', rounds: 15, icon: '⚖️', title: '名詞性別', text: props.course.genderHint || '選出正確的冠詞', filter: word => GENDERS.some(item => item.id === word.gender), hidden: !GENDERS.length },
   { id: 'match-four', engine: 'match', pairs: 4, icon: '🃏', title: '翻牌 4 組', text: '熟悉規則' },
   { id: 'match-six', engine: 'match', pairs: 6, icon: '🧩', title: '翻牌 6 組', text: '標準難度' },
   { id: 'match-eight', engine: 'match', pairs: 8, icon: '🧠', title: '翻牌 8 組', text: '挑戰記憶容量' },
@@ -178,7 +178,7 @@ onBeforeUnmount(() => { if (started.value) quit(); });
 </script>
 
 <template>
-  <main class="game-page" :style="{ '--accent': course.button || course.accent, '--secondary': course.secondary }">
+  <main class="game-page" :style="{ '--course-font': course.font, '--accent': course.button || course.accent, '--secondary': course.secondary }">
     <header><NuxtLink :to="course.base">← 回{{ name }}課程</NuxtLink><h1>{{ course.flag }} {{ name }}單字遊戲</h1><p>{{ course.vocabulary.length.toLocaleString() }} 個單字、{{ MODES.length }} 種練法。答錯的字會進錯題本，並自動安排複習。</p></header>
     <section class="stats"><article><small>累計作答</small><b>{{ games.played }}</b></article><article><small>總正確率</small><b>{{ accuracy }}%</b></article><article><small>今日到期</small><b>{{ counts.due }}</b></article><article><small>錯題本</small><b>{{ counts.mistakes }}</b></article></section>
     <p v-if="speechError" class="notice" role="alert">⚠️ {{ speechError }}</p>
@@ -223,13 +223,13 @@ onBeforeUnmount(() => { if (started.value) quit(); });
       </template>
 
       <template v-else>
-        <button type="button" class="flash" @click="revealed = true"><small>{{ current.level }}<template v-if="current.pos"> · {{ current.pos }}</template></small><b :lang="langCode">{{ current.term }}</b><span>{{ revealed ? current.zh : '點卡片看中文' }}</span><em v-if="revealed && current.ex"><i :lang="langCode">{{ current.ex }}</i>{{ current.exZh }}</em></button>
+        <button type="button" class="flash" @click="revealed = true"><small>{{ current.level }}<template v-if="current.pos"> · {{ current.pos }}</template></small><b :lang="langCode">{{ current.display || current.term }}</b><span>{{ revealed ? current.zh : '點卡片看中文' }}</span><em v-if="revealed && current.ex"><i :lang="langCode">{{ current.ex }}</i>{{ current.exZh }}</em></button>
         <div class="speakers"><button type="button" @click="speak(current.term)">🔊 發音</button><template v-if="revealed && !answered"><button type="button" @click="settle('wrong'); next()">還不熟</button><button type="button" class="primary" @click="settle('accent'); next()">已經熟了</button></template></div>
       </template>
 
       <div v-if="answered && engine !== 'flash'" class="feedback" :class="answered" role="status">
         <p><b>{{ answered === 'wrong' ? '✗ 答錯了，已加入錯題本' : RESULT_TEXT[answered] }}</b></p>
-        <p><strong :lang="langCode">{{ engine === 'order' ? current.ex : current.term }}</strong>　{{ engine === 'order' ? '' : current.zh }}<template v-if="current.forms">（{{ current.forms }}）</template> <button type="button" aria-label="朗讀" @click="speak(engine === 'order' || engine === 'sentence' ? current.ex : current.term)">🔊</button></p>
+        <p><strong :lang="langCode">{{ engine === 'order' ? current.ex : current.display || current.term }}</strong>　{{ engine === 'order' ? '' : current.zh }}<template v-if="current.forms">（{{ current.forms }}）</template> <button type="button" aria-label="朗讀" @click="speak(engine === 'order' || engine === 'sentence' ? current.ex : current.term)">🔊</button></p>
         <p v-if="current.ex && engine !== 'order'"><span :lang="langCode">{{ current.ex }}</span><br>{{ current.exZh }}</p>
         <button type="button" class="primary" @click="next">{{ questionIndex >= questions.length - 1 ? '看結果' : '下一題' }}</button>
       </div>
@@ -238,7 +238,7 @@ onBeforeUnmount(() => { if (started.value) quit(); });
 </template>
 
 <style scoped>
-.game-page{min-height:100vh;box-sizing:border-box;padding:24px;background:#201a17;color:#fff;font-family:Inter,'Noto Sans TC',system-ui,sans-serif}
+.game-page{min-height:100vh;box-sizing:border-box;padding:24px;background:#201a17;color:#fff;font-family:var(--course-font,Inter),'Noto Sans TC',system-ui,sans-serif}
 .game-page>*{max-width:1000px;margin-left:auto;margin-right:auto}header{padding:12px 0 18px}header a{color:#fde68a;font-weight:800}h1{margin:16px 0 6px;font-size:clamp(30px,5vw,48px)}header p{margin:0;color:#e7e5e4;line-height:1.7}
 .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.stats article{padding:14px 16px;border-radius:14px;background:#332b27}.stats small{display:block;color:#fde68a}.stats b{font-size:28px}
 .notice{margin-top:14px;padding:12px;border-radius:10px;background:#fffbeb;color:#7c3d0a;font-weight:700}

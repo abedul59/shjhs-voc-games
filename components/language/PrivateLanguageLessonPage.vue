@@ -84,7 +84,7 @@ onBeforeUnmount(() => { document.removeEventListener('visibilitychange', onHidde
 </script>
 
 <template>
-  <main v-if="lesson" class="language-page" :style="{ '--accent': stage?.color || course.accent, '--button': course.button || course.accent, '--label': course.button || course.accent }">
+  <main v-if="lesson" class="language-page" :style="{ '--course-font': course.font, '--accent': stage?.color || course.accent, '--button': course.button || course.accent, '--label': course.button || course.accent }">
     <aside :class="{ open: menuOpen }">
       <div class="side-top"><NuxtLink :to="course.base" class="brand"><b>{{ course.logo }}</b><span>{{ course.name }}<small>私人學習專區</small></span></NuxtLink><button type="button" class="menu" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">{{ menuOpen ? '收起' : '課程目錄' }}</button></div>
       <div class="side-body">
@@ -118,7 +118,7 @@ onBeforeUnmount(() => { document.removeEventListener('visibilitychange', onHidde
       <section v-if="lesson.traps?.length" class="panel"><h2>臺灣學習者常見錯誤</h2><div v-for="trap in lesson.traps" :key="trap.wrong" class="trap"><p><del>{{ trap.wrong }}</del> → <strong>{{ trap.right }}</strong></p><p>{{ trap.why }}</p></div></section>
 
       <section class="panel"><div class="row"><h2>本課詞彙（{{ lesson.vocabulary.length }}）</h2><NuxtLink :to="`${course.base}/games?lesson=${lesson.order}`">用遊戲練這一課 →</NuxtLink></div>
-        <div class="words"><div v-for="word in lesson.vocabulary" :key="word.id" class="word"><button type="button" :aria-label="`朗讀 ${word.term}`" @click="speak(word.term)"><strong :lang="langCode">{{ word.term }}</strong> 🔊</button><p><b>{{ word.zh }}</b><small v-if="word.pos">{{ word.pos }}<template v-if="word.forms"> · {{ word.forms }}</template></small></p><button v-if="word.ex" type="button" class="sample" @click="speak(word.ex)"><span :lang="langCode">{{ word.ex }}</span><small>{{ word.exZh }}</small></button></div></div>
+        <div class="words"><div v-for="word in lesson.vocabulary" :key="word.id" class="word"><button type="button" :aria-label="`朗讀 ${word.term}`" @click="speak(word.term)"><strong :lang="langCode">{{ word.display || word.term }}</strong> 🔊</button><p><b>{{ word.zh }}</b><small v-if="word.pos">{{ word.pos }}<template v-if="word.forms"> · {{ word.forms }}</template></small></p><button v-if="word.ex" type="button" class="sample" @click="speak(word.ex)"><span :lang="langCode">{{ word.ex }}</span><small>{{ word.exZh }}</small></button></div></div>
       </section>
 
       <section v-if="lesson.dialogue" class="panel"><div class="row"><h2>情境對話：{{ lesson.dialogue.title }}</h2><div class="actions"><button type="button" @click="playAll(lesson.dialogue.lines.map(line => line.text))">{{ playing >= 0 ? '⏹ 停止' : '▶ 播放整段' }}</button><button type="button" @click="hideDialogue = !hideDialogue">{{ hideDialogue ? '顯示中文' : '遮住中文' }}</button></div></div>
@@ -147,7 +147,7 @@ onBeforeUnmount(() => { document.removeEventListener('visibilitychange', onHidde
 </template>
 
 <style scoped>
-.language-page{min-height:100vh;background:#fffaf2;color:#27231d;font-family:Inter,'Noto Sans TC',system-ui,sans-serif}
+.language-page{min-height:100vh;background:#fffaf2;color:#27231d;font-family:var(--course-font,Inter),'Noto Sans TC',system-ui,sans-serif}
 aside{position:fixed;inset:0 auto 0 0;width:290px;display:flex;flex-direction:column;box-sizing:border-box;padding:20px 14px;background:#201a17;color:#fff}
 .side-top{display:flex;justify-content:space-between;align-items:center}.side-body{flex:1;min-height:0;display:flex;flex-direction:column}
 .brand{display:flex;align-items:center;gap:12px;color:#fff;text-decoration:none;font-weight:900}.brand b{display:grid;place-items:center;width:46px;height:46px;border-radius:50%;background:var(--button)}.brand small{display:block;color:#d6d3d1;font-weight:400}.menu{display:none}
