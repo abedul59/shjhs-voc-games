@@ -209,6 +209,50 @@ class AppTest(unittest.TestCase):
             self.assertIn('沒有填寫提示詞', warning.call_args[0][1])
         window.close()
 
+    def test_accounts_keep_their_own_models(self):
+        window = self.open()
+        window.set_models(['自動', 'Pro 模型'])
+        window.model.set('Pro 模型')
+        window.thinking.set('高')
+        with mock.patch.object(app.simpledialog, 'askstring', return_value='免費帳號'):
+            window.add_account()
+        self.assertEqual((window.account['name'], window.model.get(), window.thinking.get(), window.model_box['values']), ('免費帳號', app.SAME_MODEL, app.SAME_THINKING, (app.SAME_MODEL,)))
+        window.set_models(['自動'])
+        with mock.patch.object(app.simpledialog, 'askstring', return_value='帳號 1'), mock.patch.object(app.messagebox, 'showwarning') as warning:
+            window.add_account()
+            warning.assert_called_once()
+        folder = Path(self.folder) / window.account['folder']
+        folder.mkdir()
+        window.close()
+
+        window = self.open()
+        self.assertEqual((window.account['name'], window.account_box['values'], window.settings['modelList']), ('免費帳號', ('帳號 1', '免費帳號'), ['自動']))
+        window.runner.models = ['自動', '新模型']  # 尚未取用的清單屬於原本的帳號
+        window.account_name.set('帳號 1')
+        window.choose_account()
+        self.assertEqual((window.model.get(), window.thinking.get(), window.settings['modelList']), ('Pro 模型', '高', ['自動', 'Pro 模型']))
+        window.account_name.set('免費帳號')
+        window.choose_account()
+        self.assertEqual(window.settings['modelList'], ['自動', '新模型'])
+        with mock.patch.object(app.messagebox, 'askyesno', return_value=True), mock.patch.object(app.messagebox, 'showinfo') as info:
+            window.delete_account()
+            for _ in range(50):
+                if not window.runner.running:
+                    break
+                time.sleep(0.1)
+            self.assertFalse(folder.exists())
+            window.delete_account()
+            info.assert_called_once()
+        self.assertEqual([account['name'] for account in Store(self.folder).settings['accounts']], ['帳號 1'])
+        window.close()
+
+    def test_old_settings_become_first_account(self):
+        (Path(self.folder) / 'settings.json').write_text(json.dumps({'model': '舊模型', 'modelList': ['舊模型']}), 'utf-8')
+        window = self.open()
+        window.save()
+        self.assertEqual((window.account['folder'], window.account['model'], window.account['modelList']), ('browser', '舊模型', ['舊模型']))
+        window.close()
+
     def test_results(self):
         store = Store(self.folder)
         for topic in ('一', '二'):
@@ -351,6 +395,36 @@ class CaptureTest(unittest.TestCase):
         note = self.store.notes[0]
         self.assertTrue(note['summary'].endswith('<p>Hydrogen／思考低／一般</p><p>第 2 單元</p>'), note['summary'])
         self.assertIn('可能還沒講完', note['warnings'][0])
+
+    def test_models_taken_by_window_while_reading(self):
+        """畫面執行緒隨時會取走並清空模型清單，讀取過程不可再依賴它。"""
+        class Taken(Runner):
+            taken = []
+            models = property(lambda self: None, lambda self, value: value is not None and self.taken.append(value))
+        self.runner.__class__ = Taken
+        self.runner.background(self.runner.read_models).join(20)
+        log = '\n'.join(self.log)
+        self.assertEqual(len(Taken.taken[0]), 3, log)
+        self.assertIn('可選擇的模型：自動（根據需求調整回覆）、', log)
+        self.assertNotIn('未預期', log)
+
+    def test_switching_accounts_uses_separate_logins(self):
+        self.runner.background(self.runner.read_models).join(20)
+        first = self.browser.profile
+        self.assertIn('目前登入：stu…01@example.com', self.log)
+        self.change(account='browser-ab12')
+        self.runner.background(self.runner.read_models).join(30)
+        self.assertEqual(self.browser.profile, Path(self.folder) / 'browser-ab12', self.log)
+        self.assertTrue(self.browser.port())
+        self.assertEqual(Browser(first).port(), 0)  # 原帳號的視窗已關閉
+        self.assertIn('同一個 Google 帳號', '\n'.join(self.log))
+        self.change(account='browser')
+        self.runner.background(self.runner.forget_account, 'browser-ab12').join(30)
+        self.assertFalse((Path(self.folder) / 'browser-ab12').exists(), self.log)
+        self.runner.background(self.runner.forget_account, '../x').join(10)
+        self.assertIn('名稱不正確', self.log[-1])
+        self.assertIn('完成', self.run_topics('第 1 講'))
+        self.assertEqual(self.browser.profile, first)
 
     def test_yes_is_pressed_before_follow_up(self):
         self.runner.no_reaction = 1.5

@@ -1,10 +1,11 @@
 """逐題送出提示、等待回答並存成筆記；在背景執行緒執行。"""
 import re
+import shutil
 import threading
 import time
 
 from browser import CLOSE_LOGIN, PageClosed
-from notes import END_MARK, FIELDS, GUIDED, NO_TOOL, THINKING, VERSION, UserError, covered, fill_prompt, lecture_text, panel_answer, panel_question, panel_stem, new_note, parse_quiz, parse_topics, with_end_mark
+from notes import ACCOUNT_FOLDER, END_MARK, FIELDS, GUIDED, NO_TOOL, THINKING, VERSION, UserError, covered, fill_prompt, lecture_text, panel_answer, panel_question, panel_stem, new_note, parse_quiz, parse_topics, with_end_mark
 
 LIMIT = re.compile(r'(已達|達到|超過).{0,20}(上限|限制)|用量.{0,10}上限|reached.{0,30}limit|limit.{0,20}reset|稍後再試|try again (later|in)|發生錯誤|something went wrong', re.I)
 
@@ -58,6 +59,12 @@ def check_blocked(state):
         raise UserError('尚未登入，請按「登入 Google」')
 
 
+def mask(email):
+    """只顯示頭尾，足以分辨帳號，分享畫面時不會洩漏完整信箱。"""
+    name, _, host = email.partition('@')
+    return f'{name[:3]}…{name[-2:]}@{host}' if len(name) > 5 else f'{name[:1]}…@{host}'
+
+
 def apply(note, field, answer):
     """將回答放入指定欄位；同一欄位有多個步驟時依序接上。"""
     known = {question['question_text'] for question in note['quiz_questions']}
@@ -105,7 +112,8 @@ class Runner:
         self.waiting = None  # 開始等待回答的時間
         self.running = False
         self.selectors, self.strict = {}, True
-        self.models = None  # 讀到的模型清單，由畫面取用
+        self.models = None  # 讀到的模型清單；畫面執行緒取用後會清空，背景執行緒不可再讀取
+        self.emails = {}  # 各帳號資料夾實際登入的信箱，只留在記憶體
 
     def background(self, action, *args):
         """在背景執行一項動作；同時只允許一項。"""
@@ -138,13 +146,50 @@ class Runner:
         if self.cancel.wait(max(seconds, 0)):
             raise Stopped
 
+    def _use_account(self, settings):
+        folder = self.store.folder / settings['account']
+        if self.browser.profile != folder:
+            self.browser.use(folder)
+            self.page = None
+
+    def _report_account(self, page):
+        email = page.run('accountEmail')
+        folder = self.browser.profile.name
+        if not email or self.emails.get(folder) == email:
+            return
+        self.emails[folder] = email
+        self.log(f'目前登入：{mask(email)}')
+        if list(self.emails.values()).count(email) > 1:
+            self.log('⚠ 這與另一個帳號登入的是同一個 Google 帳號；要使用不同方案，請重新登入。')
+
+    def forget_account(self, folder):
+        """刪除帳號的登入資料；筆記與提示詞不受影響。"""
+        if not ACCOUNT_FOLDER.fullmatch(folder):
+            raise UserError('帳號資料夾名稱不正確')
+        path = self.store.folder / folder
+        if self.browser.profile == path:
+            if self.browser.login_open():
+                raise UserError(f'登入視窗還開著，登入資料尚未刪除：{path}')
+            self.browser.close()
+            self.page = None
+        self.emails.pop(folder, None)
+        for _ in range(10):  # 瀏覽器剛關閉時，檔案可能仍被占用
+            shutil.rmtree(path, ignore_errors=True)
+            if not path.exists():
+                self.log('已刪除該帳號的登入資料。')
+                return
+            self._wait(1)
+        raise UserError(f'無法完全刪除登入資料，請手動刪除：{path}')
+
     def _connect(self, settings):
+        self._use_account(settings)
         if self.page is None or not self.page.alive():
             self.page = self.browser.open_page(settings['browser'], settings['startUrl'])
         return self.page
 
     def login(self):
         settings = self.store.checked_settings()
+        self._use_account(settings)
         self.page = None
         self.browser.open_login(settings['browser'], settings['startUrl'])
         self.log(f'已開啟登入視窗。請登入 Google、確認能看到 Gemini，再{CLOSE_LOGIN}。')
@@ -454,7 +499,7 @@ class Runner:
         return models
 
     def _load_models(self, page):
-        """在已開啟的選單中更新模型清單，只列出目前方案可用的。"""
+        """在已開啟的選單中更新模型清單；回傳目前方案可用與不可用的名稱。"""
         models, before = self._model_items(page), len(page.run('readItems'))
         if self._submenu(page, MORE_MODELS, lambda: len(page.run('readItems')) > before):
             known = {item['title'] for item in models} | {*MORE_MODELS, *THINKING_MENU} | {name for names in THINKING.values() for name in names}
@@ -462,16 +507,17 @@ class Runner:
 
         def label(item):
             return item['title'] + (f'（{item["note"]}）' if item['note'] else '')
-        self.models = [label(item) for item in models if not item['locked']]
-        return [label(item) for item in models if item['locked']]
+        usable = [label(item) for item in models if not item['locked']]
+        self.models = usable
+        return usable, [label(item) for item in models if item['locked']]
 
     def read_models(self):
         settings = self._prepare_page()
         self._new_chat(self.page, settings)
         self._open_models(self.page)
-        locked = self._load_models(self.page)
+        usable, locked = self._load_models(self.page)
         self._close_menu(self.page)
-        self.log(f'可選擇的模型：{"、".join(self.models)}')
+        self.log(f'可選擇的模型：{"、".join(usable)}')
         if locked:
             self.log(f'目前方案無法使用：{"、".join(locked)}')
 
@@ -652,6 +698,7 @@ class Runner:
                 check_blocked(state)
                 count = state['count']
                 if state['editor'] and not count:
+                    self._report_account(page)
                     return
             if time.monotonic() > deadline:
                 raise UserError('起始網址是既有對話，請改用新對話或 Gem 的網址' if count else '找不到輸入框，請按「檢查畫面」確認 Gemini 是否改版')

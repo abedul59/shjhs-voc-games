@@ -14,7 +14,7 @@ from tkinter.scrolledtext import ScrolledText
 
 from browser import CLOSE_LOGIN, Browser
 from exporter import export_json, export_name, export_rows, export_zip
-from notes import DEFAULT_CHECK, DEFAULT_FOLLOW, DEFAULT_SELECTORS, EXAMPLE_STEPS, FIELDS, GEMINI_URL, GUIDED, MAX_REPEAT, NO_TOOL, THINKING, VERSION, Store, UserError, preview_parts
+from notes import DEFAULT_CHECK, DEFAULT_FOLLOW, DEFAULT_SELECTORS, EXAMPLE_STEPS, FIELDS, GEMINI_URL, GUIDED, MAX_REPEAT, NO_TOOL, THINKING, VERSION, Store, new_account, UserError, preview_parts
 from runner import Runner
 
 MAC = sys.platform == 'darwin'
@@ -134,6 +134,7 @@ class App:
             'interval': self.interval.get(), 'timeout': self.timeout.get(), 'stall': self.stall.get(), 'saveLink': self.save_link.get(), 'strict': self.strict.get(), 'pressYes': self.press_yes.get(), 'tool': self.tool.get(), 'thinking': self.thinking.get() if self.thinking.get() in THINKING else '', 'model': '' if self.model.get() == SAME_MODEL else self.model.get(), 'steps': self.steps, 'library': self.library,
             'selectors': {key: [line.strip() for line in box.get('1.0', 'end-1c').splitlines() if line.strip()] for key, box in self.selectors.items()},
         })
+        self.account.update({key: copy.copy(self.settings[key]) for key in ('model', 'modelList', 'thinking')})
         try:
             self.store.save_draft(self.settings)
             self.status.set(f'已自動暫存（{time.strftime("%H:%M:%S")}）')
@@ -336,11 +337,19 @@ class App:
 
     def _run_tab(self):
         tab = self._tab('3 執行')
-        login = ttk.LabelFrame(tab, text='第一次使用：登入', padding=10)
+        login = ttk.LabelFrame(tab, text='Google 帳號', padding=10)
         login.pack(fill='x')
-        ttk.Label(login, wraplength=900, text=f'按「登入 Google」後會開啟一般的瀏覽器視窗。請在該視窗登入，看到 Gemini 後{CLOSE_LOGIN}。之後不必每次登入。').pack(anchor='w', pady=(0, 8))
-        self.login_button = ttk.Button(login, text='登入 Google', command=lambda: self.background(self.runner.login))
-        self.login_button.pack(anchor='w')
+        ttk.Label(login, wraplength=900, text=f'按「登入 Google」後會開啟一般的瀏覽器視窗。請在該視窗登入，看到 Gemini 後{CLOSE_LOGIN}。之後不必每次登入。有多個帳號時，按「新增帳號」後各登入一次；每個帳號分別記住登入狀態、模型與思考程度。').pack(anchor='w', pady=(0, 8))
+        row = ttk.Frame(login)
+        row.pack(fill='x')
+        self.account_name = tk.StringVar(value=self.account['name'])
+        self.account_box = ttk.Combobox(row, textvariable=self.account_name, state='readonly', width=24, values=[account['name'] for account in self.settings['accounts']])
+        self.account_box.pack(side='left', padx=(0, 8))
+        self.account_box.bind('<<ComboboxSelected>>', lambda _event: self.choose_account())
+        self.login_button = ttk.Button(row, text='登入 Google', command=lambda: self.background(self.runner.login))
+        self.account_buttons = [ttk.Button(row, text=label, command=action) for label, action in (('新增帳號…', self.add_account), ('重新命名…', self.rename_account), ('刪除帳號', self.delete_account))]
+        for button in (self.login_button, *self.account_buttons):
+            button.pack(side='left', padx=2)
 
         mode = ttk.LabelFrame(tab, text='每個新對話使用', padding=10)
         mode.pack(fill='x', pady=(10, 0))
@@ -392,6 +401,64 @@ class App:
         self.whole_button = ttk.Button(manual, text='整個對話', command=lambda: self.capture(True))
         self.whole_button.grid(row=0, column=4, padx=(6, 0))
 
+    @property
+    def account(self):
+        return next(account for account in self.settings['accounts'] if account['folder'] == self.settings['account'])
+
+    def use_account(self, account):
+        """切換帳號；瀏覽器在下一個動作開始時才更換。"""
+        self.take_models()
+        self.save()  # 先記住原帳號的模型與思考程度
+        loading, self.loading = self.loading, True
+        self.settings['account'] = account['folder']
+        self.settings['modelList'] = list(account['modelList'])
+        self.model_box['values'] = [SAME_MODEL, *account['modelList']]
+        self.model.set(account['model'] or SAME_MODEL)
+        self.thinking.set(account['thinking'] or SAME_THINKING)
+        self.loading = loading
+        self.show_accounts()
+        self.save()
+
+    def show_accounts(self):
+        self.account_box['values'] = [account['name'] for account in self.settings['accounts']]
+        self.account_name.set(self.account['name'])
+
+    def choose_account(self):
+        account = next(account for account in self.settings['accounts'] if account['name'] == self.account_name.get())
+        if account is not self.account:
+            self.use_account(account)
+            self.messages.put(f'已切換到「{account["name"]}」。' + ('' if account['modelList'] else '第一次使用請先按「登入 Google」。'))
+
+    def _ask_account_name(self, title, value=''):
+        name = (simpledialog.askstring(TITLE, title, initialvalue=value, parent=self.root) or '').strip()
+        if name != value and any(account['name'] == name for account in self.settings['accounts']):
+            messagebox.showwarning(TITLE, f'已經有「{name}」。', parent=self.root)
+            return ''
+        return name
+
+    def add_account(self):
+        if name := self._ask_account_name('新帳號的名稱（自行取名，例如「工作帳號 Pro」）：'):
+            account = new_account(name)
+            self.settings['accounts'].append(account)
+            self.use_account(account)
+            self.messages.put(f'已新增「{name}」，請按「登入 Google」登入這個帳號。')
+
+    def rename_account(self):
+        if name := self._ask_account_name('帳號名稱：', self.account['name']):
+            self.account['name'] = name
+            self.show_accounts()
+            self.save()
+
+    def delete_account(self):
+        accounts, account = self.settings['accounts'], self.account
+        if len(accounts) == 1:
+            messagebox.showinfo(TITLE, '至少要保留一個帳號；要換人使用，請按「登入 Google」後在視窗中登出並改登入其他帳號。', parent=self.root)
+        elif not self.runner.running and messagebox.askyesno(TITLE, f'確定刪除「{account["name"]}」？\n只會刪除本工具中的登入狀態與模型設定；筆記、提示詞與 Google 帳號本身不受影響。', parent=self.root):
+            self.use_account(next(other for other in accounts if other is not account))
+            accounts.remove(account)
+            self.show_accounts()
+            self.background(self.runner.forget_account, account['folder'])
+
     def background(self, action, *args):
         self.save()
         self.attempt(self.runner.background, action, *args)
@@ -409,8 +476,9 @@ class App:
 
     def update_run(self):
         runner = self.runner
-        for button in (self.start_button, self.login_button, self.check_button, self.capture_button, self.whole_button, self.models_button, self.diagnose_button):
+        for button in (self.start_button, self.login_button, self.check_button, self.capture_button, self.whole_button, self.models_button, self.diagnose_button, *self.account_buttons):
             button.state(['disabled' if runner.running else '!disabled'])
+        self.account_box.state(['disabled' if runner.running else '!disabled'])
         self.stop_button.state(['!disabled' if runner.running else 'disabled'])
         self.progress.configure(maximum=runner.total or 1, value=runner.done)
         if runner.current:
@@ -432,12 +500,15 @@ class App:
             self.log_box.configure(state='disabled')
             self.log_box.see('end')
         self.update_run()
-        if self.runner.models is not None:
-            self.set_models(self.runner.models)
-            self.runner.models = None
+        self.take_models()
         if self.store.notes != self.notes:
             self.refresh_notes()
         self.tick_job = self.root.after(400, self.tick)
+
+    def take_models(self):
+        models, self.runner.models = self.runner.models, None
+        if models is not None:
+            self.set_models(models)
 
     def set_models(self, models):
         """更新模型清單；先前選的模型已不能使用時，改回沿用。"""

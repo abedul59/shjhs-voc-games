@@ -10,7 +10,8 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
 
-VERSION = '1.9'
+VERSION = '2.0'
+ACCOUNT_FOLDER = re.compile(r'browser(-[0-9a-f]+)?')  # 第一個帳號沿用舊版的資料夾
 GEMINI_URL = 'https://gemini.google.com/app'
 FIELDS = {'summary': '摘要（講義）', 'introduction': '簡介', 'transcript': '逐字稿／補充', 'personal_notes': '個人筆記', 'quiz': '隨堂測驗'}
 
@@ -62,6 +63,7 @@ def default_settings():
     return copy.deepcopy({
         'subject': '', 'topics': '', 'scope': '', 'startUrl': GEMINI_URL, 'browser': '', 'interval': 20, 'timeout': 8, 'stall': 180, 'saveLink': True,
         'tool': GUIDED, 'model': '', 'thinking': '', 'modelList': [], 'strict': True, 'pressYes': True, 'steps': EXAMPLE_STEPS, 'library': {}, 'selectors': DEFAULT_SELECTORS,
+        'account': 'browser', 'accounts': [new_account('帳號 1', 'browser')],
     })
 
 
@@ -203,6 +205,11 @@ def new_note(subject, topic):
             'personal_notes': [], 'quiz_questions': [], 'url': '', 'warnings': [], 'partial': False}
 
 
+def new_account(name, folder=''):
+    """每個 Google 帳號有自己的瀏覽器資料夾；方案不同，因此模型設定也分開保存。"""
+    return {'name': name, 'folder': folder or f'browser-{uuid.uuid4().hex[:8]}', 'model': '', 'modelList': [], 'thinking': ''}
+
+
 class Store:
     """設定與結果保存在本機；每次變更立即寫入，關閉程式也不會遺失。"""
 
@@ -214,6 +221,8 @@ class Store:
         self._settings = default_settings()
         saved = self._read('settings.json', {})
         self._settings.update({key: saved[key] for key in self._settings if saved.get(key) is not None})
+        if self._settings['account'] not in [account['folder'] for account in self._settings['accounts']]:
+            self._settings['account'] = self._settings['accounts'][0]['folder']
         for steps in (self._settings['steps'], *self._settings['library'].values()):
             for step in steps:  # 舊版沒有自動接續
                 step.setdefault('repeat', 0)
