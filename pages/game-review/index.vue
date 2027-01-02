@@ -165,6 +165,8 @@ const startGame = async () => {
   currentQuestions.value = shuffled.slice(0, 10);
   
   score.value = 0;
+  correctWordsList.value = [];
+  wrongWordsList.value = [];
   currentQIndex.value = 0;
   timeRemaining.value = config.value.time_limit;
   gameState.value = 'playing';
@@ -179,6 +181,9 @@ const startGame = async () => {
   await nextTick();
   initCanvas();
 };
+
+const correctWordsList = ref([]);
+const wrongWordsList = ref([]);
 
 const loadNextQuestion = () => {
   if (currentQIndex.value >= currentQuestions.value.length) {
@@ -217,10 +222,14 @@ const checkAnswer = async () => {
     
     if (recognizedLetter === missingChar.value.toLowerCase()) {
       score.value += config.value.max_score; 
+      const word = currentWord.value.en_us.trim();
+      if (!wrongWordsList.value.includes(word)) correctWordsList.value.push(word);
       currentQIndex.value++;
       loadNextQuestion();
     } else {
       score.value = Math.max(0, score.value - config.value.penalty); 
+      const word = currentWord.value.en_us.trim();
+      if (!wrongWordsList.value.includes(word)) wrongWordsList.value.push(word);
       alert(`AI 看到的是「${recognizedLetter || '空'}」，好像不太對喔！請擦掉重寫。`);
       clearCanvas();
     }
@@ -253,6 +262,9 @@ const endGame = async () => {
       student_id: studentCookie.value.id,
       game_type: '單字複習趣',
       score: Math.round(score.value),
+      mistakes: wrongWordsList.value.length,
+      correct_words: correctWordsList.value.join(', '),
+      wrong_words: wrongWordsList.value.join(', '),
       time_taken_seconds: totalTimeTaken,
       version: route.query.version,
       volume: route.query.volume || '',

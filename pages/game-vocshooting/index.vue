@@ -93,11 +93,16 @@ const startShootingGame = async () => {
   }
   
   vocabList.value = data;
+  correctWordsList.value = [];
+  wrongWordsList.value = [];
   gameState.value = 'playing';
   isLoading.value = false;
   gameStartTime.value = Date.now(); // 🌟 遊戲開始計時
   nextRound();
 };
+
+const correctWordsList = ref([]);
+const wrongWordsList = ref([]);
 
 const exitGame = () => {
   if (confirm('確定要退出射擊場嗎？分數將會重置。')) {
@@ -197,6 +202,9 @@ const endGame = async () => {
       student_id: studentCookie.value.id,
       game_type: '飛鼠單字射擊',
       score: Math.round(score.value),
+      mistakes: wrongWordsList.value.length,
+      correct_words: correctWordsList.value.join(', '),
+      wrong_words: wrongWordsList.value.join(', '),
       time_taken_seconds: totalTimeTaken,
       version: route.query.version,
       volume: route.query.volume || '',
@@ -227,6 +235,8 @@ const shootTarget = (target) => {
 
   if (target.isCorrect) {
     score.value += 10;
+    const word = currentVocab.value.en_us.trim();
+    if (!wrongWordsList.value.includes(word)) correctWordsList.value.push(word);
     target.hitState = 'correct';
     usedVocabIds.value.add(currentVocab.value.id);
 
@@ -241,6 +251,8 @@ const shootTarget = (target) => {
 
   } else {
     score.value -= 5;
+    const word = currentVocab.value.en_us.trim();
+    if (!wrongWordsList.value.includes(word)) wrongWordsList.value.push(word);
     target.hitState = 'wrong';
     setTimeout(() => {
       activeTargets.value = activeTargets.value.filter(t => t.id !== target.id);

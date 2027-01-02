@@ -116,7 +116,7 @@ const pvpTotalEscapes = computed(() => historyRecords.value.filter(r => getBattl
         <button class="type-btn" :class="{ active: selectedGameType === '單字撲克牌接龍' }" @click="selectedGameType = '單字撲克牌接龍'; fetchHistory()">🃏 接龍</button>
         <button class="type-btn" :class="{ active: selectedGameType === '單字踩地雷' }" @click="selectedGameType = '單字踩地雷'; fetchHistory()">💣 踩地雷</button>
         <button class="type-btn" :class="{ active: selectedGameType === '單字9x9數獨' }" @click="selectedGameType = '單字9x9數獨'; fetchHistory()">🔢 數獨</button>
-        <button class="type-btn" :class="{ active: selectedGameType === '單字塔羅21點(單人)' }" @click="selectedGameType = '單字塔羅21點(單人)'; fetchHistory()">🃏 塔羅21(單)</button>
+        <button class="type-btn" :class="{ active: selectedGameType === '單人塔羅21點' }" @click="selectedGameType = '單人塔羅21點'; fetchHistory()">🃏 塔羅21(單)</button>
         <button class="type-btn" :class="{ active: selectedGameType === '單字塔羅鍊金術(單人)' }" @click="selectedGameType = '單字塔羅鍊金術(單人)'; fetchHistory()">🔮 鍊金術(單)</button>
         <button class="type-btn" :class="{ active: selectedGameType === '單字塔羅UNO(單人)' }" @click="selectedGameType = '單字塔羅UNO(單人)'; fetchHistory()">🃏 塔羅UNO(單)</button>
 

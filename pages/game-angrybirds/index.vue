@@ -20,6 +20,11 @@ const matchStatus = ref('idle');
 
 const score = ref(0);
 const mistakesCount = ref(0);
+
+// 每回合記錄一次：沒有答錯就完成為「對」，過程中答錯過為「錯」。
+const correctWordsList = ref([]);
+const wrongWordsList = ref([]);
+let wordMissed = false;
 const currentRound = ref(1);
 const totalRounds = 10;
 let gameStartTime = 0;
@@ -109,9 +114,16 @@ onMounted(async () => {
   isLoading.value = false;
 });
 
+const finishWord = () => {
+  (wordMissed ? wrongWordsList : correctWordsList).value.push(currentWordObj.value.en_us.trim());
+  wordMissed = false;
+  currentRound.value++;
+};
+
 const startGame = () => {
   if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
   score.value = 0; mistakesCount.value = 0; currentRound.value = 1;
+  correctWordsList.value = []; wrongWordsList.value = []; wordMissed = false;
   gameStartTime = Date.now(); matchStatus.value = 'playing';
   
   nextTick(() => {
@@ -291,7 +303,7 @@ const handleCollision = (hitPig) => {
             sfx.wordComplete();
             if (currentWordObj.value && currentWordObj.value.en_us) speakWord(currentWordObj.value.en_us);
             score.value += 10; 
-            currentRound.value++;
+            finishWord();
             setTimeout(startRound, 1500);
         } else {
             setTimeout(resetBird, 500);
@@ -299,6 +311,7 @@ const handleCollision = (hitPig) => {
     } else {
         sfx.wrong();
         mistakesCount.value++;
+        wordMissed = true;
         score.value = Math.max(0, score.value - penaltyPoints.value);
         
         if (hitPig.isFake) {
@@ -307,7 +320,7 @@ const handleCollision = (hitPig) => {
                 sfx.wordComplete();
                 if (currentWordObj.value && currentWordObj.value.en_us) speakWord(currentWordObj.value.en_us);
                 score.value += 10; 
-                currentRound.value++;
+                finishWord();
                 setTimeout(startRound, 1500);
                 return;
             }
@@ -404,7 +417,7 @@ const triggerGameOver = async () => {
   const timeSpent = Math.round((Date.now() - gameStartTime) / 1000);
 
   if (studentCookie.value && !studentCookie.value.isAnon) {
-    await supabase.from('game_records').insert([{
+    const { error } = await supabase.from('game_records').insert([{
       student_id: studentCookie.value.id,
       game_type: '單字憤怒鳥',
       score: score.value,
@@ -413,8 +426,10 @@ const triggerGameOver = async () => {
       version: route.query.version,
       volume: route.query.volume,
       unit_played: route.query.unit,
-      correct_words: `完成單字數: ${totalRounds}`
+      correct_words: [`完成單字數: ${totalRounds}`, ...correctWordsList.value].join(', '),
+      wrong_words: wrongWordsList.value.join(', ')
     }]);
+    if (error) { alert(`🚨 成績寫入失敗！請截圖給老師：\n${error.message}`); console.error('成績寫入失敗', error); }
   }
 };
 
