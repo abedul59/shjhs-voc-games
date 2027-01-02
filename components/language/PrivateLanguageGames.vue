@@ -97,7 +97,7 @@ function prepareQuestion() {
   else if (['reverse', 'cloze'].includes(engine.value)) options.value = buildOptions('term');
   else if (engine.value === 'sentence') options.value = buildOptions('exZh');
   else if (engine.value === 'gender') options.value = GENDERS.map(entry => ({ id: entry.id === item.gender ? item.id : entry.id, text: entry.label }));
-  else if (engine.value === 'order') tokens.value = shuffle(item.ex.replace(/[.,;:!?¡¿"«»“”]/g, '').split(/\s+/));
+  else if (engine.value === 'order') tokens.value = shuffle(item.ex.replace(/[.,;:!?¡¿"«»“”]/g, '').trim().split(/\s+/));
   if (['listen', 'dictation', 'sentence'].includes(engine.value)) window.setTimeout(() => speak(engine.value === 'sentence' ? item.ex : item.term), 150);
   if (isTyping.value) nextTick(() => input.value?.focus());
 }

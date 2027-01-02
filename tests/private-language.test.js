@@ -8,7 +8,7 @@ import { pickNativeVoice } from '../utils/privateLanguageSpeech.js';
 const DAY = 86400000;
 const slugs = ['spanish', 'french', 'german', 'russian', 'korean'];
 const courses = await Promise.all(slugs.map(loadLanguageCourse));
-const rewritten = ['spanish', 'korean'];
+const rewritten = ['spanish', 'french', 'korean'];
 
 test('拼字比對忽略標點與大小寫，但會區分重音與 ñ', () => {
   assert.equal(compareAnswer('como estas', '¿Cómo estás?'), 'accent');
@@ -72,6 +72,18 @@ test('韓語填空保留助詞、接受變化形，分寫不同仍算對', () =>
   assert.equal(makeCloze({ term: '바', ex: '바다가 넓어요.' }), null);
   assert.equal(compareAnswer('할수 있어요', '할 수 있어요'), 'spacing');
   assert.equal(compareAnswer('할 수 없어요', '할 수 있어요'), 'wrong');
+});
+
+test('法語填空接受變化形，œ 可用 oe 輸入，標點前的空格不影響作答', () => {
+  assert.deepEqual(makeCloze({ term: 'prêter', inflected: ['prêtes'], ex: 'Tu me prêtes ton vélo ?' }), { sentence: 'Tu me ____ ton vélo ?', answer: 'prêtes' });
+  assert.equal(compareAnswer('soeur', 'sœur'), 'accent');
+  assert.equal(compareAnswer("Où est l'école?", "Où est l’école\u202f?"), 'exact');
+  const french = courses[slugs.indexOf('french')];
+  const missing = french.lessons.flatMap(lesson => lesson.vocabulary).filter(word => !makeCloze(word)).map(word => word.term);
+  assert.deepEqual(missing, [], '有單字無法出填空題');
+  for (const lesson of french.lessons) for (const item of lesson.exercises.filter(item => item.type === 'order')) {
+    assert.ok(item.tokens.every(token => /\p{L}/u.test(token)), `第 ${lesson.order} 課重組題有空字或單獨標點`);
+  }
 });
 
 for (const slug of rewritten) test(`${slug} 教材完整、沒有重複單字`, () => {
