@@ -18,6 +18,7 @@ MORE_TOOLS = ['更多工具', 'More tools']
 MORE_MODELS = ['更多模型', 'More models']
 THINKING_MENU = ['思考程度', '思考等級', 'Thinking level', 'Thinking']
 
+TEXT_ONLY = '請直接以文字回答，不需要產生檔案、圖片或使用其他工具。'
 UNANSWERED = 'Gemini 一直無法回答。可能是暫時限制或提示詞不清楚，請稍後再試，或修改提示詞'
 YES = ['是', '是的', '好', '好的', 'Yes']
 
@@ -100,6 +101,7 @@ class Runner:
     retry_wait = 30.0
     new_chats = 2  # 每個步驟最多換幾次新對話
     load_timeout = 45.0
+    button_timeout = 20.0  # 等待選單按鈕出現的時間
 
     def __init__(self, store, browser, log=print):
         self.store, self.browser, self.log = store, browser, log
@@ -113,6 +115,7 @@ class Runner:
         self.running = False
         self.selectors, self.strict = {}, True
         self.models = None  # 讀到的模型清單；畫面執行緒取用後會清空，背景執行緒不可再讀取
+        self.pressed = ''  # 選單打不開時，按下按鈕後的畫面結構
         self.emails = {}  # 各帳號資料夾實際登入的信箱，只留在記憶體
 
     def background(self, action, *args):
@@ -372,21 +375,26 @@ class Runner:
         except Refused as error:
             # 引導式學習常拒絕出題或固定格式；改用一般對話並附上講義。
             lecture = lecture_text(note) if field in ('quiz', 'introduction') else ''
-            self.log(f'⚠ {error}，' + ('改用一般對話並附上講義。' if lecture else '稍候重問一次。'))
+            self.log(f'⚠ {error}，' + ('改用一般對話並附上講義。' if lecture else '稍候換個說法重問。'))
         if lecture:
             return self._ask_with_lecture(page, settings, topic, lecture, prompt)
         self._wait(self.retry_wait)
         try:
-            return self._ask(page, settings, prompt)
+            return self._ask(page, settings, f'{TEXT_ONLY}\n\n{prompt}')
         except Refused:
             pass
         done = covered(note)
         parts = [f'我正在學習「{settings["subject"]}」科目的「{topic[0]}」，準備考試。', topic[1], settings['scope'].strip(),
                  f'先前的對話已經講解過以下內容，請不要重複：\n{done}' if done else '', prompt]
+        # 最後改用最單純的學習請求；要求越多，越容易被誤判為做不到的事。後續仍使用原本的接續提示詞。
+        simple = [f'我想學習「{settings["subject"]}」的「{topic[0]}」，請用文字從基本觀念開始，一次講解一個單元。', topic[1], *parts[2:4]]
         for number in range(self.new_chats):
             self.log(f'⚠ 仍然沒有回答，改開新對話接續（{number + 1}／{self.new_chats}）。')
             self._wait(self.retry_wait)
             self._begin(page, settings)
+            if number == self.new_chats - 1 and number and field not in ('quiz', 'introduction'):
+                self.log('改用簡單的學習請求重新開始。')
+                parts = simple
             try:
                 return self._ask(page, settings, '\n\n'.join(part for part in parts if part))
             except Refused:
@@ -443,12 +451,19 @@ class Runner:
 
     def _open_menu(self, page, buttons, accept):
         """依序嘗試可能的按鈕；頁面剛載入時按鈕可能還沒有反應，因此重試。"""
-        for _ in range(3):
-            for button in page.run(buttons, self.selectors):
+        self.pressed = ''
+        for attempt in range(3):
+            # 輸入框會先出現，上方的按鈕可能晚好幾秒才載入。
+            found = self._until(lambda: page.run(buttons, self.selectors), self.button_timeout)
+            for button in found or []:
                 self._close_menu(page)
                 page.click(button)
                 if self._until(lambda: accept(page.run('readItems')), 2.5):
                     return True
+                if attempt == 2:  # 供診斷：按下後實際出現的內容
+                    self.pressed += f'\n===== 按下「{button["text"]}」後 =====\n' + page.run('outline', self.selectors)
+            if not found:
+                return False
             self._close_menu(page)
             self._wait(1)
         return False
@@ -653,8 +668,9 @@ class Runner:
     def _save_outline(self, page):
         """保存畫面結構，供判斷 Gemini 改版；不含對話、側邊欄與帳號。"""
         try:
-            path = self.store.folder / f'診斷_{time.strftime("%Y%m%d_%H%M%S")}.txt'
-            path.write_text(f'版本 {VERSION}\n' + page.run('outline', self.selectors), 'utf-8')
+            path = self.store.export_folder() / f'診斷_{time.strftime("%Y%m%d_%H%M%S")}.txt'
+            path.write_text(f'版本 {VERSION}\n' + page.run('outline', self.selectors) + self.pressed, 'utf-8')
+            self.pressed = ''
             self.log(f'已保存診斷檔：{path}')
         except (UserError, OSError) as error:
             self.log(f'無法保存診斷檔：{error}')
@@ -678,7 +694,7 @@ class Runner:
                 self._close_menu(page)
                 page.press_escape()
                 self._wait(0.5)
-        path = self.store.folder / f'診斷_{time.strftime("%Y%m%d_%H%M%S")}.txt'
+        path = self.store.export_folder() / f'診斷_{time.strftime("%Y%m%d_%H%M%S")}.txt'
         path.write_text('\n'.join(parts), 'utf-8')
         self.log(f'已保存診斷檔：{path}')
 

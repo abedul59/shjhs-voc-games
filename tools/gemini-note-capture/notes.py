@@ -10,7 +10,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
 
-VERSION = '2.0'
+VERSION = '2.1'
 ACCOUNT_FOLDER = re.compile(r'browser(-[0-9a-f]+)?')  # 第一個帳號沿用舊版的資料夾
 GEMINI_URL = 'https://gemini.google.com/app'
 FIELDS = {'summary': '摘要（講義）', 'introduction': '簡介', 'transcript': '逐字稿／補充', 'personal_notes': '個人筆記', 'quiz': '隨堂測驗'}
@@ -61,7 +61,7 @@ class UserError(Exception):
 
 def default_settings():
     return copy.deepcopy({
-        'subject': '', 'topics': '', 'scope': '', 'startUrl': GEMINI_URL, 'browser': '', 'interval': 20, 'timeout': 8, 'stall': 180, 'saveLink': True,
+        'subject': '', 'topics': '', 'scope': '', 'startUrl': GEMINI_URL, 'browser': '', 'interval': 20, 'timeout': 8, 'stall': 180, 'saveLink': True, 'exportFolder': '',
         'tool': GUIDED, 'model': '', 'thinking': '', 'modelList': [], 'strict': True, 'pressYes': True, 'steps': EXAMPLE_STEPS, 'library': {}, 'selectors': DEFAULT_SELECTORS,
         'account': 'browser', 'accounts': [new_account('帳號 1', 'browser')],
     })
@@ -250,6 +250,13 @@ class Store:
     def settings(self):
         with self.lock:
             return copy.deepcopy(self._settings)
+
+    def export_folder(self):
+        """上次匯出的資料夾；尚未匯出過或已不存在時，使用「下載」。"""
+        for folder in (self.settings['exportFolder'], Path.home() / 'Downloads'):
+            if folder and Path(folder).is_dir():
+                return Path(folder)
+        return self.folder
 
     def save_draft(self, settings):
         """自動暫存：內容尚未填完也照樣保存。"""

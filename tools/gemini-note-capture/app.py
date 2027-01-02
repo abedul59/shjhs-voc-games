@@ -597,10 +597,12 @@ class App:
         chosen = set(self.tree.selection())
         notes = [note for note in self.notes if note['id'] in chosen]
         rows = export_rows(notes, self.save_link.get())
-        path = filedialog.asksaveasfilename(parent=self.root, defaultextension='.zip', filetypes=[('壓縮檔（JSON、CSV、Markdown）', '*.zip'), ('只有 JSON', '*.json')], initialfile=export_name(rows) + '.zip')
+        path = filedialog.asksaveasfilename(parent=self.root, defaultextension='.zip', filetypes=[('壓縮檔（JSON、CSV、Markdown）', '*.zip'), ('只有 JSON', '*.json')], initialdir=self.store.export_folder(), initialfile=export_name(rows) + '.zip')
         if path:
             only_json = path.lower().endswith('.json')
             Path(path).write_bytes(export_json(rows).encode() if only_json else export_zip(rows))
+            self.settings['exportFolder'] = str(Path(path).parent)  # 診斷檔也會存到這裡
+            self.save()
             questions = sum(len(row['quiz_questions']) for row in rows)
             step = '請到後台「個人讀書筆記專區」匯入' if only_json else '請先解壓縮，再到後台「個人讀書筆記專區」匯入 complete.json'
             messagebox.showinfo(TITLE, f'已匯出 {len(rows)} 講、{questions} 題測驗。\n{step}。\n\n{path}', parent=self.root)
@@ -637,7 +639,7 @@ class App:
             box.grid(row=row, column=1, columnspan=2, sticky='nsew', pady=3)
             tab.rowconfigure(row, weight=1)
             self.selectors[key] = box
-        ttk.Button(tab, text='開啟資料夾（筆記與診斷檔）', command=lambda: self.attempt(self.open_folder)).grid(row=14, column=0, sticky='w', pady=(6, 0))
+        ttk.Button(tab, text='開啟資料夾（設定與筆記）', command=lambda: self.attempt(self.open_folder)).grid(row=14, column=0, sticky='w', pady=(6, 0))
         ttk.Button(tab, text='恢復進階設定的預設值', command=self.reset_advanced).grid(row=14, column=1, columnspan=2, sticky='e', pady=(6, 0))
 
     def open_folder(self):

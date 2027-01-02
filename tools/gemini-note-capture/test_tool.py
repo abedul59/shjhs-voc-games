@@ -272,6 +272,7 @@ class AppTest(unittest.TestCase):
         with mock.patch.object(app.filedialog, 'asksaveasfilename', return_value=str(path)) as dialog, mock.patch.object(app.messagebox, 'showinfo'):
             window.export()
         self.assertEqual(dialog.call_args.kwargs['initialfile'], '二.zip')
+        self.assertEqual(Store(self.folder).export_folder(), Path(self.folder))
         self.assertEqual([row['topic'] for row in json.loads(zipfile.ZipFile(path).read('complete.json'))['course_notes']], ['二'])
         with mock.patch.object(app.messagebox, 'askyesno', return_value=True):
             window.delete_notes()
@@ -311,7 +312,7 @@ class CaptureTest(unittest.TestCase):
         self.addCleanup(self.site.shutdown)
         self.store = Store(self.folder, allowed=lambda _: True)
         settings = self.store.settings
-        settings.update(subject='民法物權', model='日常任務（Helium）', thinking='高', scope='範圍大綱', startUrl=f'http://127.0.0.1:{self.site.server_port}/app', browser=path)
+        settings.update(exportFolder=self.folder, subject='民法物權', model='日常任務（Helium）', thinking='高', scope='範圍大綱', startUrl=f'http://127.0.0.1:{self.site.server_port}/app', browser=path)
         self.store.save_draft(settings)
         self.browser = Browser(Path(self.folder) / 'browser', ['--headless=new', '--no-sandbox'])
         self.addCleanup(self.browser.close)
@@ -408,6 +409,22 @@ class CaptureTest(unittest.TestCase):
         self.assertIn('可選擇的模型：自動（根據需求調整回覆）、', log)
         self.assertNotIn('未預期', log)
 
+    def test_model_button_appears_late(self):
+        """換新對話後，輸入框先載入，模型按鈕較慢才出現。"""
+        page = self.site.page
+        self.site.page = page.replace('<button id="model"', '<button id="model" style="display:none"').replace('<script nonce="t">', '<script nonce="t">setTimeout(() => { document.querySelector("#model").style.display = ""; }, 6000);')
+        self.assertNotEqual(self.site.page, page)
+        log = self.run_topics('第 1 講')
+        self.assertIn('全部完成', log)
+        self.assertNotIn('無法開啟模型選單', log)
+
+    def test_menu_failure_saves_what_appeared(self):
+        self.site.page = self.site.page.replace("'思考程度'", "'別的選單'").replace("'更多模型'", "'別的項目'").replace("'check'", "'dot'")
+        self.assertIn('無法開啟模型選單', self.run_topics('第 1 講'))
+        text = next(Path(self.folder).glob('診斷_*.txt')).read_text('utf-8')
+        self.assertIn('後 =====', text)
+        self.assertIn('別的選單', text)
+
     def test_switching_accounts_uses_separate_logins(self):
         self.runner.background(self.runner.read_models).join(20)
         first = self.browser.profile
@@ -489,6 +506,14 @@ class CaptureTest(unittest.TestCase):
         log = self.run_topics('第 1 講')
         self.assertIn('思考超過 2 秒仍沒有任何內容，已停止', log)
         self.assertTrue(self.store.notes[0]['summary'].endswith('<p>新對話接續：有進度，有結束說明</p><p>引導式</p>'), log)
+
+    def test_refusal_falls_back_to_simple_request(self):
+        steps = self.store.settings['steps'][:1]
+        steps[0].update(prompt='{{主題}}要求太多', repeat=1, follow='請繼續', check='')
+        self.change(steps=steps, model='', thinking='')
+        log = self.run_topics('第 1 講')
+        self.assertIn('改用簡單的學習請求', log)
+        self.assertTrue(self.store.notes[0]['summary'].startswith('<h2>核心概念</h2>') and self.store.notes[0]['summary'].endswith('<p>第 2 單元</p>'), (self.store.notes[0]['summary'], log))
 
     def test_refusal_never_becomes_content(self):
         self.runner.new_chats = 1
