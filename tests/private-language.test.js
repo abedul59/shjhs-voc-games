@@ -8,7 +8,7 @@ import { pickNativeVoice } from '../utils/privateLanguageSpeech.js';
 const DAY = 86400000;
 const slugs = ['spanish', 'french', 'german', 'russian', 'korean'];
 const courses = await Promise.all(slugs.map(loadLanguageCourse));
-const rewritten = ['spanish', 'french', 'korean'];
+const rewritten = ['spanish', 'french', 'german', 'korean'];
 
 test('拼字比對忽略標點與大小寫，但會區分重音與 ñ', () => {
   assert.equal(compareAnswer('como estas', '¿Cómo estás?'), 'accent');
@@ -83,6 +83,21 @@ test('法語填空接受變化形，œ 可用 oe 輸入，標點前的空格不�
   assert.deepEqual(missing, [], '有單字無法出填空題');
   for (const lesson of french.lessons) for (const item of lesson.exercises.filter(item => item.type === 'order')) {
     assert.ok(item.tokens.every(token => /\p{L}/u.test(token)), `第 ${lesson.order} 課重組題有空字或單獨標點`);
+  }
+});
+
+test('德語可用 ae／oe／ue／ss 輸入，填空接受字尾與可分動詞', () => {
+  assert.equal(compareAnswer('schoene Gruesse', 'schöne Grüße'), 'accent');
+  assert.equal(compareAnswer('schone Grusse', 'schöne Grüße'), 'accent');
+  assert.equal(compareAnswer('Ich lese bevor ich schlafe', 'Ich lese, bevor ich schlafe.'), 'exact');
+  assert.equal(compareAnswer('mit den Bus', 'mit dem Bus'), 'wrong');
+  const german = courses[slugs.indexOf('german')];
+  const words = german.lessons.flatMap(lesson => lesson.vocabulary);
+  assert.equal(makeCloze(words.find(word => word.term === 'aufräumen')).answer, 'räume');
+  assert.equal(makeCloze(words.find(word => word.term === 'hässlich')).answer, 'hässliches');
+  assert.deepEqual(words.filter(word => !makeCloze(word)).map(word => word.term), [], '有單字無法出填空題');
+  for (const lesson of german.lessons) for (const item of lesson.exercises.filter(item => item.type === 'order')) {
+    assert.ok(item.tokens.every(token => /\p{L}|\d/u.test(token)), `第 ${lesson.order} 課重組題有空字或單獨標點`);
   }
 });
 
