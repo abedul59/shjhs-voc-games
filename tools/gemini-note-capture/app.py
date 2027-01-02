@@ -339,7 +339,7 @@ class App:
         tab = self._tab('3 執行')
         login = ttk.LabelFrame(tab, text='Google 帳號', padding=10)
         login.pack(fill='x')
-        ttk.Label(login, wraplength=900, text=f'按「登入 Google」後會開啟一般的瀏覽器視窗。請在該視窗登入，看到 Gemini 後{CLOSE_LOGIN}。之後不必每次登入。有多個帳號時，按「新增帳號」後各登入一次；每個帳號分別記住登入狀態、模型與思考程度。').pack(anchor='w', pady=(0, 8))
+        ttk.Label(login, wraplength=900, text=f'按「登入 Google」後會開啟一般的瀏覽器視窗。請在該視窗登入，看到 Gemini 後{CLOSE_LOGIN}。之後不必每次登入。有多個帳號時，按「新增帳號」再各登入一次，模型設定會分開記住。').pack(anchor='w', pady=(0, 8))
         row = ttk.Frame(login)
         row.pack(fill='x')
         self.account_name = tk.StringVar(value=self.account['name'])
@@ -387,10 +387,9 @@ class App:
         self.state = tk.StringVar(value='尚未開始')
         ttk.Label(tab, textvariable=self.state).pack(anchor='w', pady=6)
         self.log_box = ScrolledText(tab, height=8, wrap='word', state='disabled', font=(self.family, self.size - 1), padx=8, pady=6)
-        self.log_box.pack(fill='both', expand=True)
 
         manual = ttk.LabelFrame(tab, text='手動擷取：自行在 Gemini 視窗學習後，把內容存成筆記', padding=10)
-        manual.pack(fill='x', pady=(10, 0))
+        manual.pack(side='bottom', fill='x', pady=(10, 0))  # 視窗較矮時縮短記錄，而不是切掉這一區
         manual.columnconfigure(1, weight=1)
         self.manual_topic, self.manual_field = tk.StringVar(), tk.StringVar(value=FIELDS['summary'])
         ttk.Label(manual, text='主題').grid(row=0, column=0, padx=(0, 6))
@@ -400,6 +399,7 @@ class App:
         self.capture_button.grid(row=0, column=3)
         self.whole_button = ttk.Button(manual, text='整個對話', command=lambda: self.capture(True))
         self.whole_button.grid(row=0, column=4, padx=(6, 0))
+        self.log_box.pack(fill='both', expand=True)
 
     @property
     def account(self):
