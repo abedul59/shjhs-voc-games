@@ -7,7 +7,8 @@ import { ALL_VOCAB_SCOPE, isVocabScopeAllowed, normalizeVocabScope } from '~/lib
 import { formatVocabScope } from '~/lib/vocab-scope-access';
 import { schoolHoursLabel, isRemedialClassName, isTaipeiSchoolHours } from '~/lib/school-hours-access';
 import { evaluateGameUnlockRule, unlockProgressText, unlockRequirementText } from '~/lib/game-unlock-access';
-import { UNIT_RANGES, VOLUME_RANGES, readVocabularyCatalog, resolveVocabularyUnits, resolveVocabularyVolumes, visibleVocabularyVersion, visibleVocabularyUnit, catalogVocabularyVersionLabel } from '~/lib/vocabulary-catalog';
+import { readVocabularyCatalog, resolveVocabularyUnits, resolveVocabularyVolumes, visibleVocabularyVersion, visibleVocabularyUnit, catalogVocabularyVersionLabel } from '~/lib/vocabulary-catalog';
+import { withVocabularyRanges } from '~/lib/vocabulary-menu';
 import { isJuniorGrammarVersion } from '~/lib/vocabulary-version-family';
 
 const props = defineProps({ autoLogoutMinutes: { type: Number, default: 10 } });
@@ -207,38 +208,21 @@ onMounted(async () => {
       const key = `${item.version}\u0000${item.volume}\u0000${item.unit}`;
       if (!menuKeys.has(key)) { menuKeys.add(key); uniqueMenu.push(item); }
     });
-    const versionsAndBooks = new Map();
-    for (const item of uniqueMenu) {
-      if (/^B[1-6]$/.test(item.volume) && /^U\d+$/.test(item.unit)) versionsAndBooks.set(`${item.version}\u0000${item.volume}`, item);
-    }
-    for (const item of versionsAndBooks.values()) {
-      for (const range of UNIT_RANGES) {
-        if (range.split('+').every(unit => menuKeys.has(`${item.version}\u0000${item.volume}\u0000${unit}`))) uniqueMenu.push({ ...item, unit: range });
-      }
-      uniqueMenu.push({ ...item, unit: `${item.volume}全冊` });
-    }
-    for (const [version] of new Map(uniqueMenu.map(item => [item.version, item]))) {
-      for (const range of VOLUME_RANGES) {
-        const [first, second] = range.split('+');
-        if (versionsAndBooks.has(`${version}\u0000${first}`) && versionsAndBooks.has(`${version}\u0000${second}`)) {
-          uniqueMenu.push({ version, volume: range, unit: '全冊' });
-        }
-      }
-    }
-    vocabMenu.value = uniqueMenu;
+    const fullMenu = withVocabularyRanges(uniqueMenu);
+    vocabMenu.value = fullMenu;
 
     if (typeof window !== 'undefined') {
       const savedVersion = localStorage.getItem('shjhs_selectedVersion');
       const savedVolume = localStorage.getItem('shjhs_selectedVolume');
       const savedUnit = localStorage.getItem('shjhs_selectedUnit');
 
-      if (savedVersion && uniqueMenu.some(item => item.version === savedVersion)) {
+      if (savedVersion && fullMenu.some(item => item.version === savedVersion)) {
         selectedVersion.value = savedVersion;
       }
-      if (savedVolume && uniqueMenu.some(item => item.version === savedVersion && item.volume === savedVolume)) {
+      if (savedVolume && fullMenu.some(item => item.version === savedVersion && item.volume === savedVolume)) {
         selectedVolume.value = savedVolume;
       }
-      if (savedUnit && uniqueMenu.some(item => item.version === savedVersion && item.volume === savedVolume && item.unit === savedUnit)) {
+      if (savedUnit && fullMenu.some(item => item.version === savedVersion && item.volume === savedVolume && item.unit === savedUnit)) {
         selectedUnit.value = savedUnit;
       }
     }

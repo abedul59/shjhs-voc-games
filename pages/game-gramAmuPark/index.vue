@@ -112,19 +112,16 @@ const nextQuestion = () => {
 const endGame = async () => {
   gameState.value = 'end';
   
-  await supabase.from('game_records').insert([{
+  const { error } = await supabase.from('game_records').insert([{
     student_id: studentCookie.value.id,
-    real_name: studentCookie.value.real_name || studentCookie.value.name,
-    class_name: studentCookie.value.class,
     version,
     volume,
     unit_played: unit,
     game_type: '文法遊樂園',
     score: score.value,
-    time_taken_seconds: 0,
-    is_anon: studentCookie.value.isAnon || false,
-    browser_id: studentCookie.value.browserId
+    time_taken_seconds: 0
   }]);
+  if (error) { alert(`🚨 成績寫入失敗！請截圖給老師：\n${error.message}`); console.error('成績寫入失敗', error); }
   
   if (!studentCookie.value.isAnon) {
     const { data } = await supabase.from('students').select('points').eq('student_id', studentCookie.value.id).single();

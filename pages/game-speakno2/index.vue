@@ -184,13 +184,14 @@ const endGame = async () => {
   if (!studentCookie.value || !studentCookie.value.id) return;
   try {
     let userIp = 'Unknown'; try { userIp = (await (await fetch('https://api.ipify.org?format=json')).json()).ip; } catch(e){}
-    await supabase.from('game_records').insert([{ 
-      student_id: studentCookie.value.id, real_name: studentCookie.value.real_name || studentCookie.value.name, class_name: studentCookie.value.class, 
+    const { error } = await supabase.from('game_records').insert([{ 
+      student_id: studentCookie.value.id, 
       unit_played: `G${selectedGrade.value}-${selectedArticle.value.title}`,
       game_type: '英語口說學霸2', score: score.value, time_taken_seconds: Math.round((Date.now() - gameStartTime.value) / 1000),
       correct_words: correctWordsList.value.join(', '), wrong_words: Array.from(wrongWordsSet.value).join(', '),
-      device_info: navigator.userAgent, ip_address: userIp, is_anon: studentCookie.value.isAnon || false, browser_id: studentCookie.value.browserId
+      device_info: navigator.userAgent, ip_address: userIp
     }]);
+    if (error) { alert(`🚨 成績寫入失敗！請截圖給老師：\n${error.message}`); console.error('成績寫入失敗', error); return; }
     if (!studentCookie.value.isAnon) {
       const { data } = await supabase.from('students').select('points').eq('student_id', studentCookie.value.id).single();
       if (data) await supabase.from('students').update({ points: data.points + score.value }).eq('student_id', studentCookie.value.id);

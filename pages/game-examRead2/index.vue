@@ -169,12 +169,13 @@ const endGame = async () => {
     const finalPercentageScore = Math.round((totalCorrect.value / totalQuestionsCompleted.value) * 100) || 0;
     
     // 🌟 1. 更新學生的遊戲總積分 (原本的邏輯)
-    await supabase.from('game_records').insert([{ 
-      student_id: studentCookie.value.id, class_name: studentCookie.value.class, 
+    const { error } = await supabase.from('game_records').insert([{ 
+      student_id: studentCookie.value.id,
       unit_played: `會考題組(${selectedYear.value})`, game_type: '會考閱讀考古學(題組)', 
       score: finalPercentageScore, time_taken_seconds: 0,
       correct_words: `答對 ${totalCorrect.value} / 共 ${totalQuestionsCompleted.value} 題`
     }]);
+    if (error) { alert(`🚨 成績寫入失敗！請截圖給老師：\n${error.message}`); console.error('成績寫入失敗', error); }
     
     const { data } = await supabase.from('students').select('points').eq('student_id', studentCookie.value.id).single();
     if (data) await supabase.from('students').update({ points: data.points + finalPercentageScore }).eq('student_id', studentCookie.value.id);

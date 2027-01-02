@@ -257,10 +257,8 @@ const uploadRecord = async (gameName) => {
       console.log('無法取得 IP');
     }
     
-    await supabase.from('game_records').insert([{ 
+    const { error } = await supabase.from('game_records').insert([{ 
       student_id: student.id, 
-      real_name: student.real_name || student.name,
-      class_name: student.class || '未分班', // 🌟 修正點：加上防呆
       version: route.query.version,
       volume: route.query.volume, 
       unit_played: route.query.unit,
@@ -270,10 +268,9 @@ const uploadRecord = async (gameName) => {
       correct_words: correctWordsList.value.join(', '),
       wrong_words: Array.from(wrongWordsSet.value).join(', '),
       device_info: navigator.userAgent, 
-      ip_address: userIp,
-      is_anon: student.isAnon || false, 
-      browser_id: student.browserId || 'unknown'
+      ip_address: userIp
     }]);
+    if (error) { alert(`🚨 成績寫入失敗！請截圖給老師：\n${error.message}`); console.error('成績寫入失敗', error); return; }
 
     if (!student.isAnon) {
       const { data: currentData } = await supabase.from('students').select('points').eq('student_id', student.id).single();
