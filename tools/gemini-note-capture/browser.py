@@ -85,6 +85,13 @@ class Browser:
         except (OSError, ValueError, IndexError):
             return 0
 
+    def use(self, profile):
+        """改用另一個帳號的資料夾；先關閉原帳號的視窗。"""
+        if self.login_open():
+            raise UserError(f'另一個帳號的登入視窗還開著；請{CLOSE_LOGIN}後再試')
+        self.close()
+        self.profile = Path(profile)
+
     def login_open(self):
         return self.login is not None and self.login.poll() is None
 

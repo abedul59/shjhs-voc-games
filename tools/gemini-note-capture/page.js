@@ -258,6 +258,11 @@ function toolEvidence(selectors, names, chips, hints) {
 }
 
 const address = () => location.href;
+// 右上角帳號按鈕的說明，例如「Google 帳戶：王小明 (name@gmail.com)」。
+function accountEmail() {
+  const text = [...document.querySelectorAll('[aria-label*="@"]')].filter(visible).map(node => node.getAttribute('aria-label')).find(label => /Google/.test(label));
+  return /[^\s@()（）：:]+@[^\s@()（）]+/.exec(text || '')?.[0] || '';
+}
 function pressStop(selectors) {
   const button = firstVisible(selectors.stop);
   button?.click();

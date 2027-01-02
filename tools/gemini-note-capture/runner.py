@@ -1,10 +1,11 @@
 """逐題送出提示、等待回答並存成筆記；在背景執行緒執行。"""
 import re
+import shutil
 import threading
 import time
 
 from browser import CLOSE_LOGIN, PageClosed
-from notes import END_MARK, FIELDS, GUIDED, NO_TOOL, THINKING, VERSION, UserError, covered, fill_prompt, lecture_text, panel_answer, panel_question, panel_stem, new_note, parse_quiz, parse_topics, with_end_mark
+from notes import ACCOUNT_FOLDER, END_MARK, FIELDS, GUIDED, NO_TOOL, THINKING, VERSION, UserError, covered, fill_prompt, lecture_text, panel_answer, panel_question, panel_stem, new_note, parse_quiz, parse_topics, with_end_mark
 
 LIMIT = re.compile(r'(已達|達到|超過).{0,20}(上限|限制)|用量.{0,10}上限|reached.{0,30}limit|limit.{0,20}reset|稍後再試|try again (later|in)|發生錯誤|something went wrong', re.I)
 
@@ -17,6 +18,7 @@ MORE_TOOLS = ['更多工具', 'More tools']
 MORE_MODELS = ['更多模型', 'More models']
 THINKING_MENU = ['思考程度', '思考等級', 'Thinking level', 'Thinking']
 
+TEXT_ONLY = '請直接以文字回答，不需要產生檔案、圖片或使用其他工具。'
 UNANSWERED = 'Gemini 一直無法回答。可能是暫時限制或提示詞不清楚，請稍後再試，或修改提示詞'
 YES = ['是', '是的', '好', '好的', 'Yes']
 
@@ -58,6 +60,12 @@ def check_blocked(state):
         raise UserError('尚未登入，請按「登入 Google」')
 
 
+def mask(email):
+    """只顯示頭尾，足以分辨帳號，分享畫面時不會洩漏完整信箱。"""
+    name, _, host = email.partition('@')
+    return f'{name[:3]}…{name[-2:]}@{host}' if len(name) > 5 else f'{name[:1]}…@{host}'
+
+
 def apply(note, field, answer):
     """將回答放入指定欄位；同一欄位有多個步驟時依序接上。"""
     known = {question['question_text'] for question in note['quiz_questions']}
@@ -93,6 +101,7 @@ class Runner:
     retry_wait = 30.0
     new_chats = 2  # 每個步驟最多換幾次新對話
     load_timeout = 45.0
+    button_timeout = 20.0  # 等待選單按鈕出現的時間
 
     def __init__(self, store, browser, log=print):
         self.store, self.browser, self.log = store, browser, log
@@ -105,7 +114,9 @@ class Runner:
         self.waiting = None  # 開始等待回答的時間
         self.running = False
         self.selectors, self.strict = {}, True
-        self.models = None  # 讀到的模型清單，由畫面取用
+        self.models = None  # 讀到的模型清單；畫面執行緒取用後會清空，背景執行緒不可再讀取
+        self.pressed = ''  # 選單打不開時，按下按鈕後的畫面結構
+        self.emails = {}  # 各帳號資料夾實際登入的信箱，只留在記憶體
 
     def background(self, action, *args):
         """在背景執行一項動作；同時只允許一項。"""
@@ -138,13 +149,50 @@ class Runner:
         if self.cancel.wait(max(seconds, 0)):
             raise Stopped
 
+    def _use_account(self, settings):
+        folder = self.store.folder / settings['account']
+        if self.browser.profile != folder:
+            self.browser.use(folder)
+            self.page = None
+
+    def _report_account(self, page):
+        email = page.run('accountEmail')
+        folder = self.browser.profile.name
+        if not email or self.emails.get(folder) == email:
+            return
+        self.emails[folder] = email
+        self.log(f'目前登入：{mask(email)}')
+        if list(self.emails.values()).count(email) > 1:
+            self.log('⚠ 這與另一個帳號登入的是同一個 Google 帳號；要使用不同方案，請重新登入。')
+
+    def forget_account(self, folder):
+        """刪除帳號的登入資料；筆記與提示詞不受影響。"""
+        if not ACCOUNT_FOLDER.fullmatch(folder):
+            raise UserError('帳號資料夾名稱不正確')
+        path = self.store.folder / folder
+        if self.browser.profile == path:
+            if self.browser.login_open():
+                raise UserError(f'登入視窗還開著，登入資料尚未刪除：{path}')
+            self.browser.close()
+            self.page = None
+        self.emails.pop(folder, None)
+        for _ in range(10):  # 瀏覽器剛關閉時，檔案可能仍被占用
+            shutil.rmtree(path, ignore_errors=True)
+            if not path.exists():
+                self.log('已刪除該帳號的登入資料。')
+                return
+            self._wait(1)
+        raise UserError(f'無法完全刪除登入資料，請手動刪除：{path}')
+
     def _connect(self, settings):
+        self._use_account(settings)
         if self.page is None or not self.page.alive():
             self.page = self.browser.open_page(settings['browser'], settings['startUrl'])
         return self.page
 
     def login(self):
         settings = self.store.checked_settings()
+        self._use_account(settings)
         self.page = None
         self.browser.open_login(settings['browser'], settings['startUrl'])
         self.log(f'已開啟登入視窗。請登入 Google、確認能看到 Gemini，再{CLOSE_LOGIN}。')
@@ -327,21 +375,26 @@ class Runner:
         except Refused as error:
             # 引導式學習常拒絕出題或固定格式；改用一般對話並附上講義。
             lecture = lecture_text(note) if field in ('quiz', 'introduction') else ''
-            self.log(f'⚠ {error}，' + ('改用一般對話並附上講義。' if lecture else '稍候重問一次。'))
+            self.log(f'⚠ {error}，' + ('改用一般對話並附上講義。' if lecture else '稍候換個說法重問。'))
         if lecture:
             return self._ask_with_lecture(page, settings, topic, lecture, prompt)
         self._wait(self.retry_wait)
         try:
-            return self._ask(page, settings, prompt)
+            return self._ask(page, settings, f'{TEXT_ONLY}\n\n{prompt}')
         except Refused:
             pass
         done = covered(note)
         parts = [f'我正在學習「{settings["subject"]}」科目的「{topic[0]}」，準備考試。', topic[1], settings['scope'].strip(),
                  f'先前的對話已經講解過以下內容，請不要重複：\n{done}' if done else '', prompt]
+        # 最後改用最單純的學習請求；要求越多，越容易被誤判為做不到的事。後續仍使用原本的接續提示詞。
+        simple = [f'我想學習「{settings["subject"]}」的「{topic[0]}」，請用文字從基本觀念開始，一次講解一個單元。', topic[1], *parts[2:4]]
         for number in range(self.new_chats):
             self.log(f'⚠ 仍然沒有回答，改開新對話接續（{number + 1}／{self.new_chats}）。')
             self._wait(self.retry_wait)
             self._begin(page, settings)
+            if number == self.new_chats - 1 and number and field not in ('quiz', 'introduction'):
+                self.log('改用簡單的學習請求重新開始。')
+                parts = simple
             try:
                 return self._ask(page, settings, '\n\n'.join(part for part in parts if part))
             except Refused:
@@ -398,12 +451,19 @@ class Runner:
 
     def _open_menu(self, page, buttons, accept):
         """依序嘗試可能的按鈕；頁面剛載入時按鈕可能還沒有反應，因此重試。"""
-        for _ in range(3):
-            for button in page.run(buttons, self.selectors):
+        self.pressed = ''
+        for attempt in range(3):
+            # 輸入框會先出現，上方的按鈕可能晚好幾秒才載入。
+            found = self._until(lambda: page.run(buttons, self.selectors), self.button_timeout)
+            for button in found or []:
                 self._close_menu(page)
                 page.click(button)
                 if self._until(lambda: accept(page.run('readItems')), 2.5):
                     return True
+                if attempt == 2:  # 供診斷：按下後實際出現的內容
+                    self.pressed += f'\n===== 按下「{button["text"]}」後 =====\n' + page.run('outline', self.selectors)
+            if not found:
+                return False
             self._close_menu(page)
             self._wait(1)
         return False
@@ -454,7 +514,7 @@ class Runner:
         return models
 
     def _load_models(self, page):
-        """在已開啟的選單中更新模型清單，只列出目前方案可用的。"""
+        """在已開啟的選單中更新模型清單；回傳目前方案可用與不可用的名稱。"""
         models, before = self._model_items(page), len(page.run('readItems'))
         if self._submenu(page, MORE_MODELS, lambda: len(page.run('readItems')) > before):
             known = {item['title'] for item in models} | {*MORE_MODELS, *THINKING_MENU} | {name for names in THINKING.values() for name in names}
@@ -462,16 +522,17 @@ class Runner:
 
         def label(item):
             return item['title'] + (f'（{item["note"]}）' if item['note'] else '')
-        self.models = [label(item) for item in models if not item['locked']]
-        return [label(item) for item in models if item['locked']]
+        usable = [label(item) for item in models if not item['locked']]
+        self.models = usable
+        return usable, [label(item) for item in models if item['locked']]
 
     def read_models(self):
         settings = self._prepare_page()
         self._new_chat(self.page, settings)
         self._open_models(self.page)
-        locked = self._load_models(self.page)
+        usable, locked = self._load_models(self.page)
         self._close_menu(self.page)
-        self.log(f'可選擇的模型：{"、".join(self.models)}')
+        self.log(f'可選擇的模型：{"、".join(usable)}')
         if locked:
             self.log(f'目前方案無法使用：{"、".join(locked)}')
 
@@ -607,8 +668,9 @@ class Runner:
     def _save_outline(self, page):
         """保存畫面結構，供判斷 Gemini 改版；不含對話、側邊欄與帳號。"""
         try:
-            path = self.store.folder / f'診斷_{time.strftime("%Y%m%d_%H%M%S")}.txt'
-            path.write_text(f'版本 {VERSION}\n' + page.run('outline', self.selectors), 'utf-8')
+            path = self.store.export_folder() / f'診斷_{time.strftime("%Y%m%d_%H%M%S")}.txt'
+            path.write_text(f'版本 {VERSION}\n' + page.run('outline', self.selectors) + self.pressed, 'utf-8')
+            self.pressed = ''
             self.log(f'已保存診斷檔：{path}')
         except (UserError, OSError) as error:
             self.log(f'無法保存診斷檔：{error}')
@@ -632,7 +694,7 @@ class Runner:
                 self._close_menu(page)
                 page.press_escape()
                 self._wait(0.5)
-        path = self.store.folder / f'診斷_{time.strftime("%Y%m%d_%H%M%S")}.txt'
+        path = self.store.export_folder() / f'診斷_{time.strftime("%Y%m%d_%H%M%S")}.txt'
         path.write_text('\n'.join(parts), 'utf-8')
         self.log(f'已保存診斷檔：{path}')
 
@@ -652,6 +714,7 @@ class Runner:
                 check_blocked(state)
                 count = state['count']
                 if state['editor'] and not count:
+                    self._report_account(page)
                     return
             if time.monotonic() > deadline:
                 raise UserError('起始網址是既有對話，請改用新對話或 Gem 的網址' if count else '找不到輸入框，請按「檢查畫面」確認 Gemini 是否改版')
