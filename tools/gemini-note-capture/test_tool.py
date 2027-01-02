@@ -19,6 +19,7 @@ from unittest import mock
 import app
 from browser import Browser, find_browser
 from exporter import export_json, export_name, export_rows, export_zip, to_markdown
+from law import LAWS, outline_topics, parse_outline, read_outline
 from notes import FIELDS, NO_TOOL, Store, UserError, fill_prompt, new_note, parse_quiz, parse_topics, preview_parts, with_end_mark
 from runner import Runner, choose_option
 
@@ -141,6 +142,32 @@ class BrowserTest(unittest.TestCase):
                 find_browser(str(Path(folder) / 'Other.app'))
 
 
+class LawTest(unittest.TestCase):
+    def test_outline_becomes_topics(self):
+        law = '刑事訴訟法'
+        parts, chapters, sections = (read_outline(LAWS[law], law, level)[0] for level in range(3))
+        self.assertEqual((len(parts), len(chapters), len(sections)), (12, 30, 36))
+        self.assertEqual(parts[0][0], '第一編 總則')
+        self.assertIn('第八章之一 限制出境、出海', parts[0][1])
+        self.assertEqual(parts[-1], ('第九編 附帶民事訴訟', '條文範圍：刑事訴訟法第 487 條起，到最後一條'))
+        self.assertEqual(chapters[7], ('第一編 總則－第八章 被告之傳喚及拘提', '條文範圍：刑事訴訟法第 71 條起，第 93-2 條之前（含增訂條號）'))
+        self.assertIn('第二編 第一審－第一章 公訴－第三節 審判', [title for title, _ in sections])
+        # 每一批都可直接作為主題清單，名稱不重複。
+        for topics in (parts, chapters, sections):
+            self.assertEqual(parse_topics('\n'.join('｜'.join(topic) for topic in topics)), topics)
+
+    def test_outline_copied_from_website(self):
+        text = '編章節\n第 一 編 總則 § 1\n　　第 八 章之一 限制出境、出海 § 93-2\n第 二 編 （刪除） § 100\n第 三 編 第一審 § 228\n 第 十 一 章 之 後 § 230'
+        entries, unknown = parse_outline(text)
+        self.assertEqual(unknown, ['編章節'])
+        self.assertEqual([entry['label'] for entry in entries], ['第一編', '第八章之一', '第二編', '第三編', '第十一章'])
+        topics = outline_topics(entries, '某法', 1)
+        self.assertEqual([title for title, _ in topics], ['第一編 總則（前段條文）', '第一編 總則－第八章之一 限制出境、出海', '第三編 第一審（前段條文）', '第三編 第一審－第十一章 之 後'])
+        self.assertEqual(len(parse_outline('第 一 編 總則 § 1 第 一 章 法例 § 1 第 二 章 管轄 § 4')[0]), 3)
+        with self.assertRaises(UserError):
+            read_outline('隨便的文字', '某法', 1)
+
+
 class AppTest(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.mkdtemp()
@@ -152,6 +179,34 @@ class AppTest(unittest.TestCase):
         window = app.App(root, store, Runner(store, Browser(Path(self.folder) / 'browser')))
         root.update()
         return window
+
+    def test_outline_window_fills_topics(self):
+        window = self.open()
+        window.open_outline()
+        window.outline['level'].set(0)
+        window.outline['show']()
+        window.root.update()
+        self.assertEqual(window.outline['list'].size(), 12)
+        window.outline['list'].selection_clear(1, 'end')
+        window.outline['add'](False)
+        self.assertEqual(window.subject.get(), '刑事訴訟法')
+        window.open_outline()
+        window.outline['law'].set('某法')
+        source = window.outline['source']
+        window.root.clipboard_clear()
+        window.root.clipboard_append('第 一 章 總則 § 1\n第 二 章 罰則 § 9')
+        source.tag_add('sel', '1.0', 'end')
+        source.delete('1.0', 'end')
+        source.event_generate('<<Paste>>')
+        window.root.update()
+        self.assertEqual(window.outline['list'].size(), 2)
+        window.outline['add'](False)
+        self.assertEqual([title for title, _ in parse_topics(window.topics.get('1.0', 'end-1c'))], ['第一編 總則', '第一章 總則', '第二章 罰則'])
+        window.open_outline()
+        with mock.patch.object(app.messagebox, 'askyesno', return_value=True):
+            window.outline['add'](True)
+        self.assertEqual(len(parse_topics(window.topics.get('1.0', 'end-1c'))), 30)
+        window.root.destroy()
 
     def test_prompts_are_remembered(self):
         window = self.open()
@@ -312,7 +367,7 @@ class CaptureTest(unittest.TestCase):
         self.addCleanup(self.site.shutdown)
         self.store = Store(self.folder, allowed=lambda _: True)
         settings = self.store.settings
-        settings.update(exportFolder=self.folder, subject='民法物權', model='日常任務（Helium）', thinking='高', scope='範圍大綱', startUrl=f'http://127.0.0.1:{self.site.server_port}/app', browser=path)
+        settings.update(rest=0, exportFolder=self.folder, subject='民法物權', model='日常任務（Helium）', thinking='高', scope='範圍大綱', startUrl=f'http://127.0.0.1:{self.site.server_port}/app', browser=path)
         self.store.save_draft(settings)
         self.browser = Browser(Path(self.folder) / 'browser', ['--headless=new', '--no-sandbox'])
         self.addCleanup(self.browser.close)
@@ -543,6 +598,27 @@ class CaptureTest(unittest.TestCase):
         log = self.run_topics('第 1 講\n達到上限\n第 3 講')
         self.assertEqual(len(self.store.notes), 1)
         self.assertRegex(log, '已暫停.*用量上限')
+
+    def test_rests_between_topics(self):
+        self.change(rest=4, steps=[{**self.store.settings['steps'][0], 'prompt': '{{主題}}', 'repeat': 0, 'check': ''}])
+        started = time.monotonic()
+        log = self.run_topics('第 1 講\n第 2 講')
+        self.assertIn('全部完成，共 2 講', log)
+        self.assertEqual(log.count('休息 4 秒'), 1)  # 只在兩個主題之間，最後不再等待
+        self.assertLess(log.index('完成「第 1 講」'), log.index('休息 4 秒後開始「第 2 講」'))
+        self.assertGreater(time.monotonic() - started, 4)
+        # 休息時按「停止」立即生效，已完成的筆記保留。
+        self.change(rest=3600)
+        self.log.clear()
+        thread = self.start('第 3 講\n第 4 講')
+        for _ in range(300):
+            if any('休息 3600 秒' in line for line in self.log):
+                break
+            time.sleep(0.1)
+        self.runner.stop()
+        thread.join(10)
+        self.assertFalse(thread.is_alive())
+        self.assertIn('第 3 講', [note['topic'] for note in self.store.notes])
 
     def test_login_is_a_plain_window(self):
         """登入視窗不可開啟自動操作；登入狀態要保留到自動操作的視窗。"""

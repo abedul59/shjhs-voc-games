@@ -266,7 +266,11 @@ class Runner:
         self.done, self.total = 0, len(topics)
         self._prepare_page()
         page = self.page
-        for topic in topics:
+        for index, topic in enumerate(topics):
+            if index and settings['rest']:
+                self.current = f'休息中，接著是「{topic[0]}」'
+                self.log(f'休息 {settings["rest"]} 秒後開始「{topic[0]}」。')
+                self._wait(settings['rest'])
             note = new_note(settings['subject'], topic[0])
             try:
                 self.current = f'{topic[0]}／準備對話'
